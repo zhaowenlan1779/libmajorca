@@ -1,0 +1,66 @@
+// Copyright 2024 Pengfei Zhu
+// Refer to LICENSE file included.
+
+#include "MahjongRule.h"
+
+#include <array>
+
+std::vector<FTile> ParseTilesSpec(std::string_view Spec) {
+    static constexpr std::array<std::pair<char, TileSuit>, 6> SuitChars{
+        {{'m', TileSuit::Characters},
+         {'s', TileSuit::Bamboos},
+         {'p', TileSuit::Dots},
+         {'z', TileSuit::Symbols},
+         {'f', TileSuit::Flower},
+         {'w', TileSuit::Wild}}};
+
+    std::vector<FTile> Out;
+    while (!Spec.empty()) {
+        std::size_t Index = 0;
+        TileSuit CurSuit = TileSuit::Wild;
+        for (; Index < Spec.size(); ++Index) {
+            bool Flag = false;
+            for (const auto& [Symbol, Suit] : SuitChars) {
+                if (Spec[Index] == Symbol) {
+                    CurSuit = Suit;
+                    Flag = true;
+                    break;
+                }
+            }
+            if (Flag) {
+                break;
+            }
+        }
+        if (Index >= Spec.size()) {
+            return {};
+        }
+
+        for (std::size_t i = 0; i < Index; ++i) {
+            if ('0' <= Spec[i] && Spec[i] <= '9') {
+                const int32 Rank = Spec[i] - '0';
+
+                if (Rank == 0) {
+                    Out.emplace_back(FTile{
+                        .Suit = CurSuit,
+                        .Rank = 5,
+                        .Type = TileType::Aka,
+                    });
+                }
+                else {
+                    Out.emplace_back(FTile{
+                        .Suit = CurSuit,
+                        .Rank = Rank,
+                    });
+                }
+            } else if (Spec[i] == 'W') {
+                Out.emplace_back(FTile{
+                    .Suit = CurSuit,
+                    .Rank = -1,
+                });
+            }
+        }
+
+        Spec = Spec.substr(Index + 1);
+    }
+    return Out;
+}

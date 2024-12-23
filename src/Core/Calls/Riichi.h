@@ -1,0 +1,32 @@
+
+// Copyright 2024 Pengfei Zhu
+// Refer to LICENSE file included.
+
+#pragma once
+
+#include "Core/Calls/Call.h"
+
+struct RiichiOptions {
+    bool bAllowRiichiAfterExposure = false;
+    int32 Price = 1000;
+    bool bAllowNegative = false;
+    int32 MinRemainingTiles = 4;
+    bool bAllowNoTenRiichiChonbo = false;
+    bool bAllowHuriTenRiichiChonbo = false;
+};
+
+class WinMatcher;
+
+class Riichi final : public MahjongCall {
+public:
+    explicit Riichi(MahjongGameView& Parent, WinMatcher& WinMatch, const RiichiOptions& Options);
+    virtual ~Riichi() override;
+
+    virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
+    virtual void ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) override;
+    virtual void OnEvent(const FTranscriptEvent& Event) override;
+
+private:
+    WinMatcher& WinMatch;
+    RiichiOptions Options;
+};

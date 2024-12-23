@@ -1,0 +1,38 @@
+// Copyright 2024 Pengfei Zhu
+// Refer to LICENSE file included.
+
+#pragma once
+
+#include "Core/Calls/Call.h"
+
+struct ConcealedKongOptions {
+    bool bAllowKongAfterCall = false;
+    bool bScoreOnlyIfImmediate = false;
+    bool bTilesHidden = false;
+    int32 MinRemainingTiles = 1;
+    
+    bool bAllowAfterRiichi = true;
+    // e.g. 555567m, draw 8m, kong 5m
+    bool bAllowSlideAfterRiichi = false;
+    bool bDisallowChangingWaitAfterRiichi = true;
+    bool bDisallowChangingFormAfterRiichi = true;
+};
+
+class WinMatcher;
+
+class ConcealedKong final : public MahjongCall {
+public:
+    explicit ConcealedKong(MahjongGameView& Parent, const ConcealedKongOptions& Options, WinMatcher& WinMatch);
+    virtual ~ConcealedKong() override;
+
+    virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
+    virtual void ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) override;
+    virtual void OnEvent(const FTranscriptEvent& Event) override;
+    virtual std::vector<int32> GetScoreChange(int32 Player, const FTranscriptEvent& Event) const;
+
+private:
+    FExposure GetExposure(const FTranscriptEvent& Event) const;
+
+    ConcealedKongOptions Options;
+    WinMatcher& WinMatch;
+};

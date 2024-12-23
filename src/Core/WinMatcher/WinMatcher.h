@@ -1,0 +1,91 @@
+// Copyright 2024 Pengfei Zhu
+// Refer to LICENSE file included.
+
+#pragma once
+
+#include <optional>
+
+#include "MahjongRule.h"
+#include "Core/SearchCombination.h"
+
+struct WinMatcherOptions {
+    // -1 for no limit
+    int32 LimitNumRealTilesInPureHand = 4;
+};
+
+struct Combination;
+
+struct WinningCombination {
+    // Winning combinations are sorted in order of BaseScore, Han, Fu
+    // (i.e. In case of same base score, higher han is preferred, then higher fu is preferred)
+    int32 BaseScore = 0;
+    int32 Han = 0;
+    int32 Fu = 0;
+    std::vector<FPattern> Patterns;
+
+    bool operator<(const WinningCombination& Other) const;
+};
+
+class WinMatcher {
+public:
+    explicit WinMatcher(MahjongGameView& InParent, const WinMatcherOptions& Options);
+    virtual ~WinMatcher();
+
+    virtual bool IsWinningInForm(const FHand& SortedHand) const = 0;
+
+    virtual std::optional<WinningCombination> ScoreWin(int32 Player, const FHand& SortedHand,
+                                                       const std::optional<FTile>& LastTile,
+                                                       bool ExitEarly = false) const = 0;
+
+    virtual std::vector<FTile> GetWaitingTilesInForm(const FHand& Hand) const;
+
+    virtual std::vector<int32> CalculateScoreChanges(int32 Player,
+                                                     const WinningCombination& Win) const = 0;
+
+    // Returns true if Riichi is allowed, false otherwise. Should only check for huriten
+    // if huriten riichi is to be prohibited, and then should only return true if the player
+    // is actually in huriten.
+    virtual bool CheckHuriTenForRiichi(int32 Player, const FHand& SortedHand, const std::vector<FTile>& WaitingTiles) const {
+        return true;
+    }
+
+    virtual bool IsRonAllowed(int32 Player) const = 0;
+
+    virtual bool IsRonAutomaticChonbo(int32 Player) const {
+        return false;
+    }
+
+    virtual bool IsTsumoAllowed(int32 Player) const {
+        return true;
+    }
+
+    virtual bool IsTsumoAutomaticChonbo(int32 Player) const {
+        return false;
+    }
+
+    virtual bool DoesConcealedKongChangeForm(int32 Player, const FHand& Hand,
+                                             const std::vector<FTile>& KongTiles,
+                                             const FTile& TargetTile) const {
+        return false;
+    }
+
+    virtual bool IsHandDead(const FHand& SortedHand) const {
+        return false;
+    }
+
+protected:
+    const std::vector<FTile>& AllTiles() const;
+    const FGameInfo& GameInfo() const;
+    const std::vector<FTranscriptEvent>& Transcript() const;
+    bool IsHandConcealed(int32 Player) const;
+    bool IsTsumo() const;
+    bool IsCombinationConcealed(const Combination& Combination) const;
+    int32 GetNumRemainingTiles() const;
+
+    MahjongGameView& Parent;
+
+    friend class PatternMatcher;
+
+public:
+    WinMatcherOptions Options;
+};

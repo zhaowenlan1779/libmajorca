@@ -1,0 +1,328 @@
+// Copyright 2024 Pengfei Zhu
+// Refer to LICENSE file included.
+
+#pragma once
+
+#include <cassert>
+#include <map>
+#include <string_view>
+#include <vector>
+#include "Common.h"
+
+enum class TileSuit : uint8 {
+    Characters,
+    Bamboos,
+    Dots,
+    Symbols,
+    Flower,
+    Wild,
+};
+
+constexpr bool IsSuitValid(TileSuit Suit) {
+    return static_cast<uint8>(Suit) <= static_cast<uint8>(TileSuit::Wild);
+}
+
+enum class TileType : uint8 {
+    Normal,
+    // With regard to rules that use transparent tiles
+    Transparent,
+    _, // Deleted
+    // With repsect to Riichi
+    Aka,
+    AkaTransparent,
+    WildAssigned,
+    WildAssignedAka,
+    WildAssignedTransparent,
+    WildAssignedAkaTransparent,
+};
+
+constexpr bool IsTransparent(TileType Type) {
+    return Type == TileType::Transparent || Type == TileType::AkaTransparent ||
+           Type == TileType::WildAssignedTransparent ||
+           Type == TileType::WildAssignedAkaTransparent;
+}
+
+constexpr bool IsAka(TileType Type) {
+    return Type == TileType::Aka || Type == TileType::AkaTransparent ||
+           Type == TileType::WildAssignedAka || Type == TileType::WildAssignedAkaTransparent;
+}
+
+constexpr bool IsWildAssigned(TileType Type) {
+    return Type == TileType::WildAssigned || Type == TileType::WildAssignedTransparent ||
+           Type == TileType::WildAssignedAka || Type == TileType::WildAssignedAkaTransparent;
+}
+
+constexpr TileType ToWildAssignedType(TileType Type) {
+    switch (Type) {
+    case TileType::Normal:
+        return TileType::WildAssigned;
+    case TileType::Transparent:
+        return TileType::WildAssignedTransparent;
+    case TileType::Aka:
+        return TileType::WildAssignedAka;
+    case TileType::AkaTransparent:
+        return TileType::WildAssignedAkaTransparent;
+    default:
+        assert(false);
+        return TileType::WildAssigned;
+    }
+}
+
+struct FTile {
+    TileSuit Suit{};
+
+    // Rank of 0 indicates unknown tile; rank of -1 indicates wild tile
+    int32 Rank = 0;
+    TileType Type = TileType::Normal;
+
+    auto operator<=>(const FTile& other) const = default;
+};
+
+std::vector<FTile> ParseTilesSpec(std::string_view Spec);
+
+// Does not check if the target tile actually exists
+constexpr bool CanRepresent(const FTile& RealTile, const FTile& TargetTile) {
+    if (RealTile.Suit != TileSuit::Wild && RealTile.Suit != TargetTile.Suit) {
+        return false;
+    }
+    if (RealTile.Rank == TargetTile.Rank) {
+        return true;
+    }
+    if (RealTile.Rank == -1 &&
+        (TargetTile.Suit == TileSuit::Characters || TargetTile.Suit == TileSuit::Bamboos ||
+         TargetTile.Suit == TileSuit::Dots)) {
+        return true;
+    }
+    return false;
+}
+
+enum class ExposureType : uint8 {
+    Chow,
+    Pung,
+    OpenKong,
+    SemiOpenKong,
+    ConcealedKong,
+    Quint,
+    Sextet,
+    Flowers,
+    None,
+    Win,
+};
+
+struct FExposure {
+    ExposureType Type;
+    std::vector<FTile> Tiles;
+
+    // Tiles before wilds have been assigned
+    std::vector<FTile> OriginalTiles;
+
+    // Which tile of the tiles is called from another player.
+    int32 CalledTileIndex = -1;
+    int32 FromPlayer = -1;
+};
+
+struct FHand {
+    std::vector<FTile> PureHand;
+    std::vector<FExposure> Exposures;
+};
+
+struct FPattern {
+    int32 PatternId = -1;
+    int32 BaseScore = 0;
+    bool bIsWholeHand = false;
+};
+
+struct FTileWall {
+    int32 TotalNumTiles = 0;
+
+    int32 NumTilesRemaining = 0;
+
+    // Index, tile
+    // Index in terms of col; each col has 2 tiles. Only the top tile may be shown
+    std::map<int32, FTile> ShownTiles;
+};
+
+enum class TileOrientation : uint8 {
+    Normal,
+    UpsideDown,
+    Sideways,
+    Concealed,
+    SidewaysConcealed,
+    Taken,
+};
+
+constexpr bool IsConcealed(TileOrientation Orientation) {
+    return Orientation == TileOrientation::Concealed ||
+           Orientation == TileOrientation::SidewaysConcealed;
+}
+
+struct FDiscards {
+    std::vector<FTile> Tiles;
+    std::vector<TileOrientation> TileOrientations;
+};
+
+struct FPlayerPersistentState {
+    int32 Score;
+};
+
+enum class ChonboReason : uint8 {
+    None,
+    InsufficientHan,
+    AtoTsuke,
+    HuriTen,
+    HuriTenRiichi,
+    NoTenRiichi,
+};
+
+struct FPlayerInfo {
+    FHand Hand;
+    FDiscards Discards;
+    bool bRiichi = false;
+    int32 ExcludeSuit = -1;
+    bool bSkipped = false;
+    int32 WinMultiplier = 1;
+    ChonboReason DelayedChonbo{};
+};
+
+struct FGameCommonData {
+    // East 1: Set 1 Game 1
+    int32 SetIndex = 1;
+    int32 GameIndex = 1;
+    int32 GameRepeatIndex = 0;
+
+    // Advances regardless of repeat games.
+    int32 TotalGameIndex = 1;
+
+    int32 RiichiAmount = 0;
+    std::vector<int32> StartingScores;
+    std::vector<int32> PlayerSeats;
+};
+
+struct FGameInfo {
+    FGameCommonData CommonData;
+    int32 WallCutPosition = 0;
+    int32 TotalNumTiles = 136;
+    int32 TotalRetainTiles = 14;
+    int32 WallIndex = 0;
+    int32 WallIndexBack = 0;
+    std::vector<FPlayerPersistentState> PlayerPersistentStates;
+    std::vector<FPlayerInfo> PlayerStates;
+};
+
+enum class CallType : uint8 {
+    None,
+    Chow,
+    Pung,
+    OpenKong,
+    SemiOpenKong,
+    ConcealedKong,
+    Riichi,
+    Ron,
+    Tsumo,
+    // A no-game declaration that is made by a player as opposed to automatic
+    DeclareNoGame,
+    Flower,
+    JokerExchange,
+    DeadHand,
+};
+
+enum class NewGameReason : uint8 {
+    Normal,
+    WallGame,
+    NineNine,
+    FourWinds,
+    FourKongs,
+    FourRiichi,
+    FourChonbo,
+};
+
+enum class TranscriptEventType : uint8 {
+    None,
+    // Action & Event
+    Discard,
+    Call,
+
+    // Action only
+    Pass,
+
+    // Event only
+    Pick,
+    Win,
+    Chonbo,
+    NewGame,
+};
+
+struct FTranscriptEvent {
+    TranscriptEventType Type;
+    int32 Player = -1;
+    std::vector<FTile> Tiles;
+    std::vector<int32> Data;
+    std::vector<int32> ScoreChanges;
+    bool bIsLastPickedTile = false;
+};
+
+struct FGameTranscript {
+    FGameCommonData CommonData;
+    std::vector<FTranscriptEvent> Transcript;
+};
+
+class MahjongClient {
+public:
+    virtual ~MahjongClient() {}
+
+    virtual const FGameInfo& GetGameInfo() const {
+        return GameInfo;
+    }
+
+    // Sends the local player's action, represented as an event (sometimes with incomplete fields),
+    // to the server
+    virtual void SendInput(const FTranscriptEvent& Event) = 0;
+
+protected:
+    // Local view of the game state, which is incomplete
+    FGameInfo GameInfo;
+};
+
+class MahjongServer {
+public:
+    virtual ~MahjongServer() {}
+
+    virtual void SendEvent(int32 Player, const FTranscriptEvent& Event) = 0;
+};
+
+class MahjongBackend {
+public:
+    virtual ~MahjongBackend() {}
+
+    virtual void StartMatch() = 0;
+
+    // Processes a player's action, represented as an event (sometimes with incomplete fields).
+    // Returns true if successful, false otherwise.
+    virtual bool ProcessInput(int32 Player, const FTranscriptEvent& Event) = 0;
+};
+
+struct MahjongGameView {
+    FGameInfo GameInfo;
+    std::vector<FTile> AllTiles;
+    std::vector<FTranscriptEvent> Transcript;
+    int32 NextPickPlayer = -1;
+    int32 NextDiscardPlayer = -1;
+    int32 NextPickNumTiles = -1;
+    bool bNextPickFromBack = false;
+
+    int32 GetNumRemainingTiles() const {
+        return GameInfo.TotalNumTiles - GameInfo.TotalRetainTiles - GameInfo.WallIndex -
+               GameInfo.WallIndexBack;
+    }
+
+    std::vector<FTile> GetLastPickedTiles() const {
+        if (Transcript.empty()) {
+            return {};
+        }
+        const auto& Event = Transcript.back();
+        if (Event.Type != TranscriptEventType::Pick) {
+            return {};
+        }
+        return Event.Tiles;
+    }
+};

@@ -1,0 +1,24 @@
+// Copyright 2024 Pengfei Zhu
+// Refer to LICENSE file included.
+
+#pragma once
+
+#include "Core/Calls/Call.h"
+
+class ExposureCall : public MahjongCall {
+public:
+    explicit ExposureCall(MahjongGameView& Parent);
+    virtual ~ExposureCall() override;
+
+    virtual ExposureType GetExposureType() const = 0;
+    virtual std::vector<FTile> GetExpectedTiles(const FTile& FirstTile) const = 0;
+
+    virtual bool CheckCall(int32 Player, const FHand& SortedHand) const override;
+    virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
+    virtual void ExecuteCall(CommonMahjong& Game,
+                             const FTranscriptEvent& Event) override;
+    virtual void OnEvent(const FTranscriptEvent& Event) override;
+
+private:
+    FExposure GetExposure(const FTranscriptEvent& Event) const;
+};

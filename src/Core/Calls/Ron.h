@@ -1,0 +1,30 @@
+// Copyright 2024 Pengfei Zhu
+// Refer to LICENSE file included.
+
+#pragma once
+
+#include "Core/Calls/Call.h"
+
+class WinMatcher;
+
+struct RonOptions {
+    bool bOnlyValidWin = true;
+    bool bAllowImmediateChonbo = false;
+};
+
+class SemiOpenKong;
+
+class Ron final : public MahjongCall {
+public:
+    explicit Ron(MahjongGameView& Parent, WinMatcher& WinMatcher, const RonOptions& Options);
+    virtual ~Ron() override;
+
+    virtual bool CheckCall(int32 Player, const FHand& SortedHand) const override;
+    virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
+    virtual void ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) override;
+    virtual void OnEvent(const FTranscriptEvent& Event) override;
+
+private:
+    WinMatcher& WinMatch;
+    RonOptions Options;
+};

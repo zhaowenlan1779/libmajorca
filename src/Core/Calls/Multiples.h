@@ -1,0 +1,42 @@
+// Copyright 2024 Pengfei Zhu
+// Refer to LICENSE file included.
+
+#pragma once
+
+#include "Core/Calls/Exposure.h"
+
+class Pung final : public ExposureCall {
+public:
+    explicit Pung(MahjongGameView& Parent);
+    ~Pung() override;
+
+    ExposureType GetExposureType() const override;
+    std::vector<FTile> GetExpectedTiles(const FTile& FirstTile) const override;
+};
+
+class OpenKong final : public ExposureCall {
+public:
+    explicit OpenKong(MahjongGameView& Parent);
+    ~OpenKong() override;
+
+    ExposureType GetExposureType() const override;
+    std::vector<FTile> GetExpectedTiles(const FTile& FirstTile) const override;
+};
+
+class Quint final : public ExposureCall {
+public:
+    explicit Quint(MahjongGameView& Parent);
+    ~Quint() override;
+
+    ExposureType GetExposureType() const override;
+    std::vector<FTile> GetExpectedTiles(const FTile& FirstTile) const override;
+};
+
+class Sextet final : public ExposureCall {
+public:
+    explicit Sextet(MahjongGameView& Parent);
+    ~Sextet() override;
+
+    ExposureType GetExposureType() const override;
+    std::vector<FTile> GetExpectedTiles(const FTile& FirstTile) const override;
+};
