@@ -12,7 +12,7 @@ struct WinningCombination;
 
 class MahjongCall {
 public:
-    explicit MahjongCall(MahjongGameView& InParent) : Parent(InParent){};
+    explicit MahjongCall(MahjongGameView& InParent) : Parent(InParent) {};
     virtual ~MahjongCall() = default;
 
     virtual bool IsBeforeDiscard() const {
@@ -31,14 +31,17 @@ public:
 
 protected:
     // Helper functions
-    void SendEvent(CommonMahjong& Game, int32 Player, const FTranscriptEvent& Event) const;
-    void OnWinningHand(CommonMahjong& Game, int32 Player, const WinningCombination& Win) const;
-    void OnChonbo(CommonMahjong& Game, int32 Player) const;
+    void ApplyEvent(CommonMahjong& Game, FTranscriptEvent ActualEvent,
+                    const std::optional<FTranscriptEvent>& FilteredEvent = {},
+                    bool bAddRemainderToRiichi = true) const;
+    void OnWinningHand(CommonMahjong& Game, int32 Player, std::vector<int32> ScoreChanges) const;
+    void OnChonbo(CommonMahjong& Game, int32 Player, std::vector<int32> ScoreChanges) const;
 
     void SetNextPick(int32 Player, int32 NumTiles, bool bFromBack);
 
     std::vector<FTile> GetTilesToCall() const;
-    bool HasInHand(int32 Player, std::vector<FTile> AdditionalTiles, const std::vector<FTile>& Tiles) const;
+    bool HasInHand(int32 Player, std::vector<FTile> AdditionalTiles,
+                   const std::vector<FTile>& Tiles) const;
 
     void RemoveTileFromUnknownPureHand(int32 Player, const FTile& Tile) const;
 

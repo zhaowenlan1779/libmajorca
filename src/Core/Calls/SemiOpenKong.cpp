@@ -82,12 +82,7 @@ void SemiOpenKong::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Even
         EventToSend.ScoreChanges.clear();
         EventToSend.ScoreChanges.resize(PlayerStates.size());
     }
-
-    for (std::size_t i = 0; i < PlayerStates.size(); ++i) {
-        PlayerStates[i].Score += EventToSend.ScoreChanges[i];
-        SendEvent(Game, static_cast<int32>(i), EventToSend);
-    }
-    Parent.Transcript.emplace_back(EventToSend);
+    ApplyEvent(Game, std::move(EventToSend));
 
     // It is possible to "steal" the semi open kong
     SetNextPick(Event.Player, 1, true);

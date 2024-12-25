@@ -2,7 +2,6 @@
 // Refer to LICENSE file included.
 
 #include "Core/Calls/Ron.h"
-#include "Core/Calls/SemiOpenKong.h"
 #include "Core/WinMatcher/WinMatcher.h"
 #include "Core/CommonMahjong.h"
 #include "Core/SearchCombination.h"
@@ -12,7 +11,7 @@ Ron::Ron(MahjongGameView& InParent, WinMatcher& InWinMatcher, const RonOptions& 
 Ron::~Ron() = default;
 
 bool Ron::CheckCall(int32 Player, const FHand& SortedHand) const {
-    if (!WinMatch.IsRonAllowed(Player)) {
+    if (Parent.GameInfo.PlayerStates[Player].bDisqualified || !WinMatch.IsRonAllowed(Player)) {
         return false;
     }
     if (!Options.bAllowImmediateChonbo && WinMatch.IsRonAutomaticChonbo(Player)) {
@@ -25,9 +24,9 @@ bool Ron::CheckCall(int32 Player, const FHand& SortedHand) const {
     SortHand(Hand);
 
     if (Options.bOnlyValidWin) {
-        return WinMatch.ScoreWin(Player, SortedHand, Tile, true).has_value();
+        return WinMatch.ScoreWin(Player, Hand, Tile, true).has_value();
     } else {
-        return WinMatch.IsWinningInForm(SortedHand);
+        return WinMatch.IsWinningInForm(Hand);
     }
 }
 
@@ -42,13 +41,10 @@ void Ron::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
     auto EventToSend = Event;
     EventToSend.ScoreChanges.clear();
     EventToSend.ScoreChanges.resize(Parent.GameInfo.PlayerStates.size());
-    for (std::size_t i = 0; i < Parent.GameInfo.PlayerStates.size(); ++i) {
-        SendEvent(Game, static_cast<int32>(i), EventToSend);
-    }
-    Parent.Transcript.emplace_back(EventToSend);
+    ApplyEvent(Game, std::move(EventToSend));
 
     if (bAutoChonbo) {
-        OnChonbo(Game, Event.Player);
+        OnChonbo(Game, Event.Player, WinMatch.GetChonboScoreChanges(Event.Player));
         return;
     }
 
@@ -60,9 +56,9 @@ void Ron::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
 
     const auto Win = WinMatch.ScoreWin(Event.Player, Hand, Tile);
     if (Win.has_value()) {
-        OnWinningHand(Game, Event.Player, *Win);
+        OnWinningHand(Game, Event.Player, WinMatch.CalculateScoreChanges(Event.Player, *Win));
     } else {
-        OnChonbo(Game, Event.Player);
+        OnChonbo(Game, Event.Player, WinMatch.GetChonboScoreChanges(Event.Player));
     }
 }
 

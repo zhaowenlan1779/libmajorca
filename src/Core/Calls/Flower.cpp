@@ -82,10 +82,7 @@ void Flower::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
     EventToSend.ScoreChanges.clear();
     EventToSend.ScoreChanges.resize(PlayerStates.size());
 
-    for (std::size_t i = 0; i < PlayerStates.size(); ++i) {
-        SendEvent(Game, static_cast<int32>(i), EventToSend);
-    }
-    Parent.Transcript.emplace_back(EventToSend);
+    ApplyEvent(Game, std::move(EventToSend));
     SetNextPick(Event.Player, 1, true);
 }
 

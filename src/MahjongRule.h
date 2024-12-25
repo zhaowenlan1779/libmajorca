@@ -162,7 +162,8 @@ struct FDiscards {
 };
 
 struct FPlayerPersistentState {
-    int32 Score;
+    int32 Score{};
+    int32 Chonbo{};
 };
 
 enum class ChonboReason : uint8 {
@@ -180,6 +181,7 @@ struct FPlayerInfo {
     bool bRiichi = false;
     int32 ExcludeSuit = -1;
     bool bSkipped = false;
+    bool bDisqualified = false;
     int32 WinMultiplier = 1;
     ChonboReason DelayedChonbo{};
 };

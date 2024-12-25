@@ -8,7 +8,6 @@
 #include "Core/WinMatcher/Patterns/RiichiPatterns.h"
 #include "Core/WinMatcher/RiichiWinMatcher.h"
 
-
 RiichiWinMatcher::RiichiWinMatcher(MahjongGameView& InParent,
                                    const RiichiPatternOptions& RiichiPatternOptions,
                                    const RiichiWinOptions& InRiichiOptions)
@@ -482,7 +481,8 @@ std::vector<int32> RiichiWinMatcher::CalculateScoreChanges(int32 Player,
     int32 TotalActiveMultipliers = 0;
     int32 NumActivePlayers = 0;
     for (std::size_t It = 0; It < RawScores.size(); ++It) {
-        if (static_cast<int32>(It) == Player || (RiichiOptions.bNoScoreForSkippedPlayers && PlayerStates[It].bSkipped)) {
+        if (static_cast<int32>(It) == Player ||
+            (RiichiOptions.bNoScoreForSkippedPlayers && PlayerStates[It].bSkipped)) {
             continue;
         }
         if (PlayerSeats[It] == 0 || PlayerSeats[Player] == 0) {
@@ -1038,4 +1038,30 @@ bool RiichiWinMatcher::DoesConcealedKongChangeForm(int32 Player, const FHand& Ha
     }
 
     return false;
+}
+
+std::vector<int32> RiichiWinMatcher::GetChonboScoreChanges(int32 Player) const {
+    const auto& PlayerSeats = GameInfo().CommonData.PlayerSeats;
+    const auto& PlayerStates = GameInfo().PlayerStates;
+
+    std::vector<int32> RawScores(PlayerSeats.size());
+    for (std::size_t It = 0; It < RawScores.size(); ++It) {
+        if (static_cast<int32>(It) == Player ||
+            (!RiichiOptions.bChonboScoreForSkippedPlayers && PlayerStates[It].bSkipped)) {
+            continue;
+        }
+        if (PlayerSeats[It] == 0 || PlayerSeats[Player] == 0) {
+            RawScores[It] += 2 * RiichiOptions.ChonboBaseScore;
+        } else {
+            RawScores[It] += RiichiOptions.ChonboBaseScore;
+        }
+    }
+
+    int32 TotalMinus = 0;
+    for (std::size_t i = 0; i < RawScores.size(); ++i) {
+        // Round up
+        TotalMinus += -RawScores[i];
+    }
+    RawScores[Player] = TotalMinus;
+    return RawScores;
 }

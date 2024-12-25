@@ -112,8 +112,6 @@ endif()
 add_library(majorca SHARED
     Core/Calls/Call.cpp
     Core/Calls/Call.h
-    Core/Calls/Chow.cpp
-    Core/Calls/Chow.h
     Core/Calls/ConcealedKong.cpp
     Core/Calls/ConcealedKong.h
     Core/Calls/DeadHand.cpp
@@ -138,6 +136,8 @@ add_library(majorca SHARED
     Core/Calls/Tsumo.h
     Core/CommonMahjong.cpp
     Core/CommonMahjong.h
+    Core/Rules/RiichiMahjong.cpp
+    Core/Rules/RiichiMahjong.h
     Core/SearchCombination.cpp
     Core/SearchCombination.h
     Core/WinMatcher/CombinationWinMatcher.cpp

@@ -68,10 +68,7 @@ void JokerExchange::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Eve
     auto EventToSend = Event;
     EventToSend.ScoreChanges.clear();
     EventToSend.ScoreChanges.resize(Parent.GameInfo.PlayerStates.size());
-    for (std::size_t i = 0; i < Parent.GameInfo.PlayerStates.size(); ++i) {
-        SendEvent(Game, static_cast<int32>(i), EventToSend);
-    }
-    Parent.Transcript.emplace_back(EventToSend);
+    ApplyEvent(Game, std::move(EventToSend));
 }
 
 void JokerExchange::SetExposureDead(int32 Player, int32 ExposureIdx) {

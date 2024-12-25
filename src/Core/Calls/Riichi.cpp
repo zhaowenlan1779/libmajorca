@@ -65,23 +65,16 @@ bool Riichi::ValidateCall(const FTranscriptEvent& Event) const {
 void Riichi::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
     auto& PlayerStates = Parent.GameInfo.PlayerStates;
     PlayerStates[Event.Player].bRiichi = true;
-    Parent.GameInfo.CommonData.RiichiAmount += Options.Price;
 
     auto EventToSend = Event;
     EventToSend.ScoreChanges.clear();
     EventToSend.ScoreChanges.resize(PlayerStates.size());
     EventToSend.ScoreChanges[Event.Player] = -Options.Price;
-    for (std::size_t i = 0; i < Parent.GameInfo.PlayerPersistentStates.size(); ++i) {
-        Parent.GameInfo.PlayerPersistentStates[i].Score += EventToSend.ScoreChanges[i];
-        SendEvent(Game, static_cast<int32>(i), EventToSend);
-    }
-
-    Parent.Transcript.emplace_back(EventToSend);
+    ApplyEvent(Game, std::move(EventToSend));
 }
 
 void Riichi::OnEvent(const FTranscriptEvent& Event) {
     auto& PlayerStates = Parent.GameInfo.PlayerStates;
     PlayerStates[Event.Player].bRiichi = true;
-    Parent.GameInfo.CommonData.RiichiAmount += Options.Price;
     Parent.Transcript.emplace_back(Event);
 }

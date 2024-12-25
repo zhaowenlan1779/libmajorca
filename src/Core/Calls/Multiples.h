@@ -5,6 +5,15 @@
 
 #include "Core/Calls/Exposure.h"
 
+class Chow final : public ExposureCall {
+public:
+    explicit Chow(MahjongGameView& Parent);
+    ~Chow() override;
+
+    ExposureType GetExposureType() const override;
+    std::vector<FTile> GetExpectedTiles(const FTile& FirstTile) const override;
+};
+
 class Pung final : public ExposureCall {
 public:
     explicit Pung(MahjongGameView& Parent);

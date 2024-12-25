@@ -26,9 +26,10 @@ bool MahjongCall::HasInHand(int32 Player, std::vector<FTile> AdditionalTiles,
     return AdditionalTiles.empty();
 }
 
-void MahjongCall::SendEvent(CommonMahjong& Game, int32 Player,
-                            const FTranscriptEvent& Event) const {
-    return Game.Server->SendEvent(Player, Event);
+void MahjongCall::ApplyEvent(CommonMahjong& Game, FTranscriptEvent ActualEvent,
+                             const std::optional<FTranscriptEvent>& FilteredEvent,
+                             bool bAddRemainderToRiichi) const {
+    Game.ApplyEvent(std::move(ActualEvent), FilteredEvent, bAddRemainderToRiichi);
 }
 
 void MahjongCall::SetNextPick(int32 Player, int32 NumTiles, bool bFromBack) {
@@ -53,10 +54,12 @@ void MahjongCall::RemoveTileFromUnknownPureHand(int32 Player, const FTile& Tile)
     }
 }
 
-void MahjongCall::OnChonbo(CommonMahjong& Game, int32 Player) const {
-    Game.OnChonbo(Player);
+void MahjongCall::OnChonbo(CommonMahjong& Game, int32 Player,
+                           std::vector<int32> ScoreChanges) const {
+    Game.OnChonbo(Player, std::move(ScoreChanges));
 }
 
-void MahjongCall::OnWinningHand(CommonMahjong& Game, int32 Player, const WinningCombination& Win) const {
-    Game.OnWinningHand(Player, Win);
+void MahjongCall::OnWinningHand(CommonMahjong& Game, int32 Player,
+                                std::vector<int32> ScoreChanges) const {
+    Game.OnWinningHand(Player, std::move(ScoreChanges));
 }

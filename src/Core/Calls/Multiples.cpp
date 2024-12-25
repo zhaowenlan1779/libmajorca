@@ -3,6 +3,23 @@
 
 #include "Core/Calls/Multiples.h"
 
+Chow::Chow(MahjongGameView& Parent) : ExposureCall(Parent) {}
+Chow::~Chow() = default;
+
+ExposureType Chow::GetExposureType() const {
+    return ExposureType::Chow;
+}
+
+std::vector<FTile> Chow::GetExpectedTiles(const FTile& FirstTile) const {
+    std::vector<FTile> Tiles;
+    auto CurTile = FirstTile;
+    for (int32 i = 0; i < 3; ++i) {
+        Tiles.emplace_back(CurTile);
+        ++CurTile.Rank;
+    }
+    return Tiles;
+}
+
 Pung::Pung(MahjongGameView& Parent) : ExposureCall(Parent) {}
 Pung::~Pung() = default;
 

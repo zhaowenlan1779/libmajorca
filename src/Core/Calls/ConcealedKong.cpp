@@ -144,26 +144,16 @@ void ConcealedKong::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Eve
     }
 
     auto FilteredEvent = EventToSend;
-    FilteredEvent.Data[1] = static_cast<int32>(TileSuit::Flower);
-    FilteredEvent.Data[2] = static_cast<int32>(0);
     if (Options.bTilesHidden) {
+        FilteredEvent.Data[1] = static_cast<int32>(TileSuit::Flower);
+        FilteredEvent.Data[2] = static_cast<int32>(0);
         for (auto& Tile : FilteredEvent.Tiles) {
             if (!IsTransparent(Tile.Type)) {
                 Tile = FTile{.Suit = TileSuit::Flower, .Rank = 0};
             }
         }
     }
-
-    auto& PlayerPersistent = Parent.GameInfo.PlayerPersistentStates;
-    for (std::size_t i = 0; i < PlayerPersistent.size(); ++i) {
-        PlayerPersistent[i].Score += EventToSend.ScoreChanges[i];
-        if (static_cast<int32>(i) == Event.Player) {
-            SendEvent(Game, static_cast<int32>(i), EventToSend);
-        } else {
-            SendEvent(Game, static_cast<int32>(i), FilteredEvent);
-        }
-    }
-    Parent.Transcript.emplace_back(EventToSend);
+    ApplyEvent(Game, std::move(EventToSend), FilteredEvent);
 
     SetNextPick(Event.Player, 1, true);
 }

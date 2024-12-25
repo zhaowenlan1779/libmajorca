@@ -22,7 +22,7 @@ public:
     virtual void OnEvent(const FTranscriptEvent& Event) override;
     virtual std::vector<int32> GetScoreChange(int32 Player, const FTranscriptEvent& Event) const;
 
-    virtual void TryCancelLastKong() ;
+    virtual void TryCancelLastKong();
 
 private:
     SemiOpenKongOptions Options;

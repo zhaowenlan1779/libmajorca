@@ -12,8 +12,6 @@ struct RonOptions {
     bool bAllowImmediateChonbo = false;
 };
 
-class SemiOpenKong;
-
 class Ron final : public MahjongCall {
 public:
     explicit Ron(MahjongGameView& Parent, WinMatcher& WinMatcher, const RonOptions& Options);

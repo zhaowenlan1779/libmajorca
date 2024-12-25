@@ -148,6 +148,10 @@ struct RiichiWinOptions {
     bool bResponsibilityForcePayRepeatFeeWhenFullyCovered = true;
 
     bool bOpenKongTsumoTakenAsRon = false;
+
+    // Chonbo
+    int32 ChonboBaseScore = 2000;
+    bool bChonboScoreForSkippedPlayers = true;
 };
 
 class RiichiWinMatcher final : public CombinationWinMatcher {
@@ -190,9 +194,10 @@ private:
     std::vector<FPattern> FindPatterns(int32 Player, const FHand& SortedHand,
                                        const CombinationSearchResult& Combinations,
                                        bool IgnoreAtoTsuke = false) const;
-    std::optional<WinningCombination> ScoreWinCommonPatternsOnly(
-        int32 Player, const FHand& SortedHand, const FTile& LastTile,
-        bool IgnoreAtoTsuke = false) const;
+    std::optional<WinningCombination> ScoreWinCommonPatternsOnly(int32 Player,
+                                                                 const FHand& SortedHand,
+                                                                 const FTile& LastTile,
+                                                                 bool IgnoreAtoTsuke = false) const;
     bool IsAtoTsuke(int32 Player, const FHand& SortedHand,
                     const CombinationSearchResult& Combinations, const FPattern& Pattern,
                     const std::vector<int32>& Match) const;
@@ -216,6 +221,7 @@ private:
                                                   const WinningCombination& Win) const;
     virtual std::vector<int32> CalculateScoreChanges(int32 Player,
                                                      const WinningCombination& Win) const override;
+    virtual std::vector<int32> GetChonboScoreChanges(int32 Player) const override;
 
     std::vector<std::tuple<int32, std::unique_ptr<PatternMatcher>, std::vector<int32>>> Patterns;
 
