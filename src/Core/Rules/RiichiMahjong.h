@@ -16,9 +16,24 @@ struct TsumoOptions;
 struct SemiOpenKongOptions;
 struct ConcealedKongOptions;
 
+struct RiichiMahjongGeneralOptions {
+    enum class PenaltyType {
+        Disallowed,
+        Allowed,
+        ImmediateDisqualification,
+        DelayedChonbo,
+    };
+    PenaltyType NoTenRiichi = PenaltyType::Disallowed;
+    PenaltyType HuriTenRiichi = PenaltyType::Allowed;
+    PenaltyType DiscardSameTileAsExposure = PenaltyType::Disallowed;
+    PenaltyType ChowSlideInExposure = PenaltyType::Disallowed;
+};
+
 struct RiichiMahjongOptions {
     std::vector<FTile> AllTiles;
     std::vector<FTile> TileWall;
+
+    RiichiMahjongGeneralOptions GeneralOptions;
 
     const RiichiPatternOptions& PatternOptions;
     const RiichiWinOptions& WinOptions;
@@ -32,9 +47,13 @@ struct RiichiMahjongOptions {
 
 class RiichiMahjong final : public CommonMahjong {
 public:
-    explicit RiichiMahjong(RiichiMahjongOptions Options);
+    explicit RiichiMahjong(RiichiMahjongOptions Options, CommonMahjongMatch& Parent, FGameInfo InitGameInfo);
     virtual ~RiichiMahjong() override;
 
 private:
-    std::unique_ptr<RiichiWinMatcher> WinMatcher;
+    bool ValidateDiscardsAfterRiichi(int32 Player, const std::vector<FTile>& Tiles);
+    bool ValidateDiscardsAfterExposure(int32 Player, const std::vector<FTile>& Tiles);
+    virtual bool ValidateDiscards(int32 Player, const std::vector<FTile>& Tiles) override;
+
+    RiichiMahjongGeneralOptions RiichiOptions;
 };

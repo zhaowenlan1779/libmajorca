@@ -10,8 +10,49 @@ ConcealedKong::ConcealedKong(MahjongGameView& Parent, const ConcealedKongOptions
     : MahjongCall(Parent), Options(InOptions), WinMatch(InWinMatcher) {}
 ConcealedKong::~ConcealedKong() = default;
 
-bool ConcealedKong::ValidateCall(const FTranscriptEvent& Event) const {
-    if (Event.Player != Parent.NextDiscardPlayer) {
+AllowedEvents ConcealedKong::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
+    if (!CheckBasic(Player)) {
+        return AllowedCalls{};
+    }
+    if (!Parent.GameInfo.PlayerStates[Player].bRiichi) {
+        auto CandidateCalls = FindCalls(SortedHand, {.Suit = TileSuit::Wild, .Rank = -1},
+                                        ExposureType::ConcealedKong, Parent.AllTiles());
+        return AllowedCalls{std::move(CandidateCalls)};
+    }
+
+    auto CandidateCalls = FindCalls(SortedHand, {.Suit = TileSuit::Wild, .Rank = -1},
+                                    ExposureType::ConcealedKong, Parent.AllTiles(), true);
+    AllowedCallsExtended Out;
+    for (auto& Call : CandidateCalls) {
+        // Assign actual tiles according to the Call
+        auto Hand = Parent.GameInfo.PlayerStates[Player].Hand.PureHand;
+        std::vector<FTile> TilesAssigned;
+        for (const auto& Tile : Call.TilesInHand) {
+            auto It = std::find_if(Hand.begin(), Hand.end(), [&Tile](const FTile& It) {
+                return IsSameSuitRank(It, Tile);
+            });
+            assert(It != Hand.end());
+            TilesAssigned.emplace_back(*It);
+            Hand.erase(It);
+        }
+
+        const FTranscriptEvent CandidateEvent{
+            .Type = TranscriptEventType::Call,
+            .Player = Player,
+            .Tiles = std::move(TilesAssigned),
+            .Data = {static_cast<int32>(CallType::ConcealedKong),
+                     static_cast<int32>(Call.FirstTile.Suit), Call.FirstTile.Rank},
+        };
+        if (ValidateCall(CandidateEvent)) {
+            Out.Calls.emplace_back(std::move(Call));
+        }
+    }
+
+    return Out;
+}
+
+bool ConcealedKong::CheckBasic(int32 Player) const {
+    if (Player != Parent.NextDiscardPlayer) {
         return false;
     }
 
@@ -22,6 +63,14 @@ bool ConcealedKong::ValidateCall(const FTranscriptEvent& Event) const {
     if (!Options.bAllowKongAfterCall &&
         (Parent.Transcript.empty() || Parent.Transcript.back().Type == TranscriptEventType::Call)) {
         // Do not allow kong after a call
+        return false;
+    }
+
+    return true;
+}
+
+bool ConcealedKong::ValidateCall(const FTranscriptEvent& Event) const {
+    if (!CheckBasic(Event.Player)) {
         return false;
     }
 
@@ -37,9 +86,9 @@ bool ConcealedKong::ValidateCall(const FTranscriptEvent& Event) const {
         return false;
     }
 
-    const auto& mAllTiles = Parent.AllTiles;
+    const auto& mAllTiles = Parent.AllTiles();
     const bool CanUseWild =
-        std::lower_bound(mAllTiles.begin(), mAllTiles.end(), FirstTile) != mAllTiles.end();
+        std::binary_search(mAllTiles.begin(), mAllTiles.end(), FirstTile);
     for (std::size_t i = 0; i < Event.Tiles.size(); ++i) {
         const auto& Tile = Event.Tiles[i];
         if (!CanRepresent(Tile, FirstTile)) {
@@ -58,7 +107,11 @@ bool ConcealedKong::ValidateCall(const FTranscriptEvent& Event) const {
     if (!Options.bAllowAfterRiichi) {
         return false;
     }
-    const auto LastPickTile = Parent.GetLastPickedTiles().back();
+    
+    const auto& LastPickedTiles = Parent.GetLastPickedTiles();
+    assert(LastPickedTiles.size() == 1);
+
+    const auto LastPickTile = LastPickedTiles.back();
     if (!Options.bAllowSlideAfterRiichi &&
         std::find(Event.Tiles.begin(), Event.Tiles.end(), LastPickTile) == Event.Tiles.end()) {
         return false;
@@ -153,7 +206,7 @@ void ConcealedKong::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Eve
             }
         }
     }
-    ApplyEvent(Game, std::move(EventToSend), FilteredEvent);
+    ApplyEvent(Game, std::move(EventToSend), FilteredEvent, true);
 
     SetNextPick(Event.Player, 1, true);
 }
@@ -162,10 +215,9 @@ void ConcealedKong::OnEvent(const FTranscriptEvent& Event) {
     auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
     Hand.Exposures.emplace_back(GetExposure(Event));
     for (const auto& Tile : Event.Tiles) {
-        RemoveTileFromUnknownPureHand(Event.Player, Tile);
+        RemoveTileFromUnknownPureHand(Hand, Tile);
     }
 
-    Parent.Transcript.emplace_back(Event);
     SetNextPick(Event.Player, 1, true);
 }
 

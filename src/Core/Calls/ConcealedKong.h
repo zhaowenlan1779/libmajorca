@@ -25,12 +25,14 @@ public:
     explicit ConcealedKong(MahjongGameView& Parent, const ConcealedKongOptions& Options, WinMatcher& WinMatch);
     virtual ~ConcealedKong() override;
 
+    virtual AllowedEvents GetAllowedEvents(int32 Player, const FHand& SortedHand) const override;
     virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
     virtual void ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) override;
     virtual void OnEvent(const FTranscriptEvent& Event) override;
     virtual std::vector<int32> GetScoreChange(int32 Player, const FTranscriptEvent& Event) const;
 
 private:
+    bool CheckBasic(int32 Player) const;
     FExposure GetExposure(const FTranscriptEvent& Event) const;
 
     ConcealedKongOptions Options;

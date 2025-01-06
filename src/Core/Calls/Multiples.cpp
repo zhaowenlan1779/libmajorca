@@ -10,6 +10,13 @@ ExposureType Chow::GetExposureType() const {
     return ExposureType::Chow;
 }
 
+AllowedEvents Chow::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
+    if (Player != Parent.NextPickPlayer) {
+        return AllowedCalls{};
+    }
+    return ExposureCall::GetAllowedEvents(Player, SortedHand);
+}
+
 std::vector<FTile> Chow::GetExpectedTiles(const FTile& FirstTile) const {
     std::vector<FTile> Tiles;
     auto CurTile = FirstTile;

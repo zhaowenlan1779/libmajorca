@@ -2,13 +2,24 @@
 // Refer to LICENSE file included.
 
 #include "Core/Calls/Ron.h"
-#include "Core/WinMatcher/WinMatcher.h"
 #include "Core/CommonMahjong.h"
 #include "Core/SearchCombination.h"
+#include "Core/WinMatcher/WinMatcher.h"
+
 
 Ron::Ron(MahjongGameView& InParent, WinMatcher& InWinMatcher, const RonOptions& InOptions)
     : MahjongCall(InParent), WinMatch(InWinMatcher), Options(InOptions) {}
 Ron::~Ron() = default;
+
+AllowedEvents Ron::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
+    if (CheckCall(Player, SortedHand)) {
+        return std::vector<FTranscriptEvent>{{.Type = TranscriptEventType::Call,
+                                              .Player = Player,
+                                              .Data = {static_cast<int32>(CallType::Ron)}}};
+    } else {
+        return std::vector<FTranscriptEvent>{};
+    }
+}
 
 bool Ron::CheckCall(int32 Player, const FHand& SortedHand) const {
     if (Parent.GameInfo.PlayerStates[Player].bDisqualified || !WinMatch.IsRonAllowed(Player)) {
@@ -36,32 +47,5 @@ bool Ron::ValidateCall(const FTranscriptEvent& Event) const {
 }
 
 void Ron::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
-    const bool bAutoChonbo = WinMatch.IsRonAutomaticChonbo(Event.Player);
-
-    auto EventToSend = Event;
-    EventToSend.ScoreChanges.clear();
-    EventToSend.ScoreChanges.resize(Parent.GameInfo.PlayerStates.size());
-    ApplyEvent(Game, std::move(EventToSend));
-
-    if (bAutoChonbo) {
-        OnChonbo(Game, Event.Player, WinMatch.GetChonboScoreChanges(Event.Player));
-        return;
-    }
-
-    const auto Tile = Parent.Transcript.back().Tiles.back();
-
-    auto Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
-    Hand.PureHand.emplace_back(Tile);
-    SortHand(Hand);
-
-    const auto Win = WinMatch.ScoreWin(Event.Player, Hand, Tile);
-    if (Win.has_value()) {
-        OnWinningHand(Game, Event.Player, WinMatch.CalculateScoreChanges(Event.Player, *Win));
-    } else {
-        OnChonbo(Game, Event.Player, WinMatch.GetChonboScoreChanges(Event.Player));
-    }
-}
-
-void Ron::OnEvent(const FTranscriptEvent& Event) {
-    Parent.Transcript.emplace_back(Event);
+    AddPendingWin(Game, Event);
 }

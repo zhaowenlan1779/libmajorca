@@ -10,6 +10,7 @@ public:
     explicit Chow(MahjongGameView& Parent);
     ~Chow() override;
 
+    AllowedEvents GetAllowedEvents(int32 Player, const FHand& SortedHand) const override;
     ExposureType GetExposureType() const override;
     std::vector<FTile> GetExpectedTiles(const FTile& FirstTile) const override;
 };

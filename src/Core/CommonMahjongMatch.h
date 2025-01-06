@@ -1,0 +1,157 @@
+// Copyright 2024 Pengfei Zhu
+// Refer to LICENSE file included.
+
+#pragma once
+
+#include <memory>
+#include <random>
+#include "Core/MahjongRule.h"
+
+struct CommonMahjongOptions {
+    std::vector<FTile> AllTiles;
+    std::vector<FTile> WallTiles;
+    
+    bool bSkipWinners = true;
+    int32 NumSkippedPlayersToEndGame = 1;
+    bool bChonboResultsInDisqualification = true;
+    int32 NumDisqualifiedPlayersToEndGame = 1;
+
+    int32 StartScore = 25000;
+    int32 ScoreResolution = 100;
+    int32 RegularNumSets = 2;
+    int32 MaxNumSets = 3;
+    int32 TopMinScore = 30000;
+    // Tobi score
+    int32 MinScore = 0;
+    // Hako-shita limit
+    int32 HakoShitaLimit = -20000;
+
+    enum class HakoShitaOption {
+        // When only one person receives payment, the payment is reduced by the value missing
+        // from payers who are below hakoshita
+        // When multiple people receive payment, the reduction is distributed among them
+        // proportionally; e.g. chonbo with only 2000 points becomes 500-1000
+        DivideRemainder,
+        // Even when some people are below hakoshita, the winners always get full value
+        // The value in excess is usually then deducted from the final score
+        IgnoreRemainder,
+    };
+    HakoShitaOption HakoShita = HakoShitaOption::IgnoreRemainder;
+
+    int32 MaxScore = std::numeric_limits<int32>::max();
+
+    int32 NumGamesPerSet = 4;
+    enum class GameSeatChange {
+        Rotation,
+        FirstWinnerGoesFirst,
+    };
+    GameSeatChange SeatChange = GameSeatChange::Rotation;
+
+    enum class MultiRonOption {
+        AllowOne,
+        AllowAll,
+        NoGame,
+    };
+    MultiRonOption DoubleRon = MultiRonOption::AllowAll;
+    MultiRonOption TripleRon = MultiRonOption::NoGame;
+
+    // This is important in case of a multi-ron with chonbos
+    // In a game with tama-negi, if the player nearest has a valid win, even if
+    // the player next in order has made a chonbo, it is ignored because there is
+    // no need to reach their hand
+    int32 MaxNumProcessedValidWinners = 3;
+
+    bool bRepeatGameFeeOnlyOnFirstRon = false;
+    bool bSendAllWinDeclarations = false;
+
+    enum class WinOrdering { OyaFirst, NextSeatFirst, LastSeatFirst };
+    WinOrdering WinOrdering = WinOrdering::NextSeatFirst;
+
+    bool bAutoDetermineTenPai = true;
+    bool bRiichiForceTenPai = true;
+    bool bChonboIfRiichiDeclaresNoTen = true;
+    bool bDisqualifiedForceNoTen = true;
+
+    enum class OyaRepeatOption {
+        NoTen,
+        TenPai,
+        WinAny,
+        WinFirst,
+        SoleWinner,
+        NoRepeat,
+    };
+    std::vector<OyaRepeatOption> OyaRepeat = {OyaRepeatOption::TenPai, OyaRepeatOption::TenPai,
+                                              OyaRepeatOption::TenPai, OyaRepeatOption::TenPai};
+    bool bOyaRepeatsOnSpecialNoGame = true;
+    bool bOyaRepeatsOnSelfChonbo = false;
+    bool bOyaRepeatsOnOtherChonbo = true;
+    bool bIsOyaRepeatOptional = false;
+
+    enum class OyaOption {
+        Never,
+        Optional,
+        AlwaysIfTop,
+        OptionalIfTop,
+    };
+    OyaOption OyaEndGameOnLastWin = OyaOption::Never;
+    OyaOption OyaEndGameOnLastTenPai = OyaOption::Never;
+
+    bool bTopGoesToFirstPlayer = true;
+
+    bool bIncrementRepeatOnNoTen = true;
+    bool bIncrementRepeatOnNoWin = true;
+};
+
+class CommonMahjong;
+
+// Logic common to both the backend and the player side of the match
+class CommonMahjongMatch : public MahjongBackend {
+public:
+    explicit CommonMahjongMatch();
+    virtual ~CommonMahjongMatch() override;
+
+    virtual void OnGameEnd();
+
+protected:
+    virtual bool ProcessInput(int32 Player, const FTranscriptEvent& Event) override;
+
+    virtual bool HandleOyaOption(const FTranscriptEvent& Event);
+
+    enum class MatchEnd {
+        Always,
+        Never,
+        IfNoRepeat,
+    };
+    virtual MatchEnd ShouldMatchEnd() const;
+    virtual bool IsAllLast() const;
+    virtual bool IsPlayerTop(int32 Player) const;
+
+    enum class OyaRepeat {
+        Always,
+        Never,
+        Never_IncrementRepeat,
+        Optional,
+    };
+    virtual OyaRepeat CheckOyaRepeat(const FTranscriptEvent& Event) const;
+    
+    virtual void ProcessGameEnd(OyaRepeat Repeat);
+    virtual void RotatePlayerSeats(std::vector<int32>& Seats) const;
+    virtual void CreateNextGame(FGameInfo InitGameInfo) = 0;
+
+    virtual void EndMatch();
+
+    CommonMahjongOptions Options;
+
+    std::unique_ptr<CommonMahjong> Game;
+    std::unique_ptr<MahjongServer> Server;
+
+    std::vector<FGameTranscript> MatchTranscript;
+
+    std::random_device Rng;
+    std::seed_seq SeedSeq;
+    std::mt19937 Gen;
+
+    bool bWaitingForOyaOption = false;
+
+    friend class CommonMahjong;
+};

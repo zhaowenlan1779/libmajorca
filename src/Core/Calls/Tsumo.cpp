@@ -10,8 +10,20 @@ Tsumo::Tsumo(MahjongGameView& InParent, WinMatcher& InWinMatcher, const TsumoOpt
     : MahjongCall(InParent), WinMatch(InWinMatcher), Options(InOptions) {}
 Tsumo::~Tsumo() = default;
 
+AllowedEvents Tsumo::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
+    FTranscriptEvent CandidateEvent{.Type = TranscriptEventType::Call,
+                                    .Player = Player,
+                                    .Data = {static_cast<int32>(CallType::Tsumo)}};
+    if (ValidateCall(CandidateEvent)) {
+        return std::vector<FTranscriptEvent>{std::move(CandidateEvent)};
+    } else {
+        return std::vector<FTranscriptEvent>{};
+    }
+}
+
 bool Tsumo::ValidateCall(const FTranscriptEvent& Event) const {
-    if (Parent.GameInfo.PlayerStates[Event.Player].bDisqualified || !WinMatch.IsTsumoAllowed(Event.Player)) {
+    if (Parent.GameInfo.PlayerStates[Event.Player].bDisqualified ||
+        !WinMatch.IsTsumoAllowed(Event.Player)) {
         return false;
     }
 
@@ -30,32 +42,5 @@ bool Tsumo::ValidateCall(const FTranscriptEvent& Event) const {
 }
 
 void Tsumo::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
-    const bool bAutoChonbo = WinMatch.IsTsumoAutomaticChonbo(Event.Player);
-
-    auto EventToSend = Event;
-    EventToSend.ScoreChanges.clear();
-    EventToSend.ScoreChanges.resize(Parent.GameInfo.PlayerStates.size());
-    ApplyEvent(Game, std::move(EventToSend));
-
-    if (bAutoChonbo) {
-        OnChonbo(Game, Event.Player, WinMatch.GetChonboScoreChanges(Event.Player));
-        return;
-    }
-
-    const auto Tiles = Parent.GetLastPickedTiles();
-
-    auto Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
-    SortHand(Hand);
-
-    const auto Win = Tiles.empty() ? WinMatch.ScoreWin(Event.Player, Hand, {})
-                                   : WinMatch.ScoreWin(Event.Player, Hand, Tiles.back());
-    if (Win.has_value()) {
-        OnWinningHand(Game, Event.Player, WinMatch.CalculateScoreChanges(Event.Player, *Win));
-    } else {
-        OnChonbo(Game, Event.Player, WinMatch.GetChonboScoreChanges(Event.Player));
-    }
-}
-
-void Tsumo::OnEvent(const FTranscriptEvent& Event) {
-    Parent.Transcript.emplace_back(Event);
+    AddPendingWin(Game, Event);
 }

@@ -152,6 +152,8 @@ struct RiichiWinOptions {
     // Chonbo
     int32 ChonboBaseScore = 2000;
     bool bChonboScoreForSkippedPlayers = true;
+
+    // WallGameTenPai
 };
 
 class RiichiWinMatcher final : public CombinationWinMatcher {
@@ -219,7 +221,7 @@ private:
     // Point value related
     std::pair<int32, int32> ComputeResponsibility(int32 Player,
                                                   const WinningCombination& Win) const;
-    virtual std::vector<int32> CalculateScoreChanges(int32 Player,
+    virtual std::vector<int32> CalculateScoreChanges(const FTranscriptEvent& Event,
                                                      const WinningCombination& Win) const override;
     virtual std::vector<int32> GetChonboScoreChanges(int32 Player) const override;
 

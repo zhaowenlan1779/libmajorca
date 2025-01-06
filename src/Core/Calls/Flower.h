@@ -7,6 +7,7 @@
 
 struct FlowerOptions {
     bool bAllowFlowerAfterCall = true;
+    bool bAllowAfterRiichi = true;
     bool bAllowWild = true;
     std::vector<FTile> NukiTiles;
     int32 MinRemainingTiles = 1;
@@ -17,11 +18,13 @@ public:
     explicit Flower(MahjongGameView& Parent, const FlowerOptions& Options);
     virtual ~Flower() override;
 
+    virtual AllowedEvents GetAllowedEvents(int32 Player, const FHand& SortedHand) const override;
     virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
     virtual void ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) override;
     virtual void OnEvent(const FTranscriptEvent& Event) override;
 
 private:
+    bool CheckBasic(int32 Player) const;
     FTile GetAssignedTile(const FTranscriptEvent& Event) const;
 
     FlowerOptions Options;

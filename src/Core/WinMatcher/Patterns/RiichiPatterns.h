@@ -6,7 +6,7 @@
 #include <map>
 #include <memory>
 #include <vector>
-#include "Common.h"
+#include "Core/Common.h"
 
 enum class RiichiPatterns {
     // Yakumans
@@ -84,6 +84,23 @@ struct RiichiPatternOptions {
     bool AllGreenRequiresDragon = false;
     bool UseLocalPatterns = false;
     int32 HumanWinHan = -1;
+
+    bool FlowerCountsAsKongTsumo = false;
+    
+    bool FlowerBreaksYiPaTsu = false;
+    bool JokerExchangeBreaksYiPaTsu = false;
+    bool ConcealedKongBreaksYiPaTsu = true;
+    bool TsumoWinBreaksYiPaTsu = false;
+    
+    bool FlowerBreaksDoubleRiichi = false;
+    bool JokerExchangeBreaksDoubleRiichi = false;
+    bool ConcealedKongBreaksDoubleRiichi = true;
+    bool TsumoWinBreaksDoubleRiichi = false;
+
+    bool FlowerBreaksYakuman = true;
+    bool JokerExchangeBreaksYakuman = true;
+    bool ConcealedKongBreaksYakuman = true;
+    bool TsumoWinBreaksYakuman = false;
 };
 
 class WinMatcher;

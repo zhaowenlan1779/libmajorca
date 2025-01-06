@@ -7,7 +7,7 @@
 
 #include <optional>
 #include <vector>
-#include "MahjongRule.h"
+#include "Core/MahjongRule.h"
 
 enum class CombinationType {
     None,
@@ -32,8 +32,7 @@ struct Combination {
     std::vector<FTile> Tiles;
     std::vector<FTile> OriginalTiles;
 
-    bool operator==(const Combination& other) const = default;
-    bool operator<(const Combination& other) const;
+    std::strong_ordering operator<=>(const Combination& other) const;
 };
 
 using CombinationPattern = std::vector<CombinationType>;
@@ -62,7 +61,13 @@ enum FourteenCardinalResults {
 FourteenCardinalResults SearchFourteenCardinals(const FHand& SortedHand,
                                                 const std::optional<FTile>& LastTile = {});
 
-std::vector<std::vector<FTile>> FindCalls(const FHand& SortedHand, const FTile& TileToCall, ExposureType Type,
-                                     const std::vector<FTile>& AllTiles);
+struct AllowedCall {
+    std::vector<FTile> TilesInHand;
+    FTile FirstTile;
+};
+
+std::vector<AllowedCall> FindCalls(const FHand& SortedHand, const FTile& TileToCall,
+                                   ExposureType Type, const std::vector<FTile>& AllTiles,
+                                   bool bExtended = false);
 
 void SortHand(FHand& Hand);

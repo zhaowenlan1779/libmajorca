@@ -17,6 +17,7 @@ public:
     explicit SemiOpenKong(MahjongGameView& Parent, const SemiOpenKongOptions& Options);
     virtual ~SemiOpenKong() override;
 
+    virtual AllowedEvents GetAllowedEvents(int32 Player, const FHand& SortedHand) const override;
     virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
     virtual void ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) override;
     virtual void OnEvent(const FTranscriptEvent& Event) override;
@@ -25,5 +26,7 @@ public:
     virtual void TryCancelLastKong();
 
 private:
+    bool CheckBasic(int32 Player) const;
+
     SemiOpenKongOptions Options;
 };

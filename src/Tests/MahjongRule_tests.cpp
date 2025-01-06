@@ -1,5 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
-#include "MahjongRule.h"
+#include "Core/MahjongRule.h"
 
 TEST_CASE("ParseTilesSpec", "[MahjongRule]") {
     SECTION("parse uniform tiles") {

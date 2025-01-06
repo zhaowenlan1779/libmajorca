@@ -11,7 +11,7 @@ PatternMatcher::~PatternMatcher() = default;
 const FGameInfo& PatternMatcher::GameInfo() const {
     return Parent.GameInfo();
 }
-const std::vector<FTranscriptEvent>& PatternMatcher::Transcript() const {
+std::span<const FTranscriptEvent> PatternMatcher::Transcript() const {
     return Parent.Transcript();
 }
 bool PatternMatcher::IsHandConcealed(int32 Player) const {

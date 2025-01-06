@@ -7,20 +7,14 @@
 #include "Core/SearchCombination.h"
 #include "Core/WinMatcher/WinMatcher.h"
 
-bool WinningCombination::operator<(const WinningCombination& Other) const {
-    if (BaseScore < Other.BaseScore) {
-        return true;
+std::strong_ordering WinningCombination::operator<=>(const WinningCombination& Other) const {
+    if (const auto Ordering = BaseScore <=> Other.BaseScore; std::is_neq(Ordering)) {
+        return Ordering;
     }
-    if (BaseScore > Other.BaseScore) {
-        return false;
+    if (const auto Ordering = Han <=> Other.Han; std::is_neq(Ordering)) {
+        return Ordering;
     }
-    if (Han < Other.Han) {
-        return true;
-    }
-    if (Han > Other.Han) {
-        return false;
-    }
-    return Fu < Other.Fu;
+    return Fu <=> Other.Fu;
 }
 
 WinMatcher::WinMatcher(MahjongGameView& InParent, const WinMatcherOptions& InOptions)
@@ -28,23 +22,24 @@ WinMatcher::WinMatcher(MahjongGameView& InParent, const WinMatcherOptions& InOpt
 WinMatcher::~WinMatcher() = default;
 
 const std::vector<FTile>& WinMatcher::AllTiles() const {
-    return Parent.AllTiles;
+    return Parent.AllTiles();
 }
 
 const FGameInfo& WinMatcher::GameInfo() const {
     return Parent.GameInfo;
 }
 
-const std::vector<FTranscriptEvent>& WinMatcher::Transcript() const {
-    return Parent.Transcript;
+std::span<const FTranscriptEvent> WinMatcher::Transcript() const {
+    const auto& mTranscript = Parent.Transcript;
+    return {mTranscript.begin(), mTranscript.begin() + GetLastEventIndex() + 1};
 }
 
 bool WinMatcher::IsHandConcealed(int32 Player) const {
     const auto& Exposures = GameInfo().PlayerStates[Player].Hand.Exposures;
     return std::find_if(Exposures.begin(), Exposures.end(), [](const FExposure& Exposure) {
-        return Exposure.Type != ExposureType::ConcealedKong &&
-               Exposure.Type != ExposureType::Flowers && Exposure.Type != ExposureType::Win;
-    }) == Exposures.end();
+               return Exposure.Type != ExposureType::ConcealedKong &&
+                      Exposure.Type != ExposureType::Flowers && Exposure.Type != ExposureType::Win;
+           }) == Exposures.end();
 }
 
 bool WinMatcher::IsTsumo() const {
@@ -84,4 +79,15 @@ std::vector<FTile> WinMatcher::GetWaitingTilesInForm(const FHand& Hand) const {
         }
     }
     return Out;
+}
+
+int32 WinMatcher::GetLastEventIndex() const {
+    const auto& mTranscript = Parent.Transcript;
+    int32 Idx = mTranscript.size() - 1;
+    while (Idx >= 0 && mTranscript[Idx].Type == TranscriptEventType::Call &&
+           (mTranscript[Idx].Data[0] == static_cast<int32>(CallType::Ron) ||
+            mTranscript[Idx].Data[0] == static_cast<int32>(CallType::Tsumo))) {
+        --Idx;
+    }
+    return Idx;
 }

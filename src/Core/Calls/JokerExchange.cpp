@@ -7,8 +7,79 @@ JokerExchange::JokerExchange(MahjongGameView& Parent, const JokerExchangeOptions
     : MahjongCall(Parent), Options(InOptions) {}
 JokerExchange::~JokerExchange() = default;
 
+AllowedEvents JokerExchange::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
+    std::vector<FTranscriptEvent> Out;
+    if (!CheckBasic(Player)) {
+        return Out;
+    }
+
+    const auto& LastPickedTiles = Parent.GetLastPickedTiles();
+    const auto& PlayerStates = Parent.GameInfo.PlayerStates;
+    const bool bRiichi = PlayerStates[Player].bRiichi;
+
+    for (int32 PlayerIdx = 0; PlayerIdx < static_cast<int32>(PlayerStates.size()); ++PlayerIdx) {
+        const auto& Exposures = PlayerStates[PlayerIdx].Hand.Exposures;
+        for (int32 ExposureIdx = 0; ExposureIdx < static_cast<int32>(Exposures.size());
+             ++ExposureIdx) {
+            const auto& Exposure = Exposures[ExposureIdx];
+            if (DeadExposures.count({PlayerIdx, ExposureIdx})) {
+                continue;
+            }
+            if ((Exposure.Type == ExposureType::Flowers && !Options.bAllowExchangeFlowers) ||
+                (Exposure.Type == ExposureType::ConcealedKong &&
+                 !Options.bAllowExchangeConcealedKong)) {
+                continue;
+            }
+            for (int32 TileIdx = 0; TileIdx < static_cast<int32>(Exposure.OriginalTiles.size());
+                 ++TileIdx) {
+                if (bRiichi) {
+                    if (IsSameSuitRank(Exposure.Tiles[TileIdx], LastPickedTiles.back())) {
+                        Out.emplace_back(
+                            FTranscriptEvent{.Type = TranscriptEventType::Call,
+                                             .Player = Player,
+                                             .Tiles = {LastPickedTiles.back()},
+                                             .Data = {static_cast<int32>(CallType::JokerExchange),
+                                                      PlayerIdx, ExposureIdx, TileIdx}});
+                    }
+                    continue;
+                }
+
+                const TileComparatorSuitRank TileCmp;
+                const auto [Begin, End] =
+                    std::equal_range(SortedHand.PureHand.begin(), SortedHand.PureHand.end(),
+                                     Exposure.Tiles[TileIdx], TileCmp);
+                const auto BeginIdx = Begin - SortedHand.PureHand.begin();
+                const auto EndIdx = End - SortedHand.PureHand.end();
+                for (int32 i = BeginIdx; i < EndIdx; ++i) {
+                    if (i != BeginIdx && SortedHand.PureHand[i] == SortedHand.PureHand[i - 1]) {
+                        continue;
+                    }
+                    Out.emplace_back(
+                        FTranscriptEvent{.Type = TranscriptEventType::Call,
+                                         .Player = Player,
+                                         .Tiles = {SortedHand.PureHand[i]},
+                                         .Data = {static_cast<int32>(CallType::JokerExchange),
+                                                  PlayerIdx, ExposureIdx, TileIdx}});
+                }
+            }
+        }
+    }
+    return Out;
+}
+
+bool JokerExchange::CheckBasic(int32 Player) const {
+    if (Player != Parent.NextDiscardPlayer) {
+        return false;
+    }
+    const auto& PlayerStates = Parent.GameInfo.PlayerStates;
+    if (PlayerStates[Player].bRiichi && !Options.bAllowAfterRiichi) {
+        return false;
+    }
+    return true;
+}
+
 bool JokerExchange::ValidateCall(const FTranscriptEvent& Event) const {
-    if (Event.Player != Parent.NextDiscardPlayer) {
+    if (!CheckBasic(Event.Player)) {
         return false;
     }
 
@@ -16,6 +87,7 @@ bool JokerExchange::ValidateCall(const FTranscriptEvent& Event) const {
         !HasInHand(Event.Player, {}, Event.Tiles)) {
         return false;
     }
+
     const int32 PlayerIdx = Event.Data[1];
     const int32 ExposureIdx = Event.Data[2];
     const int32 TileIdx = Event.Data[3];
@@ -24,7 +96,8 @@ bool JokerExchange::ValidateCall(const FTranscriptEvent& Event) const {
     }
 
     const auto& PlayerStates = Parent.GameInfo.PlayerStates;
-    if (Event.Player == PlayerIdx || PlayerIdx < 0 || static_cast<std::size_t>(PlayerIdx) >= PlayerStates.size()) {
+    if (Event.Player == PlayerIdx || PlayerIdx < 0 ||
+        static_cast<std::size_t>(PlayerIdx) >= PlayerStates.size()) {
         return false;
     }
     const auto& Exposures = PlayerStates[PlayerIdx].Hand.Exposures;
@@ -40,8 +113,7 @@ bool JokerExchange::ValidateCall(const FTranscriptEvent& Event) const {
     if (TileIdx < 0 || static_cast<std::size_t>(TileIdx) >= Exposure.Tiles.size()) {
         return false;
     }
-    if (Event.Tiles[0].Suit != Exposure.Tiles[TileIdx].Suit ||
-        Event.Tiles[0].Rank != Exposure.Tiles[TileIdx].Rank) {
+    if (!IsSameSuitRank(Event.Tiles[0], Exposure.Tiles[TileIdx])) {
         return false;
     }
     if (Exposure.OriginalTiles[TileIdx].Suit != TileSuit::Wild &&
@@ -49,6 +121,13 @@ bool JokerExchange::ValidateCall(const FTranscriptEvent& Event) const {
         return false;
     }
 
+    if (Parent.GameInfo.PlayerStates[Event.Player].bRiichi) {
+        const auto& LastPickedTiles = Parent.GetLastPickedTiles();
+        assert(LastPickedTiles.size() == 1);
+        if (Event.Tiles[0] != LastPickedTiles.back()) {
+            return false;
+        }
+    }
     return true;
 }
 
@@ -65,10 +144,11 @@ void JokerExchange::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Eve
     EraseSingle(Hand.PureHand, Event.Tiles[0]);
     Hand.PureHand.emplace_back(Tile);
 
+    const auto& LastPickedTiles = Parent.GetLastPickedTiles();
     auto EventToSend = Event;
-    EventToSend.ScoreChanges.clear();
-    EventToSend.ScoreChanges.resize(Parent.GameInfo.PlayerStates.size());
-    ApplyEvent(Game, std::move(EventToSend));
+    EventToSend.bIsLastPickedTile =
+        std::find(LastPickedTiles.begin(), LastPickedTiles.end(), Tile) != LastPickedTiles.end();
+    ApplyEvent(Game, EventToSend);
 }
 
 void JokerExchange::SetExposureDead(int32 Player, int32 ExposureIdx) {
@@ -85,13 +165,11 @@ void JokerExchange::OnEvent(const FTranscriptEvent& Event) {
     const auto Tile = Exposure.OriginalTiles[TileIdx];
     Exposure.Tiles[TileIdx] = Exposure.OriginalTiles[TileIdx] = Event.Tiles[0];
 
-    RemoveTileFromUnknownPureHand(Event.Player, Event.Tiles[0]);
+    RemoveTileFromUnknownPureHand(Hand, Event.Tiles[0]);
     if (IsTransparent(Tile.Type)) {
         Hand.PureHand.emplace_back(Tile);
     } else {
         // Forget about the tile
         Hand.PureHand.emplace_back(FTile{.Suit = TileSuit::Flower, .Rank = 0});
     }
-
-    Parent.Transcript.emplace_back(Event);
 }

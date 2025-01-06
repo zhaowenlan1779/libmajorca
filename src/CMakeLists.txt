@@ -109,52 +109,6 @@ else()
     endif()
 endif()
 
-add_library(majorca SHARED
-    Core/Calls/Call.cpp
-    Core/Calls/Call.h
-    Core/Calls/ConcealedKong.cpp
-    Core/Calls/ConcealedKong.h
-    Core/Calls/DeadHand.cpp
-    Core/Calls/DeadHand.h
-    Core/Calls/Exposure.cpp
-    Core/Calls/Exposure.h
-    Core/Calls/Flower.cpp
-    Core/Calls/Flower.h
-    Core/Calls/JokerExchange.cpp
-    Core/Calls/JokerExchange.h
-    Core/Calls/Multiples.cpp
-    Core/Calls/Multiples.h
-    Core/Calls/NoGame.cpp
-    Core/Calls/NoGame.h
-    Core/Calls/Riichi.cpp
-    Core/Calls/Riichi.h
-    Core/Calls/Ron.cpp
-    Core/Calls/Ron.h
-    Core/Calls/SemiOpenKong.cpp
-    Core/Calls/SemiOpenKong.h
-    Core/Calls/Tsumo.cpp
-    Core/Calls/Tsumo.h
-    Core/CommonMahjong.cpp
-    Core/CommonMahjong.h
-    Core/Rules/RiichiMahjong.cpp
-    Core/Rules/RiichiMahjong.h
-    Core/SearchCombination.cpp
-    Core/SearchCombination.h
-    Core/WinMatcher/CombinationWinMatcher.cpp
-    Core/WinMatcher/CombinationWinMatcher.h
-    Core/WinMatcher/Patterns/Pattern.cpp
-    Core/WinMatcher/Patterns/Pattern.h
-    Core/WinMatcher/Patterns/RiichiPatterns.cpp
-    Core/WinMatcher/Patterns/RiichiPatterns.h
-    Core/WinMatcher/RiichiWinMatcher.cpp
-    Core/WinMatcher/RiichiWinMatcher.h
-    Core/WinMatcher/TemplateWinMatcher.cpp
-    Core/WinMatcher/TemplateWinMatcher.h
-    Core/WinMatcher/WinMatcher.cpp
-    Core/WinMatcher/WinMatcher.h
-    MahjongRule.cpp
-    MahjongRule.h
-)
-
-
+add_subdirectory(Core)
 add_subdirectory(Tests)
+add_subdirectory(FrontendCli)

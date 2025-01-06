@@ -7,6 +7,7 @@
 #include "Core/Calls/Call.h"
 
 struct JokerExchangeOptions {
+    bool bAllowAfterRiichi = true;
     bool bAllowExchangeFlowers = true;
     bool bAllowExchangeConcealedKong = true;
 };
@@ -16,13 +17,16 @@ public:
     explicit JokerExchange(MahjongGameView& Parent, const JokerExchangeOptions& Options);
     virtual ~JokerExchange() override;
 
+    virtual AllowedEvents GetAllowedEvents(int32 Player, const FHand& SortedHand) const override;
     virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
     virtual void ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) override;
     virtual void OnEvent(const FTranscriptEvent& Event) override;
 
     virtual void SetExposureDead(int32 Player, int32 ExposureIdx);
 
-protected:
+private:
+    bool CheckBasic(int32 Player) const;
+
     std::set<std::pair<int32, int32>> DeadExposures;
     JokerExchangeOptions Options;
 };

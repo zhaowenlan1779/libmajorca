@@ -18,7 +18,18 @@ bool ExposureCall::CheckCall(int32 Player, const FHand& SortedHand) const {
     if (Tiles.empty()) {
         return false;
     }
-    return !FindCalls(SortedHand, Tiles.back(), GetExposureType(), Parent.AllTiles).empty();
+    return !FindCalls(SortedHand, Tiles.back(), GetExposureType(), Parent.AllTiles()).empty();
+}
+
+AllowedEvents ExposureCall::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
+    if (Parent.GameInfo.PlayerStates[Player].bRiichi) {
+        return AllowedCalls{};
+    }
+    const auto Tiles = GetTilesToCall();
+    if (Tiles.empty()) {
+        return AllowedCalls{};
+    }
+    return AllowedCalls{FindCalls(SortedHand, Tiles.back(), GetExposureType(), Parent.AllTiles())};
 }
 
 bool ExposureCall::ValidateCall(const FTranscriptEvent& Event) const {
@@ -38,7 +49,7 @@ bool ExposureCall::ValidateCall(const FTranscriptEvent& Event) const {
     if (Event.Tiles.size() != ExpectedTiles.size()) {
         return false;
     }
-    const auto& mAllTiles = Parent.AllTiles;
+    const auto& mAllTiles = Parent.AllTiles();
     auto It = mAllTiles.begin();
     for (std::size_t i = 0; i < Event.Tiles.size(); ++i) {
         const auto& ExpectedTile = ExpectedTiles[i];
@@ -49,7 +60,7 @@ bool ExposureCall::ValidateCall(const FTranscriptEvent& Event) const {
         if (Tile.Suit == TileSuit::Wild || Tile.Rank == -1) {
             // In addition, we need to ensure that the expected tile can be represented by wilds
             It = std::lower_bound(It, mAllTiles.end(), ExpectedTile);
-            if (It == mAllTiles.end()) {
+            if (*It != ExpectedTile || It == mAllTiles.end()) {
                 return false;
             }
         }
@@ -97,11 +108,7 @@ void ExposureCall::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Even
             EraseSingle(Hand.PureHand, Tile);
         }
     }
-
-    auto EventToSend = Event;
-    EventToSend.ScoreChanges.clear();
-    EventToSend.ScoreChanges.resize(Parent.GameInfo.PlayerStates.size());
-    ApplyEvent(Game, std::move(EventToSend));
+    ApplyEvent(Game, Event);
 }
 
 void ExposureCall::OnEvent(const FTranscriptEvent& Event) {
@@ -119,8 +126,6 @@ void ExposureCall::OnEvent(const FTranscriptEvent& Event) {
         if (EraseSingle(AdditionalTiles, Tile)) {
             continue;
         }
-        RemoveTileFromUnknownPureHand(Event.Player, Tile);
+        RemoveTileFromUnknownPureHand(Hand, Tile);
     }
-
-    Parent.Transcript.emplace_back(Event);
 }

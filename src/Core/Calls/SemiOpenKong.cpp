@@ -8,12 +8,12 @@ SemiOpenKong::SemiOpenKong(MahjongGameView& Parent, const SemiOpenKongOptions& I
     : MahjongCall(Parent), Options(InOptions) {}
 SemiOpenKong::~SemiOpenKong() = default;
 
-bool SemiOpenKong::ValidateCall(const FTranscriptEvent& Event) const {
-    if (Event.Player != Parent.NextDiscardPlayer) {
+bool SemiOpenKong::CheckBasic(int32 Player) const {
+    if (Player != Parent.NextDiscardPlayer) {
         return false;
     }
 
-    if (Parent.GameInfo.PlayerStates[Event.Player].bRiichi && !Options.bAllowAfterRiichi) {
+    if (Parent.GameInfo.PlayerStates[Player].bRiichi && !Options.bAllowAfterRiichi) {
         return false;
     }
 
@@ -27,10 +27,74 @@ bool SemiOpenKong::ValidateCall(const FTranscriptEvent& Event) const {
         return false;
     }
 
+    return true;
+}
+
+AllowedEvents SemiOpenKong::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
+    std::vector<FTranscriptEvent> Out;
+    if (!CheckBasic(Player)) {
+        return Out;
+    }
+
+    const auto& LastPickedTiles = Parent.GetLastPickedTiles();
+    const auto& PlayerStates = Parent.GameInfo.PlayerStates;
+    const bool bRiichi = PlayerStates[Player].bRiichi;
+
+    const auto& Exposures = PlayerStates[Player].Hand.Exposures;
+    const auto& mAllTiles = Parent.AllTiles();
+    for (int32 ExposureIdx = 0; ExposureIdx < static_cast<int32>(Exposures.size()); ++ExposureIdx) {
+        const auto& Exposure = Exposures[ExposureIdx];
+        if (Exposure.Type != ExposureType::Pung) {
+            continue;
+        }
+
+        const bool CanUseWild = std::binary_search(
+            mAllTiles.begin(), mAllTiles.end(),
+            FTile{.Suit = Exposure.Tiles[0].Suit, .Rank = Exposure.Tiles[0].Rank});
+
+        const auto HandleTile = [&Exposure, CanUseWild, Player, &LastPickedTiles, ExposureIdx,
+                                 &Out](const FTile& Tile) {
+            if (IsSameSuitRank(Tile, Exposure.Tiles[0]) ||
+                (CanUseWild && CanRepresent(Tile, Exposure.Tiles[0]))) {
+                Out.emplace_back(FTranscriptEvent{
+                    .Type = TranscriptEventType::Call,
+                    .Player = Player,
+                    .Tiles = {LastPickedTiles.back()},
+                    .Data = {static_cast<int32>(CallType::SemiOpenKong), ExposureIdx}});
+            }
+        };
+        if (bRiichi) {
+            HandleTile(LastPickedTiles.back());
+            continue;
+        }
+
+        for (std::size_t i = 0; i < SortedHand.PureHand.size(); ++i) {
+            if (i != 0 && SortedHand.PureHand[i] == SortedHand.PureHand[i - 1]) {
+                continue;
+            }
+            HandleTile(SortedHand.PureHand[i]);
+        }
+    }
+    return Out;
+}
+
+bool SemiOpenKong::ValidateCall(const FTranscriptEvent& Event) const {
+    if (!CheckBasic(Event.Player)) {
+        return false;
+    }
+
     if (Event.Data.size() != 2 || Event.Tiles.size() != 1 ||
         !HasInHand(Event.Player, {}, Event.Tiles)) {
         return false;
     }
+    if (Parent.GameInfo.PlayerStates[Event.Player].bRiichi) {
+        const auto& LastPickedTiles = Parent.GetLastPickedTiles();
+        assert(LastPickedTiles.size() == 1);
+        if (Event.Tiles[0] != LastPickedTiles.back()) {
+            return false;
+        }
+    }
+
     const int32 ExposureIdx = Event.Data[1];
     auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
     if (ExposureIdx < 0 || static_cast<std::size_t>(ExposureIdx) >= Hand.Exposures.size()) {
@@ -41,14 +105,14 @@ bool SemiOpenKong::ValidateCall(const FTranscriptEvent& Event) const {
         return false;
     }
 
-    const auto& mAllTiles = Parent.AllTiles;
+    const auto& mAllTiles = Parent.AllTiles();
     const bool CanUseWild =
-        std::lower_bound(mAllTiles.begin(), mAllTiles.end(), Exposure.Tiles[0]) != mAllTiles.end();
+        std::binary_search(mAllTiles.begin(), mAllTiles.end(),
+                           FTile{.Suit = Exposure.Tiles[0].Suit, .Rank = Exposure.Tiles[0].Rank});
     if (CanUseWild) {
         return CanRepresent(Event.Tiles[0], Exposure.Tiles[0]);
     } else {
-        return Event.Tiles[0].Rank == Exposure.Tiles[0].Rank &&
-               Event.Tiles[0].Suit == Exposure.Tiles[0].Suit;
+        return IsSameSuitRank(Event.Tiles[0], Exposure.Tiles[0]);
     }
 }
 
@@ -82,7 +146,7 @@ void SemiOpenKong::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Even
         EventToSend.ScoreChanges.clear();
         EventToSend.ScoreChanges.resize(PlayerStates.size());
     }
-    ApplyEvent(Game, std::move(EventToSend));
+    ApplyEvent(Game, std::move(EventToSend), {}, true);
 
     // It is possible to "steal" the semi open kong
     SetNextPick(Event.Player, 1, true);
@@ -104,9 +168,8 @@ void SemiOpenKong::OnEvent(const FTranscriptEvent& Event) {
     Exposure.Type = ExposureType::SemiOpenKong;
     Exposure.Tiles.emplace_back(AssignedTile);
     Exposure.OriginalTiles.emplace_back(Tile);
-    RemoveTileFromUnknownPureHand(Event.Player, Tile);
+    RemoveTileFromUnknownPureHand(Hand, Tile);
 
-    Parent.Transcript.emplace_back(Event);
     SetNextPick(Event.Player, 1, true);
 }
 

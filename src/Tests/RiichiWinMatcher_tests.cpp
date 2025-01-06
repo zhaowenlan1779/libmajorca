@@ -4,7 +4,14 @@
 #include "Core/WinMatcher/Patterns/RiichiPatterns.h"
 #include "Core/WinMatcher/RiichiWinMatcher.h"
 
-MahjongGameView GameView;
+struct TestGameView final : MahjongGameView {
+    std::vector<FTile> mAllTiles;
+
+    virtual const std::vector<FTile>& AllTiles() const override {
+        return mAllTiles;
+    }
+};
+TestGameView GameView;
 std::unique_ptr<WinMatcher> WinMatcher;
 
 void TestWaitingTilesInForm(std::string_view HandSpec, std::string_view Expected) {
@@ -17,7 +24,7 @@ void TestWaitingTilesInForm(std::string_view HandSpec, std::string_view Expected
     CHECK(WaitTiles == ExpectedWaitTiles);
 }
 
-void PrepareTranscript(int32 Player, bool IsTsumo, bool AppendWin = false) {
+FTranscriptEvent PrepareTranscript(int32 Player, bool IsTsumo) {
 
     GameView.GameInfo.CommonData =
         FGameCommonData{.SetIndex = 1, .GameIndex = 1, .PlayerSeats = {0, 1, 2, 3}};
@@ -43,19 +50,18 @@ void PrepareTranscript(int32 Player, bool IsTsumo, bool AppendWin = false) {
         GameView.Transcript.emplace_back(
             FTranscriptEvent{.Type = TranscriptEventType::Pick, .Player = Player});
     }
-    if (AppendWin) {
-        GameView.Transcript.emplace_back(FTranscriptEvent{
-            .Type = TranscriptEventType::Call,
-            .Player = Player,
-            .Data = {static_cast<int32>(IsTsumo ? CallType::Tsumo : CallType::Ron)}});
-    }
+    return FTranscriptEvent{
+        .Type = TranscriptEventType::Call,
+        .Player = Player,
+        .Data = {static_cast<int32>(IsTsumo ? CallType::Tsumo : CallType::Ron)}};
 }
 
 void PrepareTranscriptForHuriTenCheck(int32 Player, bool IsTsumo, FTile LastTile,
                                       std::vector<FTile> OwnDiscards,
                                       CallType WinEvent = CallType::None,
                                       std::vector<FTile> LastRoundDiscards = {},
-                                      CallType LastRoundEvent = CallType::None,
+                                      CallType LastRoundDiscardEvent = CallType::None,
+                                      CallType LastRoundPickEvent = CallType::None,
                                       bool bIsRiichi = false) {
 
     GameView.GameInfo.CommonData =
@@ -81,9 +87,17 @@ void PrepareTranscriptForHuriTenCheck(int32 Player, bool IsTsumo, FTile LastTile
     GameView.Transcript.emplace_back(
         FTranscriptEvent{.Type = TranscriptEventType::Discard, .Player = Player, .Tiles = {{}}});
     for (const auto& Tile : LastRoundDiscards) {
-        GameView.Transcript.emplace_back(
-            FTranscriptEvent{.Type = TranscriptEventType::Pick, .Player = -1, .Tiles = {Tile}});
-        if (LastRoundEvent == CallType::None) {
+        if (LastRoundPickEvent == CallType::None) {
+            GameView.Transcript.emplace_back(
+                FTranscriptEvent{.Type = TranscriptEventType::Pick, .Player = -1, .Tiles = {Tile}});
+        } else {
+            GameView.Transcript.emplace_back(
+                FTranscriptEvent{.Type = TranscriptEventType::Call,
+                                 .Player = -1,
+                                 .Tiles = {},
+                                 .Data = {static_cast<int32>(LastRoundPickEvent)}});
+        }
+        if (LastRoundDiscardEvent == CallType::None) {
             GameView.Transcript.emplace_back(FTranscriptEvent{
                 .Type = TranscriptEventType::Discard, .Player = -1, .Tiles = {Tile}});
         } else {
@@ -91,7 +105,7 @@ void PrepareTranscriptForHuriTenCheck(int32 Player, bool IsTsumo, FTile LastTile
                 FTranscriptEvent{.Type = TranscriptEventType::Call,
                                  .Player = -1,
                                  .Tiles = {Tile},
-                                 .Data = {static_cast<int32>(LastRoundEvent)}});
+                                 .Data = {static_cast<int32>(LastRoundDiscardEvent)}});
         }
     }
     GameView.Transcript.emplace_back(
@@ -154,8 +168,8 @@ void TestScoreWin(int32 Player, FHand Hand, const std::optional<FTile>& LastTile
     CHECK(ExpectedPatternIDs == ActualPatterns);
 }
 
-void TestScoreChanges(int32 Player, FHand Hand, int32 BaseScore, std::vector<FPattern> Patterns,
-                      std::vector<int32> ExpectedScoreChanges) {
+void TestScoreChanges(int32 Player, const FTranscriptEvent& WinEvent, FHand Hand, int32 BaseScore,
+                      std::vector<FPattern> Patterns, std::vector<int32> ExpectedScoreChanges) {
     SortHand(Hand);
     GameView.GameInfo.PlayerStates[Player].Hand = Hand;
 
@@ -163,7 +177,7 @@ void TestScoreChanges(int32 Player, FHand Hand, int32 BaseScore, std::vector<FPa
         .BaseScore = BaseScore,
         .Patterns = std::move(Patterns),
     };
-    auto ScoreChanges = WinMatcher->CalculateScoreChanges(Player, Win);
+    auto ScoreChanges = WinMatcher->CalculateScoreChanges(WinEvent, Win);
     CHECK(ScoreChanges == ExpectedScoreChanges);
 }
 
@@ -205,7 +219,7 @@ void Initialize() {
     for (int32 Rank = 1; Rank <= 7; ++Rank) {
         AllTiles.emplace_back(FTile{.Suit = TileSuit::Symbols, .Rank = Rank});
     }
-    GameView.AllTiles = std::move(AllTiles);
+    GameView.mAllTiles = std::move(AllTiles);
 }
 
 TEST_CASE("GetWaitingTilesInForm", "[RiichiWinMatcher]") {
@@ -355,17 +369,17 @@ TEST_CASE("CalculateScoreChanges", "[RiichiWinMatcher]") {
         WinMatcher = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
                                                         RiichiWinOptions{});
 
-        PrepareTranscript(1, true, true);
+        const auto Event = PrepareTranscript(1, true);
         GameView.GameInfo.CommonData.RiichiAmount = 1000;
         GameView.GameInfo.CommonData.GameRepeatIndex = 2;
-        TestScoreChanges(1, FHand{.PureHand = ParseTilesSpec("122334m22s345p777z")}, 640, {},
+        TestScoreChanges(1, Event, FHand{.PureHand = ParseTilesSpec("122334m22s345p777z")}, 640, {},
                          {-1500, 4300, -900, -900});
 
-        PrepareTranscript(1, false, true);
+        const auto Event2 = PrepareTranscript(1, false);
         GameView.GameInfo.CommonData.RiichiAmount = 1000;
         GameView.GameInfo.CommonData.GameRepeatIndex = 2;
-        TestScoreChanges(0, FHand{.PureHand = ParseTilesSpec("333m77788p111s777z")}, 2000, {},
-                         {13600, 0, 0, -12600});
+        TestScoreChanges(0, Event2, FHand{.PureHand = ParseTilesSpec("333m77788p111s777z")}, 2000,
+                         {}, {13600, 0, 0, -12600});
     }
 
     SECTION("should compute tsumo correctly with fewer than 3 payers") {
@@ -377,16 +391,16 @@ TEST_CASE("CalculateScoreChanges", "[RiichiWinMatcher]") {
                                                                 .TsumoCalculation = Option,
                                                             });
 
-            PrepareTranscript(1, true, true);
+            const auto Event = PrepareTranscript(1, true);
             GameView.GameInfo.CommonData.RiichiAmount = 1000;
             GameView.GameInfo.CommonData.GameRepeatIndex = 2;
             GameView.GameInfo.PlayerStates[2].bSkipped = true;
-            TestScoreChanges(1, FHand{.PureHand = ParseTilesSpec("122334m22s345p777z")}, 640, {},
-                             ExpectedCalculations1);
+            TestScoreChanges(1, Event, FHand{.PureHand = ParseTilesSpec("122334m22s345p777z")}, 640,
+                             {}, ExpectedCalculations1);
 
             GameView.GameInfo.PlayerStates[0].bSkipped = true;
-            TestScoreChanges(1, FHand{.PureHand = ParseTilesSpec("122334m22s345p777z")}, 640, {},
-                             ExpectedCalculations2);
+            TestScoreChanges(1, Event, FHand{.PureHand = ParseTilesSpec("122334m22s345p777z")}, 640,
+                             {}, ExpectedCalculations2);
         };
 
         TestCalculation(RiichiWinOptions::TsumoOptions::DiscardRemainder, {-1500, 3400, 0, -900},
@@ -410,10 +424,10 @@ TEST_CASE("CalculateScoreChanges", "[RiichiWinMatcher]") {
             GameView, RiichiPatternOptions{},
             RiichiWinOptions{.YakumanResponsibility = {ToPatternID(RiichiPatterns::MajorWinds),
                                                        ToPatternID(RiichiPatterns::MajorDragons)}});
-        PrepareTranscript(1, true, true);
+        const auto Event = PrepareTranscript(1, true);
         GameView.GameInfo.CommonData.RiichiAmount = 1000;
         GameView.GameInfo.CommonData.GameRepeatIndex = 2;
-        TestScoreChanges(1,
+        TestScoreChanges(1, Event,
                          FHand{.PureHand = ParseTilesSpec("11z"),
                                .Exposures = {Pung("555z", 0), Pung("666z", 2), Pung("666z", 3),
                                              Pung("777z", 2)}},
@@ -422,10 +436,10 @@ TEST_CASE("CalculateScoreChanges", "[RiichiWinMatcher]") {
                           {ToPatternID(RiichiPatterns::AllSymbols), 1000}},
                          {-16200, 65600, -40200, -8200});
 
-        PrepareTranscript(1, false, true);
+        const auto Event2 = PrepareTranscript(1, false);
         GameView.GameInfo.CommonData.RiichiAmount = 1000;
         GameView.GameInfo.CommonData.GameRepeatIndex = 2;
-        TestScoreChanges(1,
+        TestScoreChanges(1, Event2,
                          FHand{.PureHand = ParseTilesSpec("11z"),
                                .Exposures = {Pung("555z", 0), Pung("666z", 2), Pung("666z", 3),
                                              Pung("777z", 2)}},
@@ -439,10 +453,10 @@ TEST_CASE("CalculateScoreChanges", "[RiichiWinMatcher]") {
             RiichiWinOptions{.YakumanResponsibility = {ToPatternID(RiichiPatterns::MajorWinds),
                                                        ToPatternID(RiichiPatterns::MajorDragons),
                                                        ToPatternID(RiichiPatterns::AllSymbols)}});
-        PrepareTranscript(1, true, true);
+        const auto Event3 = PrepareTranscript(1, true);
         GameView.GameInfo.CommonData.RiichiAmount = 1000;
         GameView.GameInfo.CommonData.GameRepeatIndex = 2;
-        TestScoreChanges(1,
+        TestScoreChanges(1, Event3,
                          FHand{.PureHand = ParseTilesSpec("11z"),
                                .Exposures = {Pung("555z", 0), Pung("666z", 2), Pung("666z", 3),
                                              Pung("777z", 2)}},
@@ -480,7 +494,7 @@ TEST_CASE("DoesConcealedKongChangeForm", "[RiichiWinMatcher]") {
         std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{}, RiichiWinOptions{});
     SECTION("should pass Wikipedia examples") {
         // So long as it's concealed it's fine
-        PrepareTranscript(0, true, true);
+        PrepareTranscript(0, true);
         GameView.GameInfo.PlayerStates[0].Hand =
             FHand{.PureHand = ParseTilesSpec("111999s5556677z")};
 
@@ -521,7 +535,7 @@ TEST_CASE("DoesConcealedKongChangeForm", "[RiichiWinMatcher]") {
     }
 
     SECTION("should handle ChuRen") {
-        PrepareTranscript(0, true, true);
+        PrepareTranscript(0, true);
         GameView.GameInfo.PlayerStates[0].Hand =
             FHand{.PureHand = ParseTilesSpec("1112455678999m")};
 
@@ -632,6 +646,16 @@ TEST_CASE("HuriTen", "[RiichiWinMatcher]") {
                                              .Rank = 3,
                                          },
                                          ParseTilesSpec("12s"), CallType::None,
+                                         ParseTilesSpec("6s"), CallType::None, CallType::Pung);
+        GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("333m77788p45s777z")};
+        CHECK(WinMatcher->IsRonAutomaticChonbo(1));
+
+        PrepareTranscriptForHuriTenCheck(1, false,
+                                         FTile{
+                                             .Suit = TileSuit::Bamboos,
+                                             .Rank = 3,
+                                         },
+                                         ParseTilesSpec("12s"), CallType::None,
                                          ParseTilesSpec("6s"), CallType::ConcealedKong);
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("333m77788p45s777z")};
         CHECK(!WinMatcher->IsRonAutomaticChonbo(1));
@@ -647,7 +671,8 @@ TEST_CASE("HuriTen", "[RiichiWinMatcher]") {
                                              .Rank = 3,
                                          },
                                          ParseTilesSpec("12s"), CallType::None,
-                                         ParseTilesSpec("6s"), CallType::None, true);
+                                         ParseTilesSpec("6s"), CallType::None, CallType::None,
+                                         true);
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("333m77788p45s777z")};
         CHECK(WinMatcher->IsRonAutomaticChonbo(1));
 

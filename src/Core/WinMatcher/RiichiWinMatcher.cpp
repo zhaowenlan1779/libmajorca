@@ -212,7 +212,7 @@ std::optional<WinningCombination> RiichiWinMatcher::ScoreWinCommonPatternsOnly(
     int32 RealLastTileIndex = -1;
     for (std::size_t i = 0; i < Waits.size(); ++i) {
         const auto& Wait = Waits[i];
-        if (Wait.Rank == LastTile.Rank && Wait.Suit == LastTile.Suit) {
+        if (IsSameSuitRank(Wait, LastTile)) {
             continue;
         }
         auto Hand = WaitingHand;
@@ -317,11 +317,11 @@ WinningCombination RiichiWinMatcher::ScorePatterns(int32 Player,
             for (const auto& Tile : Combination.Tiles) {
                 TotalDoras +=
                     std::count_if(Dora.begin(), Dora.end(), [&Tile](const FTile& DoraTile) {
-                        return DoraTile.Rank == Tile.Rank && DoraTile.Suit == Tile.Suit;
+                        return IsSameSuitRank(Tile, DoraTile);
                     });
                 TotalUras +=
                     std::count_if(UraDora.begin(), UraDora.end(), [&Tile](const FTile& DoraTile) {
-                        return DoraTile.Rank == Tile.Rank && DoraTile.Suit == Tile.Suit;
+                        return IsSameSuitRank(Tile, DoraTile);
                     });
                 if (IsAka(Tile.Type)) {
                     ++TotalAkas;
@@ -452,21 +452,28 @@ std::pair<int32, int32> RiichiWinMatcher::ComputeResponsibility(
     return {ResponsibilityBearer, ResponsibilityScore};
 }
 
-std::vector<int32> RiichiWinMatcher::CalculateScoreChanges(int32 Player,
+std::vector<int32> RiichiWinMatcher::CalculateScoreChanges(const FTranscriptEvent& Event,
                                                            const WinningCombination& Win) const {
 
+    const int32 Player = Event.Player;
+
     int32 Thrower = -1;
-    // Important: At this point the ron / tsumo call is already in the transcripts.
     const auto& mTranscript = Transcript();
-    if (mTranscript.back().Data[0] == static_cast<int32>(CallType::Ron)) {
-        Thrower = mTranscript[mTranscript.size() - 2].Player;
+    if (Event.Data[0] == static_cast<int32>(CallType::Ron)) {
+        Thrower = mTranscript[mTranscript.size() - 1].Player;
     } else if (RiichiOptions.bOpenKongTsumoTakenAsRon) {
         // Discard, Kong, Pick, Tsumo
-        const auto& ThirdEvent = mTranscript[mTranscript.size() - 3];
+        const auto& ThirdEvent = mTranscript[mTranscript.size() - 2];
         if (ThirdEvent.Type == TranscriptEventType::Call &&
             ThirdEvent.Data[0] == static_cast<int32>(CallType::OpenKong)) {
-            const auto& FourthEvent = mTranscript[mTranscript.size() - 4];
-            Thrower = FourthEvent.Player;
+
+            const auto& Exposures = GameInfo().PlayerStates[Player].Hand.Exposures;
+            const auto It =
+                std::find_if(Exposures.rbegin(), Exposures.rend(), [](const FExposure& Exposure) {
+                    return Exposure.Type == ExposureType::OpenKong;
+                });
+            assert(It != Exposures.rend());
+            Thrower = It->FromPlayer;
         }
     }
 
@@ -808,14 +815,19 @@ bool RiichiWinMatcher::IsRonAllowed(int32 Player) const {
 
 bool RiichiWinMatcher::IsHuriTenByDiscard(int32 Player,
                                           const std::vector<FTile>& WaitingTiles) const {
-    for (const auto& Discard : GameInfo().PlayerStates[Player].Discards.Tiles) {
-        if (RiichiOptions.bIgnoreWildSelfDiscardForHuriTen &&
-            (Discard.Rank == -1 || Discard.Suit == TileSuit::Wild)) {
-            continue;
-        }
+    const auto& mAllTiles = AllTiles();
+    for (const auto& WaitTile : WaitingTiles) {
+        const bool CanUseWild = std::binary_search(mAllTiles.begin(), mAllTiles.end(), WaitTile);
+        for (const auto& Discard : GameInfo().PlayerStates[Player].Discards.Tiles) {
+            if (RiichiOptions.bIgnoreWildSelfDiscardForHuriTen &&
+                (Discard.Rank == -1 || Discard.Suit == TileSuit::Wild)) {
+                continue;
+            }
 
-        for (const auto& WaitTile : WaitingTiles) {
-            if (CanRepresent(Discard, WaitTile)) {
+            if (IsSameSuitRank(Discard, WaitTile)) {
+                return true;
+            }
+            if (CanUseWild && CanRepresent(Discard, WaitTile)) {
                 return true;
             }
         }
@@ -826,8 +838,7 @@ bool RiichiWinMatcher::IsHuriTenByDiscard(int32 Player,
                 continue;
             }
             for (const auto& WaitTile : WaitingTiles) {
-                if (Exposure.Tiles[0].Rank == WaitTile.Rank &&
-                    Exposure.Tiles[0].Suit == WaitTile.Suit) {
+                if (IsSameSuitRank(Exposure.Tiles[0], WaitTile)) {
                     return true;
                 }
             }
@@ -840,7 +851,7 @@ bool RiichiWinMatcher::IsHuriTenByDiscard(int32 Player,
             }
             for (const auto& Tile : Exposure.Tiles) {
                 for (const auto& WaitTile : WaitingTiles) {
-                    if (Tile.Rank == WaitTile.Rank && Tile.Suit == WaitTile.Suit) {
+                    if (IsSameSuitRank(Tile, WaitTile)) {
                         return true;
                     }
                 }
@@ -853,16 +864,23 @@ bool RiichiWinMatcher::IsHuriTenByDiscard(int32 Player,
 bool RiichiWinMatcher::HasRonOpportunitySince(int32 Player, const std::vector<FTile>& WaitingTiles,
                                               int32 Idx) const {
     const auto& mTranscript = Transcript();
+    const auto& mAllTiles = AllTiles();
     for (int32 i = mTranscript.size() - 2; i >= Idx; --i) {
         const auto& Event = mTranscript[i];
         // Find valid Ron time points
-        if (mTranscript[i + 1].Type != TranscriptEventType::Pick) {
+        if (Event.Type != TranscriptEventType::Discard && Event.Type != TranscriptEventType::Call) {
+            continue;
+        }
+        if (Event.Tiles.empty()) {
             continue;
         }
 
         bool bIsValidTile = false;
         for (const auto& WaitTile : WaitingTiles) {
-            if (CanRepresent(Event.Tiles.back(), WaitTile)) {
+            if (IsSameSuitRank(Event.Tiles.back(), WaitTile) ||
+                (std::binary_search(mAllTiles.begin(), mAllTiles.end(), WaitTile) &&
+                 CanRepresent(Event.Tiles.back(), WaitTile))) {
+
                 bIsValidTile = true;
                 break;
             }
@@ -880,8 +898,9 @@ bool RiichiWinMatcher::HasRonOpportunitySince(int32 Player, const std::vector<FT
 
 bool RiichiWinMatcher::IsHuriTenByRecentRound(int32 Player,
                                               const std::vector<FTile>& WaitingTiles) const {
+    const auto& mTranscript = Transcript();
     const auto It = std::find_if(
-        Transcript().begin(), Transcript().end(), [Player](const FTranscriptEvent& Event) {
+        mTranscript.begin(), mTranscript.end(), [Player](const FTranscriptEvent& Event) {
             return Event.Type == TranscriptEventType::Discard && Event.Player == Player;
         });
     const int32 LastIdx = It == Transcript().end() ? 0 : It - Transcript().begin();
@@ -893,8 +912,9 @@ bool RiichiWinMatcher::IsHuriTenByRiichi(int32 Player,
     if (!GameInfo().PlayerStates[Player].bRiichi) {
         return false;
     }
+    const auto& mTranscript = Transcript();
     const auto It = std::find_if(
-        Transcript().begin(), Transcript().end(), [Player](const FTranscriptEvent& Event) {
+        mTranscript.begin(), mTranscript.end(), [Player](const FTranscriptEvent& Event) {
             return Event.Type == TranscriptEventType::Call && Event.Player == Player &&
                    static_cast<CallType>(Event.Data[0]) == CallType::Riichi;
         });
@@ -1010,8 +1030,7 @@ bool RiichiWinMatcher::DoesConcealedKongChangeForm(int32 Player, const FHand& Ha
                 for (const auto& Combination : Result.Combinations) {
                     if (Combination.Exposure == ExposureType::None &&
                         Combination.Type == CombinationType::Pung &&
-                        Combination.Tiles[0].Rank == TargetTile.Rank &&
-                        Combination.Tiles[0].Suit == TargetTile.Suit) {
+                        IsSameSuitRank(Combination.Tiles[0], TargetTile)) {
 
                         CandidateTiles.insert(CandidateTiles.end(),
                                               Combination.OriginalTiles.begin(),

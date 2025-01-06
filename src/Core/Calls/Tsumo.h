@@ -17,9 +17,9 @@ public:
     explicit Tsumo(MahjongGameView& Parent, WinMatcher& WinMatch, const TsumoOptions& Options);
     virtual ~Tsumo() override;
 
+    virtual AllowedEvents GetAllowedEvents(int32 Player, const FHand& SortedHand) const override;
     virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
     virtual void ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) override;
-    virtual void OnEvent(const FTranscriptEvent& Event) override;
 
 private:
     WinMatcher& WinMatch;

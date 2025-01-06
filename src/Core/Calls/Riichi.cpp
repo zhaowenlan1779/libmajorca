@@ -9,6 +9,19 @@ Riichi::Riichi(MahjongGameView& Parent, WinMatcher& InWinMatcher, const RiichiOp
     : MahjongCall(Parent), WinMatch(InWinMatcher), Options(InOptions) {}
 Riichi::~Riichi() = default;
 
+ AllowedEvents Riichi::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
+    FTranscriptEvent CandidateEvent {
+        .Type = TranscriptEventType::Call,
+        .Player = Player,
+        .Data = {static_cast<int32>(CallType::Riichi)}
+    };
+    if (ValidateCall(CandidateEvent)) {
+        return std::vector<FTranscriptEvent>{std::move(CandidateEvent)};
+    } else {
+        return std::vector<FTranscriptEvent>{};
+    }
+ }
+
 bool Riichi::ValidateCall(const FTranscriptEvent& Event) const {
     if (Event.Player != Parent.NextDiscardPlayer) {
         return false;
@@ -40,8 +53,7 @@ bool Riichi::ValidateCall(const FTranscriptEvent& Event) const {
     SortHand(SortedHand);
 
     for (std::size_t i = 0; i < SortedHand.PureHand.size(); ++i) {
-        if (i != 0 && SortedHand.PureHand[i].Rank == SortedHand.PureHand[i - 1].Rank &&
-            SortedHand.PureHand[i].Suit == SortedHand.PureHand[i - 1].Suit) {
+        if (i != 0 && IsSameSuitRank(SortedHand.PureHand[i], SortedHand.PureHand[i - 1])) {
             continue;
         }
         auto NewHand = SortedHand;
@@ -70,11 +82,10 @@ void Riichi::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
     EventToSend.ScoreChanges.clear();
     EventToSend.ScoreChanges.resize(PlayerStates.size());
     EventToSend.ScoreChanges[Event.Player] = -Options.Price;
-    ApplyEvent(Game, std::move(EventToSend));
+    ApplyEvent(Game, std::move(EventToSend), {}, true);
 }
 
 void Riichi::OnEvent(const FTranscriptEvent& Event) {
     auto& PlayerStates = Parent.GameInfo.PlayerStates;
     PlayerStates[Event.Player].bRiichi = true;
-    Parent.Transcript.emplace_back(Event);
 }

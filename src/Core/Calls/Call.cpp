@@ -28,8 +28,9 @@ bool MahjongCall::HasInHand(int32 Player, std::vector<FTile> AdditionalTiles,
 
 void MahjongCall::ApplyEvent(CommonMahjong& Game, FTranscriptEvent ActualEvent,
                              const std::optional<FTranscriptEvent>& FilteredEvent,
+                             bool bApplyScore,
                              bool bAddRemainderToRiichi) const {
-    Game.ApplyEvent(std::move(ActualEvent), FilteredEvent, bAddRemainderToRiichi);
+    Game.ApplyEvent(std::move(ActualEvent), FilteredEvent, bApplyScore, bAddRemainderToRiichi);
 }
 
 void MahjongCall::SetNextPick(int32 Player, int32 NumTiles, bool bFromBack) {
@@ -39,27 +40,6 @@ void MahjongCall::SetNextPick(int32 Player, int32 NumTiles, bool bFromBack) {
     Parent.bNextPickFromBack = bFromBack;
 }
 
-void MahjongCall::RemoveTileFromUnknownPureHand(int32 Player, const FTile& Tile) const {
-    auto& Hand = Parent.GameInfo.PlayerStates[Player].Hand;
-    if (IsTransparent(Tile.Type)) {
-        EraseSingle(Hand.PureHand, Tile);
-    } else {
-        // Remove one single unknown tile
-        for (std::size_t i = 0; i < Hand.PureHand.size(); ++i) {
-            if (Hand.PureHand[i].Rank == 0) {
-                Hand.PureHand.erase(Hand.PureHand.begin() + i);
-                break;
-            }
-        }
-    }
-}
-
-void MahjongCall::OnChonbo(CommonMahjong& Game, int32 Player,
-                           std::vector<int32> ScoreChanges) const {
-    Game.OnChonbo(Player, std::move(ScoreChanges));
-}
-
-void MahjongCall::OnWinningHand(CommonMahjong& Game, int32 Player,
-                                std::vector<int32> ScoreChanges) const {
-    Game.OnWinningHand(Player, std::move(ScoreChanges));
+void MahjongCall::AddPendingWin(CommonMahjong& Game, const FTranscriptEvent& Event) const {
+    Game.AddPendingWin(Event);
 }

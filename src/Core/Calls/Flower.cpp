@@ -2,14 +2,66 @@
 // Refer to LICENSE file included.
 
 #include <algorithm>
+#include <set>
 #include "Core/Calls/Flower.h"
 
 Flower::Flower(MahjongGameView& Parent, const FlowerOptions& InOptions)
     : MahjongCall(Parent), Options(InOptions) {}
 Flower::~Flower() = default;
 
-bool Flower::ValidateCall(const FTranscriptEvent& Event) const {
-    if (Event.Player != Parent.NextDiscardPlayer) {
+AllowedEvents Flower::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
+    if (!CheckBasic(Player)) {
+        return AllowedCalls{};
+    }
+
+    std::set<FTile> ExactNukiTiles;
+    std::vector<FTile> WildNukiTiles;
+    const auto& mAllTiles = Parent.AllTiles();
+    for (const auto& Tile : Options.NukiTiles) {
+        if (Options.bAllowWild &&
+            std::binary_search(mAllTiles.begin(), mAllTiles.end(), Tile)) {
+            WildNukiTiles.emplace_back(Tile);
+        } else {
+            ExactNukiTiles.emplace(Tile);
+        }
+    }
+
+    AllowedCallsExtended Out;
+    const auto HandleTile = [&ExactNukiTiles, &WildNukiTiles, &Out](const FTile& Tile) {
+        if (ExactNukiTiles.count(FTile{Tile.Suit, Tile.Rank})) {
+            Out.Calls.emplace_back(AllowedCall{
+                .TilesInHand = {Tile},
+                .FirstTile = Tile,
+            });
+        }
+        for (const auto& NukiTile : WildNukiTiles) {
+            if (CanRepresent(Tile, NukiTile)) {
+                Out.Calls.emplace_back(AllowedCall{
+                    .TilesInHand = {Tile},
+                    .FirstTile = NukiTile,
+                });
+            }
+        }
+    };
+    if (Parent.GameInfo.PlayerStates[Player].bRiichi) {
+        const auto& LastPickedTiles = Parent.GetLastPickedTiles();
+        assert(LastPickedTiles.size() == 1);
+        HandleTile(LastPickedTiles.back());
+    } else {
+        for (std::size_t i = 0; i < SortedHand.PureHand.size(); ++i) {
+            const auto& Tile = SortedHand.PureHand[i];
+            if (i != 0 && IsSameSuitRank(Tile, SortedHand.PureHand[i - 1])) {
+                continue;
+            }
+            HandleTile(Tile);
+        }
+    }
+
+    return Out;
+}
+
+bool Flower::CheckBasic(int32 Player) const {
+    if (Player != Parent.NextDiscardPlayer) {
         return false;
     }
 
@@ -22,6 +74,20 @@ bool Flower::ValidateCall(const FTranscriptEvent& Event) const {
         // Do not allow kong after a call
         return false;
     }
+
+    const auto& PlayerStates = Parent.GameInfo.PlayerStates;
+    if (PlayerStates[Player].bRiichi && !Options.bAllowAfterRiichi) {
+        return false;
+    }
+
+    return true;
+}
+
+bool Flower::ValidateCall(const FTranscriptEvent& Event) const {
+    if (!CheckBasic(Event.Player)) {
+        return false;
+    }
+
     if (Event.Data.size() != 3 || Event.Tiles.size() != 1 ||
         !HasInHand(Event.Player, {}, Event.Tiles)) {
         return false;
@@ -33,18 +99,29 @@ bool Flower::ValidateCall(const FTranscriptEvent& Event) const {
     };
 
     const auto& Tile = Event.Tiles[0];
-    const auto& mAllTiles = Parent.AllTiles;
+    const auto& mAllTiles = Parent.AllTiles();
     if (Tile.Suit == TileSuit::Wild || Tile.Rank == -1) {
         if (!Options.bAllowWild ||
-            std::lower_bound(mAllTiles.begin(), mAllTiles.end(), FirstTile) == mAllTiles.end()) {
+            !std::binary_search(mAllTiles.begin(), mAllTiles.end(), FirstTile)) {
             return false;
         }
     }
     if (!CanRepresent(Tile, FirstTile)) {
         return false;
     }
-    return std::find(Options.NukiTiles.begin(), Options.NukiTiles.end(), FirstTile) !=
-           Options.NukiTiles.end();
+    if (std::find(Options.NukiTiles.begin(), Options.NukiTiles.end(), FirstTile) ==
+        Options.NukiTiles.end()) {
+        return false;
+    }
+
+    if (Parent.GameInfo.PlayerStates[Event.Player].bRiichi) {
+        const auto& LastPickedTiles = Parent.GetLastPickedTiles();
+        assert(LastPickedTiles.size() == 1);
+        if (Tile != LastPickedTiles.back()) {
+            return false;
+        }
+    }
+    return true;
 }
 
 FTile Flower::GetAssignedTile(const FTranscriptEvent& Event) const {
@@ -75,14 +152,9 @@ void Flower::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
 
     ExposureIt->Tiles.emplace_back(GetAssignedTile(Event));
     ExposureIt->OriginalTiles.emplace_back(Event.Tiles[0]);
-
     EraseSingle(Hand.PureHand, Event.Tiles[0]);
 
-    auto EventToSend = Event;
-    EventToSend.ScoreChanges.clear();
-    EventToSend.ScoreChanges.resize(PlayerStates.size());
-
-    ApplyEvent(Game, std::move(EventToSend));
+    ApplyEvent(Game, Event);
     SetNextPick(Event.Player, 1, true);
 }
 
@@ -100,8 +172,6 @@ void Flower::OnEvent(const FTranscriptEvent& Event) {
     ExposureIt->Tiles.emplace_back(GetAssignedTile(Event));
     ExposureIt->OriginalTiles.emplace_back(Event.Tiles[0]);
 
-    RemoveTileFromUnknownPureHand(Event.Player, Event.Tiles[0]);
-
-    Parent.Transcript.emplace_back(Event);
+    RemoveTileFromUnknownPureHand(Hand, Event.Tiles[0]);
     SetNextPick(Event.Player, 1, true);
 }

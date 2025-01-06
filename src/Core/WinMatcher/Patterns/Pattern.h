@@ -5,7 +5,8 @@
 
 #include <map>
 #include <memory>
-#include "MahjongRule.h"
+#include <span>
+#include "Core/MahjongRule.h"
 #include "Core/SearchCombination.h"
 
 class WinMatcher;
@@ -27,7 +28,7 @@ public:
 
 protected:
     const FGameInfo& GameInfo() const;
-    const std::vector<FTranscriptEvent>& Transcript() const;
+    std::span<const FTranscriptEvent> Transcript() const;
     bool IsHandConcealed(int32 Player) const;
     bool IsTsumo() const;
     bool IsCombinationConcealed(const Combination& Combination) const;

@@ -1,7 +1,7 @@
 // Copyright 2024 Pengfei Zhu
 // Refer to LICENSE file included.
 
-#include "MahjongRule.h"
+#include "Core/MahjongRule.h"
 
 #include <array>
 
@@ -64,3 +64,47 @@ std::vector<FTile> ParseTilesSpec(std::string_view Spec) {
     }
     return Out;
 }
+
+void MahjongGameView::RecordEventAndScore(FTranscriptEvent ActualEvent,
+                               bool bAddRemainderToRiichi) {
+    int32 TotalScore = 0;
+    for (std::size_t It = 0; It < GameInfo.PlayerStates.size(); ++It) {
+        GameInfo.PlayerPersistentStates[It].Score += ActualEvent.ScoreChanges[It];
+        TotalScore += ActualEvent.ScoreChanges[It];
+    }
+
+    Transcript.emplace_back(std::move(ActualEvent));
+    if (bAddRemainderToRiichi) {
+        GameInfo.CommonData.RiichiAmount -= TotalScore;
+    }
+}
+
+int32 MahjongGameView::GetStartingPlayer() const {
+    for (int32 i = 0; i < static_cast<int32>(GameInfo.CommonData.PlayerSeats.size()); ++i) {
+        if (GameInfo.CommonData.PlayerSeats[i] == 0) {
+            return i;
+        }
+    }
+    assert(false);
+    return -1;
+}
+
+int32 MahjongGameView::GetNextPlayer(int32 Player) const {
+    bool bHasNonSkippedPlayer = false;
+    for (const auto& PlayerState : GameInfo.PlayerStates) {
+        if (!PlayerState.bSkipped) {
+            bHasNonSkippedPlayer = true;
+        }
+    }
+    assert(bHasNonSkippedPlayer);
+
+    do {
+        const int32 NextPickSeat =
+            (GameInfo.CommonData.PlayerSeats[Player] + 1) % GameInfo.PlayerStates.size();
+        Player = std::find(GameInfo.CommonData.PlayerSeats.begin(),
+                           GameInfo.CommonData.PlayerSeats.end(), NextPickSeat) -
+                 GameInfo.CommonData.PlayerSeats.begin();
+    } while (GameInfo.PlayerStates[Player].bSkipped);
+    return Player;
+}
+

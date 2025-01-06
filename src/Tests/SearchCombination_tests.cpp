@@ -206,10 +206,12 @@ TEST_CASE("FindCalls", "[SearchCombination]") {
         const auto Calls =
             FindCalls(Hand, FTile{.Suit = TileSuit::Characters, .Rank = 1}, ExposureType::Pung, {});
         REQUIRE(Calls.size() == 1);
-        REQUIRE(Calls[0].size() == 2);
+        REQUIRE(Calls[0].TilesInHand.size() == 2);
+        CHECK(Calls[0].FirstTile.Suit == TileSuit::Characters);
+        CHECK(Calls[0].FirstTile.Rank == 1);
         for (int32 i = 0; i < 2; ++i) {
-            CHECK(Calls[0][i].Suit == TileSuit::Characters);
-            CHECK(Calls[0][i].Rank == 1);
+            CHECK(Calls[0].TilesInHand[i].Suit == TileSuit::Characters);
+            CHECK(Calls[0].TilesInHand[i].Rank == 1);
         }
     }
     SECTION("should find simple chow") {
@@ -218,7 +220,7 @@ TEST_CASE("FindCalls", "[SearchCombination]") {
             FindCalls(Hand, FTile{.Suit = TileSuit::Characters, .Rank = 3}, ExposureType::Chow, {});
         REQUIRE(Calls.size() == 3);
         for (std::size_t i = 0; i < Calls.size(); ++i) {
-            CHECK(Calls[i].size() == 2);
+            CHECK(Calls[i].TilesInHand.size() == 2);
         }
     }
     SECTION("should find complex chow with wilds") {
@@ -237,28 +239,35 @@ TEST_CASE("FindCalls", "[SearchCombination]") {
             FindCalls(Hand, FTile{.Suit = TileSuit::Characters, .Rank = 4}, ExposureType::Pung, {});
         REQUIRE(Calls2.size() == 1);
     }
-    SECTION("should support calling wilds on chow") {
-        const FHand Hand{.PureHand = ParseTilesSpec("123456789m123s"), .Exposures = {}};
-        std::vector<FTile> AllTiles;
+
+    std::vector<FTile> AllTiles;
         for (const auto Suit : {TileSuit::Characters, TileSuit::Bamboos, TileSuit::Dots}) {
             for (int32 Rank = 1; Rank <= 9; ++Rank) {
                 AllTiles.emplace_back(FTile{.Suit = Suit, .Rank = Rank});
             }
         }
+    SECTION("should support calling wilds on chow") {
+        const FHand Hand{.PureHand = ParseTilesSpec("123456789m123s"), .Exposures = {}};
         const auto Calls = FindCalls(Hand, FTile{.Suit = TileSuit::Characters, .Rank = -1},
                                      ExposureType::Chow, AllTiles);
-        REQUIRE(Calls.size() == 15);
+        REQUIRE(Calls.size() == 21);
     }
     SECTION("should support calling wilds on pung") {
         const FHand Hand{.PureHand = ParseTilesSpec("11m99m334s24Wp"), .Exposures = {}};
-        std::vector<FTile> AllTiles;
-        for (const auto Suit : {TileSuit::Characters, TileSuit::Bamboos, TileSuit::Dots}) {
-            for (int32 Rank = 1; Rank <= 9; ++Rank) {
-                AllTiles.emplace_back(FTile{.Suit = Suit, .Rank = Rank});
-            }
-        }
         const auto Calls = FindCalls(Hand, FTile{.Suit = TileSuit::Wild, .Rank = -1},
                                      ExposureType::Pung, AllTiles);
         REQUIRE(Calls.size() == 5);
+    }
+    SECTION("should support extended concealed kong possibilities") {
+        const FHand Hand{.PureHand = ParseTilesSpec("1111WWWWm1111WWWWw"), .Exposures = {}};
+        const auto Calls = FindCalls(Hand, FTile{.Suit = TileSuit::Characters, .Rank = 1},
+                                     ExposureType::ConcealedKong, AllTiles, true);
+        REQUIRE(Calls.size() == 35);
+
+        for (const auto& Call : Calls) {
+            CHECK(Call.TilesInHand.size() == 4);
+            const FTile ExpectedTile{.Suit = TileSuit::Characters, .Rank = 1};
+            CHECK(Call.FirstTile == ExpectedTile);
+        }
     }
 }

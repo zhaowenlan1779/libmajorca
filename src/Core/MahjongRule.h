@@ -7,7 +7,7 @@
 #include <map>
 #include <string_view>
 #include <vector>
-#include "Common.h"
+#include "Core/Common.h"
 
 enum class TileSuit : uint8 {
     Characters,
@@ -76,6 +76,25 @@ struct FTile {
     TileType Type = TileType::Normal;
 
     auto operator<=>(const FTile& other) const = default;
+};
+
+constexpr bool IsSameSuitRank(const FTile& A, const FTile& B) {
+    return A.Suit == B.Suit && A.Rank == B.Rank;
+}
+
+struct TileComparatorSuitRank {
+    bool operator()(const FTile& A, const FTile& B) const {
+        if (A.Suit < B.Suit) {
+            return true;
+        }
+        if (A.Suit > B.Suit) {
+            return false;
+        }
+        if (A.Rank < B.Rank) {
+            return true;
+        }
+        return false;
+    }
 };
 
 std::vector<FTile> ParseTilesSpec(std::string_view Spec);
@@ -168,8 +187,7 @@ struct FPlayerPersistentState {
 
 enum class ChonboReason : uint8 {
     None,
-    InsufficientHan,
-    AtoTsuke,
+    InvalidWin,
     HuriTen,
     HuriTenRiichi,
     NoTenRiichi,
@@ -196,7 +214,6 @@ struct FGameCommonData {
     int32 TotalGameIndex = 1;
 
     int32 RiichiAmount = 0;
-    std::vector<int32> StartingScores;
     std::vector<int32> PlayerSeats;
 };
 
@@ -235,7 +252,8 @@ enum class NewGameReason : uint8 {
     FourWinds,
     FourKongs,
     FourRiichi,
-    FourChonbo,
+    Chonbo,
+    MultiRon,
 };
 
 enum class TranscriptEventType : uint8 {
@@ -243,6 +261,10 @@ enum class TranscriptEventType : uint8 {
     // Action & Event
     Discard,
     Call,
+    WallGameDeclaration,
+    OyaOption,
+    CharlestonDiscard,
+    CharlestonOption,
 
     // Action only
     Pass,
@@ -251,7 +273,9 @@ enum class TranscriptEventType : uint8 {
     Pick,
     Win,
     Chonbo,
-    NewGame,
+    GameStart,
+    GameEnd,
+    CharlestonPick,
 };
 
 struct FTranscriptEvent {
@@ -268,30 +292,6 @@ struct FGameTranscript {
     std::vector<FTranscriptEvent> Transcript;
 };
 
-class MahjongClient {
-public:
-    virtual ~MahjongClient() {}
-
-    virtual const FGameInfo& GetGameInfo() const {
-        return GameInfo;
-    }
-
-    // Sends the local player's action, represented as an event (sometimes with incomplete fields),
-    // to the server
-    virtual void SendInput(const FTranscriptEvent& Event) = 0;
-
-protected:
-    // Local view of the game state, which is incomplete
-    FGameInfo GameInfo;
-};
-
-class MahjongServer {
-public:
-    virtual ~MahjongServer() {}
-
-    virtual void SendEvent(int32 Player, const FTranscriptEvent& Event) = 0;
-};
-
 class MahjongBackend {
 public:
     virtual ~MahjongBackend() {}
@@ -303,9 +303,43 @@ public:
     virtual bool ProcessInput(int32 Player, const FTranscriptEvent& Event) = 0;
 };
 
+class MahjongPlayer {
+public:
+    virtual ~MahjongPlayer() {}
+
+    virtual void ProcessEvent(const FTranscriptEvent& Event) = 0;
+    virtual void SendInput(const FTranscriptEvent& Event) = 0;
+};
+
+class MahjongFrontend {
+public:
+    virtual ~MahjongFrontend() {}
+
+    virtual void ProcessEvent(const FTranscriptEvent& Event) = 0;
+};
+
+class MahjongClient {
+public:
+    virtual ~MahjongClient() {}
+
+    // Sends the local player's action, represented as an event (sometimes with incomplete fields),
+    // to the server
+    virtual void SendInput(const FTranscriptEvent& Event) = 0;
+
+    virtual void SetPlayer(MahjongPlayer* Player) = 0;
+};
+
+class MahjongServer {
+public:
+    virtual ~MahjongServer() {}
+
+    virtual void SendEvent(int32 Player, const FTranscriptEvent& Event) = 0;
+
+    virtual void SetBackend(MahjongBackend* Backend) = 0;
+};
+
 struct MahjongGameView {
     FGameInfo GameInfo;
-    std::vector<FTile> AllTiles;
     std::vector<FTranscriptEvent> Transcript;
     int32 NextPickPlayer = -1;
     int32 NextDiscardPlayer = -1;
@@ -327,4 +361,34 @@ struct MahjongGameView {
         }
         return Event.Tiles;
     }
+
+    void RecordEventAndScore(FTranscriptEvent Event,
+                            bool bAddRemainderToRiichi = true);
+    
+    virtual int32 GetStartingPlayer() const;
+    virtual int32 GetNextPlayer(int32 Player) const;
+
+    virtual const std::vector<FTile>& AllTiles() const = 0;
 };
+
+enum class CallOrdering {
+    BeforeDiscard, // Cannot call after a discard
+    NoOrdering,    // Earlier call first
+    NextSeatOnly,
+    NearestSeatFirst,
+    AllowSimultaneous,
+};
+
+inline void RemoveTileFromUnknownPureHand(FHand& Hand, const FTile& Tile) {
+    if (IsTransparent(Tile.Type)) {
+        EraseSingle(Hand.PureHand, Tile);
+    } else {
+        // Remove one single unknown tile
+        for (std::size_t i = 0; i < Hand.PureHand.size(); ++i) {
+            if (Hand.PureHand[i].Rank == 0) {
+                Hand.PureHand.erase(Hand.PureHand.begin() + i);
+                break;
+            }
+        }
+    }
+}

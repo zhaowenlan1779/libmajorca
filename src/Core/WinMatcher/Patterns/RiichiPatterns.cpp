@@ -71,6 +71,109 @@ protected:
     }                                                                                              \
     ;
 
+bool DoesEventBreakYiPaTsu(const RiichiPatternOptions& Options,
+                           std::span<const FTranscriptEvent> Events, std::size_t Idx) {
+    const auto& Event = Events[Idx];
+    if (Event.Type == TranscriptEventType::Win) {
+        if (!Options.TsumoWinBreaksYiPaTsu && Idx != 0 &&
+            Events[Idx - 1].Type == TranscriptEventType::Call &&
+            Events[Idx - 1].Data[0] == static_cast<int32>(CallType::Tsumo)) {
+            return false;
+        }
+        return true;
+    }
+    if (Event.Type != TranscriptEventType::Call) {
+        return false;
+    }
+    if (!Options.FlowerBreaksYiPaTsu && Event.Data[0] == static_cast<int32>(CallType::Flower)) {
+        return false;
+    }
+    if (!Options.JokerExchangeBreaksYiPaTsu &&
+        Event.Data[0] == static_cast<int32>(CallType::JokerExchange)) {
+        return false;
+    }
+    if (!Options.ConcealedKongBreaksYiPaTsu &&
+        Event.Data[0] == static_cast<int32>(CallType::ConcealedKong)) {
+        return false;
+    }
+
+    if (Event.Data[0] != static_cast<int32>(CallType::Riichi) &&
+        Event.Data[0] != static_cast<int32>(CallType::Ron) &&
+        Event.Data[0] != static_cast<int32>(CallType::Tsumo)) {
+        return true;
+    }
+    return false;
+}
+
+bool DoesEventBreakDoubleRiichi(const RiichiPatternOptions& Options,
+                                std::span<const FTranscriptEvent> Events, std::size_t Idx) {
+    const auto& Event = Events[Idx];
+    if (Event.Type == TranscriptEventType::Win) {
+        if (!Options.TsumoWinBreaksDoubleRiichi && Idx != 0 &&
+            Events[Idx - 1].Type == TranscriptEventType::Call &&
+            Events[Idx - 1].Data[0] == static_cast<int32>(CallType::Tsumo)) {
+            return false;
+        }
+        return true;
+    }
+    if (Event.Type != TranscriptEventType::Call) {
+        return false;
+    }
+    if (!Options.FlowerBreaksDoubleRiichi &&
+        Event.Data[0] == static_cast<int32>(CallType::Flower)) {
+        return false;
+    }
+    if (!Options.JokerExchangeBreaksDoubleRiichi &&
+        Event.Data[0] == static_cast<int32>(CallType::JokerExchange)) {
+        return false;
+    }
+    if (!Options.ConcealedKongBreaksDoubleRiichi &&
+        Event.Data[0] == static_cast<int32>(CallType::ConcealedKong)) {
+        return false;
+    }
+
+    if (Event.Data[0] != static_cast<int32>(CallType::Riichi) &&
+        Event.Data[0] != static_cast<int32>(CallType::Ron) &&
+        Event.Data[0] != static_cast<int32>(CallType::Tsumo)) {
+        return true;
+    }
+    return false;
+}
+
+bool DoesEventBreakYakuman(const RiichiPatternOptions& Options,
+                           std::span<const FTranscriptEvent> Events, std::size_t Idx) {
+    const auto& Event = Events[Idx];
+    if (Event.Type == TranscriptEventType::Win) {
+        if (!Options.TsumoWinBreaksYakuman && Idx != 0 &&
+            Events[Idx - 1].Type == TranscriptEventType::Call &&
+            Events[Idx - 1].Data[0] == static_cast<int32>(CallType::Tsumo)) {
+            return false;
+        }
+        return true;
+    }
+    if (Event.Type != TranscriptEventType::Call) {
+        return false;
+    }
+    if (!Options.FlowerBreaksYakuman && Event.Data[0] == static_cast<int32>(CallType::Flower)) {
+        return false;
+    }
+    if (!Options.JokerExchangeBreaksYakuman &&
+        Event.Data[0] == static_cast<int32>(CallType::JokerExchange)) {
+        return false;
+    }
+    if (!Options.ConcealedKongBreaksYakuman &&
+        Event.Data[0] == static_cast<int32>(CallType::ConcealedKong)) {
+        return false;
+    }
+
+    if (Event.Data[0] != static_cast<int32>(CallType::Riichi) &&
+        Event.Data[0] != static_cast<int32>(CallType::Ron) &&
+        Event.Data[0] != static_cast<int32>(CallType::Tsumo)) {
+        return true;
+    }
+    return false;
+}
+
 // 1 Han Yakus
 
 BEGIN_DEFINE_PATTERN(Riichi, 1, RP_None, {})
@@ -92,8 +195,7 @@ for (int32 i = mTranscript.size() - 2; i >= 0; --i) {
         mTranscript[i].Data[0] == static_cast<int32>(CallType::Riichi)) {
         return true;
     }
-    if (mTranscript[i].Type == TranscriptEventType::Call &&
-        mTranscript[i].Data[0] != static_cast<int32>(CallType::Riichi)) {
+    if (DoesEventBreakYiPaTsu(Options, mTranscript, i)) {
         return false;
     }
     if (mTranscript[i].Type == TranscriptEventType::Discard && mTranscript[i].Player == Player) {
@@ -216,8 +318,16 @@ if (mTranscript.size() < 2) {
 
 const auto& LastEvent = mTranscript.back();
 const auto& SecondLastEvent = mTranscript[mTranscript.size() - 2];
-return LastEvent.Type == TranscriptEventType::Pick && LastEvent.Player == Player &&
-       SecondLastEvent.Type == TranscriptEventType::Call && SecondLastEvent.Player == Player;
+if (LastEvent.Type != TranscriptEventType::Pick || LastEvent.Player != Player ||
+    SecondLastEvent.Type != TranscriptEventType::Call || SecondLastEvent.Player != Player) {
+    return false;
+}
+
+if (SecondLastEvent.Data[0] == static_cast<int32>(CallType::Flower) &&
+    !Options.FlowerCountsAsKongTsumo) {
+    return false;
+}
+return true;
 
 END_DEFINE_PATTERN()
 
@@ -401,13 +511,13 @@ if (!GameInfo().PlayerStates[Player].bRiichi) {
 }
 
 const auto& mTranscript = Transcript();
-for (const auto& Event : mTranscript) {
+for (std::size_t i = 0; i < mTranscript.size(); ++i) {
+    const auto& Event = mTranscript[i];
     if (Event.Type == TranscriptEventType::Call && Event.Player == Player &&
         Event.Data[0] == static_cast<int32>(CallType::Riichi)) {
         return true;
     }
-    if (Event.Type == TranscriptEventType::Call &&
-        Event.Data[0] != static_cast<int32>(CallType::Riichi)) {
+    if (DoesEventBreakDoubleRiichi(Options, mTranscript, i)) {
         return false;
     }
     if (Event.Type == TranscriptEventType::Discard && Event.Player == Player) {
@@ -471,10 +581,8 @@ if (!IsHandConcealed(Player)) {
     return false;
 }
 
-return (Combinations[0].Tiles[0].Rank == Combinations[1].Tiles[0].Rank &&
-        Combinations[0].Tiles[0].Suit == Combinations[1].Tiles[0].Suit) &&
-       (Combinations[2].Tiles[0].Rank == Combinations[3].Tiles[0].Rank &&
-        Combinations[2].Tiles[0].Suit == Combinations[3].Tiles[0].Suit);
+return IsSameSuitRank(Combinations[0].Tiles[0], Combinations[1].Tiles[0]) &&
+       IsSameSuitRank(Combinations[2].Tiles[0], Combinations[3].Tiles[0]);
 
 END_DEFINE_PATTERN()
 
@@ -734,9 +842,17 @@ END_DEFINE_PATTERN()
 
 BEGIN_DEFINE_PATTERN(HeavenWin, 1000, RP_None, {})
 
+if (GameInfo().CommonData.PlayerSeats[Player] != 0) {
+    return false;
+}
+
 const auto& mTranscript = Transcript();
-for (const auto& Event : mTranscript) {
-    if (Event.Type == TranscriptEventType::Call || Event.Type == TranscriptEventType::Discard) {
+for (std::size_t i = 0; i < mTranscript.size(); ++i) {
+    const auto& Event = mTranscript[i];
+    if (DoesEventBreakYakuman(Options, mTranscript, i)) {
+        return false;
+    }
+    if (Event.Type == TranscriptEventType::Discard) {
         return false;
     }
 }
@@ -751,9 +867,9 @@ if (!IsTsumo()) {
 }
 
 const auto& mTranscript = Transcript();
-for (const auto& Event : mTranscript) {
-    if (Event.Type == TranscriptEventType::Call &&
-        Event.Data[0] != static_cast<int32>(CallType::Riichi)) {
+for (std::size_t i = 0; i < mTranscript.size(); ++i) {
+    const auto& Event = mTranscript[i];
+    if (DoesEventBreakYakuman(Options, mTranscript, i)) {
         return false;
     }
     if (Event.Type == TranscriptEventType::Discard && Event.Player == Player) {
@@ -804,9 +920,9 @@ if (IsTsumo()) {
 }
 
 const auto& mTranscript = Transcript();
-for (const auto& Event : mTranscript) {
-    if (Event.Type == TranscriptEventType::Call &&
-        Event.Data[0] != static_cast<int32>(CallType::Riichi)) {
+for (std::size_t i = 0; i < mTranscript.size(); ++i) {
+    const auto& Event = mTranscript[i];
+    if (DoesEventBreakYakuman(Options, mTranscript, i)) {
         return false;
     }
     if (Event.Type == TranscriptEventType::Discard && Event.Player == Player) {

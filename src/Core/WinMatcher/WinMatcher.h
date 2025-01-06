@@ -4,8 +4,8 @@
 #pragma once
 
 #include <optional>
-
-#include "MahjongRule.h"
+#include <span>
+#include "Core/MahjongRule.h"
 #include "Core/SearchCombination.h"
 
 struct WinMatcherOptions {
@@ -23,7 +23,7 @@ struct WinningCombination {
     int32 Fu = 0;
     std::vector<FPattern> Patterns;
 
-    bool operator<(const WinningCombination& Other) const;
+    std::strong_ordering operator<=>(const WinningCombination& Other) const;
 };
 
 class WinMatcher {
@@ -39,15 +39,17 @@ public:
 
     virtual std::vector<FTile> GetWaitingTilesInForm(const FHand& Hand) const;
 
-    virtual std::vector<int32> CalculateScoreChanges(int32 Player,
-                                                     const WinningCombination& Win) const = 0;
+    virtual std::vector<int32> CalculateScoreChanges(
+        const FTranscriptEvent& Event, const WinningCombination& Win
+        ) const = 0;
 
     virtual std::vector<int32> GetChonboScoreChanges(int32 Player) const = 0;
 
     // Returns true if Riichi is allowed, false otherwise. Should only check for huriten
     // if huriten riichi is to be prohibited, and then should only return true if the player
     // is actually in huriten.
-    virtual bool CheckHuriTenForRiichi(int32 Player, const FHand& SortedHand, const std::vector<FTile>& WaitingTiles) const {
+    virtual bool CheckHuriTenForRiichi(int32 Player, const FHand& SortedHand,
+                                       const std::vector<FTile>& WaitingTiles) const {
         return true;
     }
 
@@ -75,15 +77,25 @@ public:
         return false;
     }
 
+    virtual bool IsTenPaiAtWallGame(int32 Player) const {
+        return false;
+    }
+
+    virtual std::vector<int32> GetWallGameScoreChanges(std::vector<int32> TenPaiDeclarations) const {
+        return std::vector<int32>(Parent.GameInfo.PlayerStates.size(), 0);
+    }
+
 protected:
     const std::vector<FTile>& AllTiles() const;
     const FGameInfo& GameInfo() const;
-    const std::vector<FTranscriptEvent>& Transcript() const;
+    std::span<const FTranscriptEvent> Transcript() const;
     bool IsHandConcealed(int32 Player) const;
     bool IsTsumo() const;
     bool IsCombinationConcealed(const Combination& Combination) const;
     int32 GetNumRemainingTiles() const;
+    int32 GetLastEventIndex() const;
 
+private:
     MahjongGameView& Parent;
 
     friend class PatternMatcher;
