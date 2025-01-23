@@ -1,0 +1,65 @@
+// Copyright 2025 Pengfei Zhu
+// Refer to LICENSE file included.
+
+#include "FrontendCli/Curses.h"
+
+CursesWindow::CursesWindow(const CursesRect& Rect) : Dimensions(Rect) {
+    Window = newwin(Rect.height, Rect.width, Rect.y, Rect.x);
+    keypad(Window, true);
+    meta(Window, true);
+}
+
+CursesWindow::CursesWindow(WINDOW* InWindow) : Window(InWindow) {
+    keypad(Window, true);
+    meta(Window, true);
+}
+
+CursesWindow::~CursesWindow() {
+    if (Window == stdscr) {
+        endwin();
+    } else {
+        delwin(Window);
+    }
+}
+
+void CursesWindow::NoutRefresh(bool bRecursive) {
+    wnoutrefresh(Window);
+    if (bRecursive) {
+        std::vector<std::weak_ptr<CursesWindow>> NewChildren;
+        for (auto& WeakChild : Children) {
+            if (auto Child = WeakChild.lock()) {
+                Child->NoutRefresh(bRecursive);
+                NewChildren.emplace_back(std::move(WeakChild));
+            }
+        }
+        Children = std::move(NewChildren);
+    }
+}
+
+void CursesWindow::Refresh(bool bRecursive) {
+    NoutRefresh(bRecursive);
+    doupdate();
+}
+
+void CursesWindow::AddChild(std::weak_ptr<CursesWindow> Child) {
+    Children.emplace_back(std::move(Child));
+}
+
+ColorPairs::ColorPair::ColorPair(short PairNumber, short Fg, short Bg) {
+    init_pair(PairNumber, Fg, Bg);
+}
+
+static WINDOW* InitCurses() {
+    initscr();
+    cbreak();
+    noecho();
+    if (has_colors()) {
+        start_color();
+        // This initializes all the color pairs
+        ColorPairs{};
+    }
+    return stdscr;
+}
+
+CursesApplication::CursesApplication() : CursesWindow(InitCurses()) {}
+CursesApplication::~CursesApplication() = default;

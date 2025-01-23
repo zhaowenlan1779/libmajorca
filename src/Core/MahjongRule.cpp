@@ -4,16 +4,34 @@
 #include "Core/MahjongRule.h"
 
 #include <array>
+#include <string>
+
+static constexpr std::array<std::pair<char, TileSuit>, 6> SuitChars{{{'m', TileSuit::Characters},
+                                                                     {'s', TileSuit::Bamboos},
+                                                                     {'p', TileSuit::Dots},
+                                                                     {'z', TileSuit::Symbols},
+                                                                     {'f', TileSuit::Flower},
+                                                                     {'w', TileSuit::Wild}}};
+
+std::string FTile::ToString() const {
+    if (Rank == 0) {
+        return "??";
+    }
+
+    std::string Out;
+    if (Rank == -1) {
+        Out += 'W';
+    } else {
+        Out += (Rank + '0');
+    }
+    Out +=
+        std::find_if(SuitChars.begin(), SuitChars.end(),
+                     [this](const std::pair<char, TileSuit>& Pair) { return Pair.second == Suit; })
+            ->first;
+    return Out;
+}
 
 std::vector<FTile> ParseTilesSpec(std::string_view Spec) {
-    static constexpr std::array<std::pair<char, TileSuit>, 6> SuitChars{
-        {{'m', TileSuit::Characters},
-         {'s', TileSuit::Bamboos},
-         {'p', TileSuit::Dots},
-         {'z', TileSuit::Symbols},
-         {'f', TileSuit::Flower},
-         {'w', TileSuit::Wild}}};
-
     std::vector<FTile> Out;
     while (!Spec.empty()) {
         std::size_t Index = 0;
@@ -45,8 +63,7 @@ std::vector<FTile> ParseTilesSpec(std::string_view Spec) {
                         .Rank = 5,
                         .Type = TileType::Aka,
                     });
-                }
-                else {
+                } else {
                     Out.emplace_back(FTile{
                         .Suit = CurSuit,
                         .Rank = Rank,
@@ -66,7 +83,7 @@ std::vector<FTile> ParseTilesSpec(std::string_view Spec) {
 }
 
 void MahjongGameView::RecordEventAndScore(FTranscriptEvent ActualEvent,
-                               bool bAddRemainderToRiichi) {
+                                          bool bAddRemainderToRiichi) {
     int32 TotalScore = 0;
     for (std::size_t It = 0; It < GameInfo.PlayerStates.size(); ++It) {
         GameInfo.PlayerPersistentStates[It].Score += ActualEvent.ScoreChanges[It];
@@ -107,4 +124,3 @@ int32 MahjongGameView::GetNextPlayer(int32 Player) const {
     } while (GameInfo.PlayerStates[Player].bSkipped);
     return Player;
 }
-

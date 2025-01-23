@@ -375,7 +375,7 @@ TEST_CASE("CalculateScoreChanges", "[RiichiWinMatcher]") {
         TestScoreChanges(1, Event, FHand{.PureHand = ParseTilesSpec("122334m22s345p777z")}, 640, {},
                          {-1500, 4300, -900, -900});
 
-        const auto Event2 = PrepareTranscript(1, false);
+        const auto Event2 = PrepareTranscript(0, false);
         GameView.GameInfo.CommonData.RiichiAmount = 1000;
         GameView.GameInfo.CommonData.GameRepeatIndex = 2;
         TestScoreChanges(0, Event2, FHand{.PureHand = ParseTilesSpec("333m77788p111s777z")}, 2000,

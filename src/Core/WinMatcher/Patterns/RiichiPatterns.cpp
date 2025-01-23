@@ -8,6 +8,10 @@
 
 namespace {
 
+int32 GetEffectiveSetIndex(int32 SetIndex) {
+    return (SetIndex - 1) % 4 + 1;
+}
+
 enum RiichiPatternFlags : uint32 {
     RP_None = 0,
     RP_ReducedIfExposed = 1,
@@ -229,8 +233,9 @@ if (LastTileIndexInCombination != 0 && LastTileIndexInCombination != 2) {
     return false;
 }
 
-const std::array<int32, 5> DisallowedRanks{
-    {5, 6, 7, GameInfo().CommonData.SetIndex, GameInfo().CommonData.PlayerSeats[Player] + 1}};
+const std::array<int32, 5> DisallowedRanks{{5, 6, 7,
+                                            GetEffectiveSetIndex(GameInfo().CommonData.SetIndex),
+                                            GameInfo().CommonData.PlayerSeats[Player] + 1}};
 if (Combinations[4].Tiles[0].Suit == TileSuit::Symbols &&
     std::find(DisallowedRanks.begin(), DisallowedRanks.end(), Combinations[4].Tiles[0].Rank) !=
         DisallowedRanks.end()) {
@@ -298,7 +303,7 @@ END_DEFINE_PATTERN()
 
 BEGIN_DEFINE_PATTERN(YakuRoundWind, 1, RP_None, {CombinationType::PungKong})
 
-return Combinations[0].Tiles[0].Rank == GameInfo().CommonData.SetIndex &&
+return Combinations[0].Tiles[0].Rank == GetEffectiveSetIndex(GameInfo().CommonData.SetIndex) &&
        Combinations[0].Tiles[0].Suit == TileSuit::Symbols;
 
 END_DEFINE_PATTERN()

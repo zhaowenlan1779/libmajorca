@@ -76,6 +76,8 @@ struct FTile {
     TileType Type = TileType::Normal;
 
     auto operator<=>(const FTile& other) const = default;
+
+    std::string ToString() const;
 };
 
 constexpr bool IsSameSuitRank(const FTile& A, const FTile& B) {
@@ -170,6 +172,11 @@ enum class TileOrientation : uint8 {
     Taken,
 };
 
+constexpr bool IsSideways(TileOrientation Orientation) {
+    return Orientation == TileOrientation::Sideways ||
+           Orientation == TileOrientation::SidewaysConcealed;
+}
+
 constexpr bool IsConcealed(TileOrientation Orientation) {
     return Orientation == TileOrientation::Concealed ||
            Orientation == TileOrientation::SidewaysConcealed;
@@ -224,8 +231,13 @@ struct FGameInfo {
     int32 TotalRetainTiles = 14;
     int32 WallIndex = 0;
     int32 WallIndexBack = 0;
+    std::vector<FTile> DoraIndicators;
     std::vector<FPlayerPersistentState> PlayerPersistentStates;
     std::vector<FPlayerInfo> PlayerStates;
+
+    int32 GetNumRemainingTiles() const {
+        return TotalNumTiles - TotalRetainTiles - WallIndex - WallIndexBack;
+    }
 };
 
 enum class CallType : uint8 {
@@ -347,8 +359,7 @@ struct MahjongGameView {
     bool bNextPickFromBack = false;
 
     int32 GetNumRemainingTiles() const {
-        return GameInfo.TotalNumTiles - GameInfo.TotalRetainTiles - GameInfo.WallIndex -
-               GameInfo.WallIndexBack;
+        return GameInfo.GetNumRemainingTiles();
     }
 
     std::vector<FTile> GetLastPickedTiles() const {
@@ -362,9 +373,8 @@ struct MahjongGameView {
         return Event.Tiles;
     }
 
-    void RecordEventAndScore(FTranscriptEvent Event,
-                            bool bAddRemainderToRiichi = true);
-    
+    void RecordEventAndScore(FTranscriptEvent Event, bool bAddRemainderToRiichi = true);
+
     virtual int32 GetStartingPlayer() const;
     virtual int32 GetNextPlayer(int32 Player) const;
 
