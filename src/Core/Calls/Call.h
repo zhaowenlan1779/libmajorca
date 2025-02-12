@@ -12,13 +12,13 @@
 class CommonMahjong;
 struct WinningCombination;
 
+// In the extended version, the specified "tiles in hand" for each call are the actual tiles (before
+// wild assignment), and only that tile should be used
 struct AllowedCalls {
     std::vector<AllowedCall> Calls;
 };
-struct AllowedCallsExtended {
-    std::vector<AllowedCall> Calls;
-};
-using AllowedEvents = std::variant<AllowedCalls, AllowedCallsExtended, std::vector<FTranscriptEvent>>;
+
+using AllowedEvents = std::variant<AllowedCalls, std::vector<FTranscriptEvent>>;
 
 class MahjongCall {
 public:
@@ -41,8 +41,7 @@ protected:
     // Helper functions
     void ApplyEvent(CommonMahjong& Game, FTranscriptEvent ActualEvent,
                     const std::optional<FTranscriptEvent>& FilteredEvent = {},
-                    bool bApplyScore = false,
-                    bool bAddRemainderToRiichi = true) const;
+                    bool bApplyScore = false, bool bAddRemainderToRiichi = true) const;
     void AddPendingWin(CommonMahjong& Game, const FTranscriptEvent& Event) const;
 
     void SetNextPick(int32 Player, int32 NumTiles, bool bFromBack);

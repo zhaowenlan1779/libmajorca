@@ -10,14 +10,14 @@ public:
     explicit ExposureCall(MahjongGameView& Parent);
     virtual ~ExposureCall() override;
 
+    virtual CallType GetCallType() const = 0;
     virtual ExposureType GetExposureType() const = 0;
     virtual std::vector<FTile> GetExpectedTiles(const FTile& FirstTile) const = 0;
 
     virtual bool CheckCall(int32 Player, const FHand& SortedHand) const override;
     virtual AllowedEvents GetAllowedEvents(int32 Player, const FHand& SortedHand) const override;
     virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
-    virtual void ExecuteCall(CommonMahjong& Game,
-                             const FTranscriptEvent& Event) override;
+    virtual void ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) override;
     virtual void OnEvent(const FTranscriptEvent& Event) override;
 
 private:

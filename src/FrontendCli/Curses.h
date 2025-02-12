@@ -33,6 +33,10 @@ struct ColorPairs {
     DEFINE_PAIR(RED, WHITE);
     DEFINE_PAIR(GREEN, WHITE);
     DEFINE_PAIR(BLUE, WHITE);
+    DEFINE_PAIR(RED, YELLOW);
+    DEFINE_PAIR(GREEN, YELLOW);
+    DEFINE_PAIR(BLUE, YELLOW);
+    DEFINE_PAIR(BLACK, YELLOW);
 
 #undef DEFINE_PAIR
 };
@@ -72,8 +76,22 @@ protected:
     std::vector<std::weak_ptr<CursesWindow>> Children;
 };
 
+class Dialog {
+public:
+    virtual ~Dialog();
+    virtual void ProcessEvents() = 0;
+
+    bool bIsActive = true;
+};
+
 class CursesApplication : public CursesWindow {
 public:
     explicit CursesApplication();
     virtual ~CursesApplication() override;
+
+    void ProcessEvents();
+    void AddDialog(std::weak_ptr<Dialog> Dialog);
+
+private:
+    std::vector<std::weak_ptr<Dialog>> Dialogs;
 };

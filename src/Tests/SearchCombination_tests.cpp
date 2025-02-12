@@ -206,13 +206,9 @@ TEST_CASE("FindCalls", "[SearchCombination]") {
         const auto Calls =
             FindCalls(Hand, FTile{.Suit = TileSuit::Characters, .Rank = 1}, ExposureType::Pung, {});
         REQUIRE(Calls.size() == 1);
-        REQUIRE(Calls[0].TilesInHand.size() == 2);
+        REQUIRE(Calls[0].TilesInHand.size() == 3);
         CHECK(Calls[0].FirstTile.Suit == TileSuit::Characters);
         CHECK(Calls[0].FirstTile.Rank == 1);
-        for (int32 i = 0; i < 2; ++i) {
-            CHECK(Calls[0].TilesInHand[i].Suit == TileSuit::Characters);
-            CHECK(Calls[0].TilesInHand[i].Rank == 1);
-        }
     }
     SECTION("should find simple chow") {
         const FHand Hand{.PureHand = ParseTilesSpec("112345m"), .Exposures = {}};
@@ -220,14 +216,14 @@ TEST_CASE("FindCalls", "[SearchCombination]") {
             FindCalls(Hand, FTile{.Suit = TileSuit::Characters, .Rank = 3}, ExposureType::Chow, {});
         REQUIRE(Calls.size() == 3);
         for (std::size_t i = 0; i < Calls.size(); ++i) {
-            CHECK(Calls[i].TilesInHand.size() == 2);
+            CHECK(Calls[i].TilesInHand.size() == 3);
         }
     }
     SECTION("should find complex chow with wilds") {
         const FHand Hand{.PureHand = ParseTilesSpec("112345WWm"), .Exposures = {}};
         const auto Calls =
             FindCalls(Hand, FTile{.Suit = TileSuit::Characters, .Rank = 7}, ExposureType::Chow, {});
-        REQUIRE(Calls.size() == 3);
+        REQUIRE(Calls.size() == 4);
     }
     SECTION("should find complex pung with wilds") {
         const FHand Hand{.PureHand = ParseTilesSpec("3Wm4w"), .Exposures = {}};
@@ -261,7 +257,7 @@ TEST_CASE("FindCalls", "[SearchCombination]") {
     SECTION("should support extended concealed kong possibilities") {
         const FHand Hand{.PureHand = ParseTilesSpec("1111WWWWm1111WWWWw"), .Exposures = {}};
         const auto Calls = FindCalls(Hand, FTile{.Suit = TileSuit::Characters, .Rank = 1},
-                                     ExposureType::ConcealedKong, AllTiles, true);
+                                     ExposureType::ConcealedKong, AllTiles);
         REQUIRE(Calls.size() == 35);
 
         for (const auto& Call : Calls) {

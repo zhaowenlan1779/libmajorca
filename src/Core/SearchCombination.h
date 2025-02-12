@@ -67,7 +67,6 @@ struct AllowedCall {
 };
 
 std::vector<AllowedCall> FindCalls(const FHand& SortedHand, const FTile& TileToCall,
-                                   ExposureType Type, const std::vector<FTile>& AllTiles,
-                                   bool bExtended = false);
+                                   ExposureType Type, const std::vector<FTile>& AllTiles);
 
 void SortHand(FHand& Hand);

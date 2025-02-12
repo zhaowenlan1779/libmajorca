@@ -475,7 +475,7 @@ std::vector<CombinationState> FindSuccessorStates(
 
 template <typename Func>
 bool ReassignMultiple(const CombinationState& PrevState, const FTile& Tile, const FHand& Hand,
-                      int32 NumTiles, Func AndThen) {
+                      int32 NumTiles, bool bAllPossibilities, Func AndThen) {
     int32 StartIndex = 0;
     for (; static_cast<std::size_t>(StartIndex) < Hand.PureHand.size(); ++StartIndex) {
         if (IsSameSuitRank(Hand.PureHand[StartIndex], Tile) &&
@@ -490,29 +490,46 @@ bool ReassignMultiple(const CombinationState& PrevState, const FTile& Tile, cons
     const auto EndIndex =
         std::min(FindEndConsecutiveTiles(PrevState, Hand, StartIndex), StartIndex + NumTiles);
 
-    auto State = PrevState;
-    for (int32 i = StartIndex; i < EndIndex; ++i) {
-        State.PureHandMask |= 1 << i;
-    }
-    auto& OriginalTiles = State.Combinations.back().OriginalTiles;
-    OriginalTiles.insert(OriginalTiles.end(), Hand.PureHand.begin() + StartIndex,
-                         Hand.PureHand.begin() + EndIndex);
-    if (EndIndex - StartIndex >= NumTiles) {
-        return AndThen(State);
-    }
-
     bool ShouldStop = false;
-    ApplyWilds(State, Hand, Tile.Suit, Tile.Rank, NumTiles - EndIndex + StartIndex,
-               [&ShouldStop, &AndThen](const CombinationState& State) {
-                   if (!ShouldStop) {
-                       ShouldStop = AndThen(State);
-                   }
-               });
+    const auto TryWithNumRealTiles = [&](int32 NumRealTiles) {
+        auto State = PrevState;
+        for (int32 i = StartIndex; i < StartIndex + NumRealTiles; ++i) {
+            State.PureHandMask |= 1 << i;
+        }
+        auto& OriginalTiles = State.Combinations.back().OriginalTiles;
+        OriginalTiles.insert(OriginalTiles.end(), Hand.PureHand.begin() + StartIndex,
+                             Hand.PureHand.begin() + StartIndex + NumRealTiles);
+        const int32 NumWilds = NumTiles - NumRealTiles;
+        if (NumWilds == 0) {
+            ShouldStop = AndThen(State);
+        } else {
+            ApplyWilds(
+                State, Hand, Tile.Suit, Tile.Rank, NumWilds,
+                [&ShouldStop, &AndThen](const CombinationState& State) {
+                    if (!ShouldStop) {
+                        ShouldStop = AndThen(State);
+                    }
+                },
+                bAllPossibilities);
+        }
+    };
+    if (bAllPossibilities) {
+        const int32 NumRealTilesPresent = EndIndex - StartIndex;
+        for (int32 NumRealTiles = 0; NumRealTiles <= NumRealTilesPresent; ++NumRealTiles) {
+            TryWithNumRealTiles(NumRealTiles);
+            if (ShouldStop) {
+                return true;
+            }
+        }
+    } else {
+        TryWithNumRealTiles(EndIndex - StartIndex);
+    }
     return ShouldStop;
 }
 
-std::vector<Combination> ReassignPureHandTiles(const std::vector<Combination>& Combinations,
-                                               const FHand& Hand) {
+std::vector<std::vector<Combination>> ReassignPureHandTiles(
+    const std::vector<Combination>& Combinations, const FHand& Hand, bool bExitEarly,
+    bool bAllPossibilities) {
     CombinationState State{.Combinations = {Combination{}}};
 
     std::vector<FTile> TilesToAssign;
@@ -549,62 +566,65 @@ std::vector<Combination> ReassignPureHandTiles(const std::vector<Combination>& C
         LastIndex = Index;
     }
 
-    std::optional<CombinationState> FinalState = {};
+    std::vector<CombinationState> FinalStates = {};
     const std::function<bool(const CombinationState&, std::size_t)> ProcessTileType =
-        [&FinalState, &TilesCounts, &Hand, &ProcessTileType](const CombinationState& State,
-                                                             std::size_t TileTypeIdx) {
+        [bExitEarly, bAllPossibilities, &FinalStates, &TilesCounts, &Hand,
+         &ProcessTileType](const CombinationState& State, std::size_t TileTypeIdx) {
             if (TileTypeIdx >= TilesCounts.size()) {
-                FinalState = State;
-                return true;
-            }
-            if (FinalState) {
-                return true;
+                FinalStates.emplace_back(State);
+                return bExitEarly;
             }
 
             const auto& [Tile, Count] = TilesCounts[TileTypeIdx];
-            return ReassignMultiple(
-                State, Tile, Hand, Count,
-                [&FinalState, &ProcessTileType, TileTypeIdx](const CombinationState& NxtState) {
-                    if (FinalState) {
-                        return true;
-                    }
-                    return ProcessTileType(NxtState, TileTypeIdx + 1);
-                });
+            return ReassignMultiple(State, Tile, Hand, Count, bAllPossibilities,
+                                    [bExitEarly, &FinalStates, &ProcessTileType,
+                                     TileTypeIdx](const CombinationState& NxtState) {
+                                        if (bExitEarly && !FinalStates.empty()) {
+                                            return true;
+                                        }
+                                        return ProcessTileType(NxtState, TileTypeIdx + 1);
+                                    });
         };
     ProcessTileType(State, 0);
 
-    if (!FinalState) {
+    if (FinalStates.empty()) {
         return {};
     }
-    const auto& ReassignedTiles = FinalState->Combinations[0].OriginalTiles;
+    std::vector<std::vector<Combination>> Out;
+    for (const auto& FinalState : FinalStates) {
+        auto CurTileIndices = TilesIndices;
+        const auto& ReassignedTiles = FinalState.Combinations[0].OriginalTiles;
 
-    auto NewCombinations = Combinations;
-    for (auto& Combination : NewCombinations) {
-        if (Combination.Exposure != ExposureType::None) {
-            continue;
-        }
-
-        Combination.OriginalTiles.resize(Combination.Tiles.size());
-        for (std::size_t i = 0; i < Combination.Tiles.size(); ++i) {
-            if (Combination.OriginalTiles[i].Rank != 0) {
-                Combination.Exposure = ExposureType::Win;
+        auto NewCombinations = Combinations;
+        for (auto& Combination : NewCombinations) {
+            if (Combination.Exposure != ExposureType::None) {
                 continue;
             }
 
-            const FTile Tile{
-                .Suit = Combination.Tiles[i].Suit,
-                .Rank = Combination.Tiles[i].Rank,
-            };
-            Combination.OriginalTiles[i] = ReassignedTiles[TilesIndices[Tile]++];
-            if (Combination.OriginalTiles[i].Rank == -1 ||
-                Combination.OriginalTiles[i].Suit == TileSuit::Wild) {
-                Combination.Tiles[i].Type = ToWildAssignedType(Combination.OriginalTiles[i].Type);
-            } else {
-                Combination.Tiles[i].Type = Combination.OriginalTiles[i].Type;
+            Combination.OriginalTiles.resize(Combination.Tiles.size());
+            for (std::size_t i = 0; i < Combination.Tiles.size(); ++i) {
+                if (Combination.OriginalTiles[i].Rank != 0) {
+                    Combination.Exposure = ExposureType::Win;
+                    continue;
+                }
+
+                const FTile Tile{
+                    .Suit = Combination.Tiles[i].Suit,
+                    .Rank = Combination.Tiles[i].Rank,
+                };
+                Combination.OriginalTiles[i] = ReassignedTiles[CurTileIndices[Tile]++];
+                if (Combination.OriginalTiles[i].Rank == -1 ||
+                    Combination.OriginalTiles[i].Suit == TileSuit::Wild) {
+                    Combination.Tiles[i].Type =
+                        ToWildAssignedType(Combination.OriginalTiles[i].Type);
+                } else {
+                    Combination.Tiles[i].Type = Combination.OriginalTiles[i].Type;
+                }
             }
         }
+        Out.emplace_back(std::move(NewCombinations));
     }
-    return NewCombinations;
+    return Out;
 }
 
 void FindReassignments(std::vector<CombinationSearchResult>& Out,
@@ -672,8 +692,9 @@ void FindReassignments(std::vector<CombinationSearchResult>& Out,
             OriginalTiles.resize(Combination.Tiles.size());
             OriginalTiles[TileIdx] = *LastTile;
 
-            if (auto NewPureCombinations = ReassignPureHandTiles(PureCombinations, PureHand);
-                !NewPureCombinations.empty()) {
+            if (auto Result = ReassignPureHandTiles(PureCombinations, PureHand, true, false);
+                !Result.empty()) {
+                auto& NewPureCombinations = Result[0];
                 NewPureCombinations.insert(NewPureCombinations.end(), ExposureCombinations.begin(),
                                            ExposureCombinations.end());
                 std::sort(NewPureCombinations.begin(), NewPureCombinations.end());
@@ -756,7 +777,7 @@ FourteenCardinalResults SearchFourteenCardinals(const FHand& OrigHand,
                                                 .Type = CombinationType::None,
                                                 .Tiles = Cardinals,
                                             }},
-                                            Hand);
+                                            Hand, true, false);
         if (!Result.empty()) {
             return FourteenCardinalResults::Pure;
         }
@@ -771,7 +792,8 @@ FourteenCardinalResults SearchFourteenCardinals(const FHand& OrigHand,
             .Tiles = Cardinals,
         };
         Comb.Tiles.insert(Comb.Tiles.begin() + Idx, Cardinals[Idx]);
-        if (auto Result = ReassignPureHandTiles({std::move(Comb)}, OrigHand); !Result.empty()) {
+        if (auto Result = ReassignPureHandTiles({std::move(Comb)}, OrigHand, true, false);
+            !Result.empty()) {
             return FourteenCardinalResults::Regular;
         }
     }
@@ -780,82 +802,31 @@ FourteenCardinalResults SearchFourteenCardinals(const FHand& OrigHand,
 
 namespace {
 
-// No need to return combinations because all of them are gonna be the same
-bool FindCallsMultipleImpl(const FHand& Hand, const FTile& TileToCall, int32 NumTiles) {
-    int32 StartIndex = -1;
-    int32 EndIndex = -1;
-    for (std::size_t i = 0; i < Hand.PureHand.size(); ++i) {
-        if (IsSameSuitRank(Hand.PureHand[i], TileToCall)) {
-            if (StartIndex == -1) {
-                StartIndex = i;
-            }
-        } else {
-            if (StartIndex != -1) {
-                EndIndex = i;
-                break;
-            }
+void FindCallsByTargetTiles(std::vector<AllowedCall>& Out, const FHand& Hand,
+                            const std::vector<FTile>& TargetTiles, int32 CalledTileIndex) {
+    const auto Assignments = ReassignPureHandTiles({Combination{
+                                                       .Type = CombinationType::None,
+                                                       .Tiles = TargetTiles,
+                                                   }},
+                                                   Hand, false, true);
+    for (auto& Assignment : Assignments) {
+        auto Tiles = std::move(Assignment[0].OriginalTiles);
+        if (CalledTileIndex != -1) {
+            Tiles.insert(Tiles.begin() + CalledTileIndex,
+                         FTile{.Suit = TileSuit::Flower, .Rank = 0});
         }
+        Out.emplace_back(AllowedCall{
+            .TilesInHand = std::move(Tiles),
+            .FirstTile = TargetTiles[0],
+        });
     }
-    if (StartIndex != -1 && EndIndex == -1) {
-        EndIndex = Hand.PureHand.size();
-    }
-    if (EndIndex - StartIndex >= NumTiles - 1) {
-        return true;
-    }
-
-    bool Result = false;
-    ApplyWilds(CombinationState{}, Hand, TileToCall.Suit, TileToCall.Rank,
-               (NumTiles - 1) - EndIndex + StartIndex,
-               [&Result](const CombinationState& State) { Result = true; });
-    return Result;
 }
 
 std::vector<AllowedCall> FindCallsMultiple(const FHand& Hand, const FTile& TileToCall,
-                                           int32 NumTiles) {
-    if (FindCallsMultipleImpl(Hand, TileToCall, NumTiles)) {
-        return {
-            {.TilesInHand = std::vector<FTile>(NumTiles - 1, TileToCall), .FirstTile = TileToCall}};
-    } else {
-        return {};
-    }
-}
-
-// Extended version where all combination of wilds
-std::vector<AllowedCall> FindCallsMultipleExtended(const FHand& Hand, const FTile& TileToCall,
-                                                   int32 NumTiles) {
-    int32 StartIndex = -1;
-    int32 EndIndex = -1;
-    for (std::size_t i = 0; i < Hand.PureHand.size(); ++i) {
-        if (IsSameSuitRank(Hand.PureHand[i], TileToCall)) {
-            if (StartIndex == -1) {
-                StartIndex = i;
-            }
-        } else {
-            if (StartIndex != -1) {
-                EndIndex = i;
-                break;
-            }
-        }
-    }
-    if (StartIndex != -1 && EndIndex == -1) {
-        EndIndex = Hand.PureHand.size();
-    }
-
-    const int32 NumRealTiles = EndIndex - StartIndex;
+                                           int32 NumTiles, bool bIncludeTileToCall = true) {
     std::vector<AllowedCall> Out;
-    for (int32 NumWilds = std::max(NumTiles - 1 - NumRealTiles, 0); NumWilds <= NumTiles - 1;
-         ++NumWilds) {
-        ApplyWilds(
-            {.Combinations = {{
-                 .Tiles = std::vector<FTile>(NumTiles - 1 - NumWilds, TileToCall),
-             }}},
-            Hand, TileToCall.Suit, TileToCall.Rank, NumWilds,
-            [&Out, &TileToCall](const CombinationState& State) {
-                Out.emplace_back(AllowedCall{.TilesInHand = State.Combinations.back().Tiles,
-                                             .FirstTile = TileToCall});
-            },
-            true);
-    }
+    FindCallsByTargetTiles(Out, Hand, std::vector<FTile>(NumTiles - 1, TileToCall),
+                           bIncludeTileToCall ? NumTiles - 1 : -1);
     return Out;
 }
 
@@ -867,60 +838,17 @@ std::vector<AllowedCall> FindCallsChow(const FHand& Hand, const FTile& TileToCal
         return {};
     }
 
-    // We create this state to take advantage of ApplyWilds
-    auto State = CombinationState{.Combinations = {Combination{
-                                      .Type = CombinationType::Chow,
-                                  }}};
-
     std::vector<AllowedCall> Out;
     for (int32 StartRank = std::max(TileToCall.Rank - static_cast<int32>(NumTiles) + 1, 1);
          StartRank <= std::min(TileToCall.Rank, 10 - static_cast<int32>(NumTiles)); ++StartRank) {
 
-        const std::size_t StartIndex =
-            std::lower_bound(Hand.PureHand.begin(), Hand.PureHand.end(),
-                             FTile{.Suit = TileToCall.Suit, .Rank = StartRank}) -
-            Hand.PureHand.begin();
-
-        // Find a tile for the given rank, either as the actual tile or from a wild
-        // This is a DFS
-        const std::function<void(const CombinationState&, int32, std::size_t)> FindRank =
-            [&TileToCall, &Out, &Hand, Suit, StartRank, NumTiles,
-             &FindRank](const CombinationState& CurState, int32 CurRank, std::size_t HandIdx) {
-                if (CurState.Combinations.back().Tiles.size() >= NumTiles - 1) {
-                    Out.emplace_back(AllowedCall{.TilesInHand = CurState.Combinations.back().Tiles,
-                                                 .FirstTile = {.Suit = Suit, .Rank = StartRank}});
-                    return;
-                }
-
-                if (TileToCall.Rank == CurRank) {
-                    while (HandIdx < Hand.PureHand.size() &&
-                           Hand.PureHand[HandIdx].Rank <= CurRank) {
-                        ++HandIdx;
-                    }
-                    FindRank(CurState, CurRank + 1, HandIdx);
-                    return;
-                }
-
-                if (HandIdx < Hand.PureHand.size() && Hand.PureHand[HandIdx].Suit == Suit &&
-                    Hand.PureHand[HandIdx].Rank == CurRank) {
-                    auto NxtState = CurState;
-                    NxtState.PureHandMask |= 1 << HandIdx;
-                    NxtState.Combinations.back().Tiles.emplace_back(Hand.PureHand[HandIdx]);
-                    NxtState.Combinations.back().OriginalTiles.emplace_back(Hand.PureHand[HandIdx]);
-                    while (HandIdx < Hand.PureHand.size() &&
-                           Hand.PureHand[HandIdx].Rank <= CurRank) {
-                        ++HandIdx;
-                    }
-                    FindRank(NxtState, CurRank + 1, HandIdx);
-                    return;
-                }
-
-                ApplyWilds(CurState, Hand, Suit, CurRank, 1,
-                           [&FindRank, CurRank, HandIdx](const CombinationState& NxtState) {
-                               FindRank(NxtState, CurRank + 1, HandIdx);
-                           });
-            };
-        FindRank(State, StartRank, StartIndex);
+        std::vector<FTile> TargetTiles;
+        for (int32 Rank = StartRank; Rank < StartRank + static_cast<int32>(NumTiles); ++Rank) {
+            if (Rank != TileToCall.Rank) {
+                TargetTiles.emplace_back(FTile{TileToCall.Suit, Rank});
+            }
+        }
+        FindCallsByTargetTiles(Out, Hand, TargetTiles, TileToCall.Rank - StartRank);
     }
     return Out;
 }
@@ -928,11 +856,8 @@ std::vector<AllowedCall> FindCallsChow(const FHand& Hand, const FTile& TileToCal
 } // namespace
 
 std::vector<AllowedCall> FindCalls(const FHand& Hand, const FTile& Tile, ExposureType Type,
-                                   const std::vector<FTile>& AllTiles, bool bExtended) {
+                                   const std::vector<FTile>& AllTiles) {
     const auto FindCallsImpl = [&](const FTile& TileToCall) -> std::vector<AllowedCall> {
-        if (Type != ExposureType::ConcealedKong) {
-            assert(!bExtended);
-        }
         switch (Type) {
         case ExposureType::Chow:
             return FindCallsChow(Hand, TileToCall);
@@ -941,11 +866,7 @@ std::vector<AllowedCall> FindCalls(const FHand& Hand, const FTile& Tile, Exposur
         case ExposureType::OpenKong:
             return FindCallsMultiple(Hand, TileToCall, 4);
         case ExposureType::ConcealedKong:
-            if (bExtended) {
-                return FindCallsMultipleExtended(Hand, TileToCall, 5);
-            } else {
-                return FindCallsMultiple(Hand, TileToCall, 5);
-            }
+            return FindCallsMultiple(Hand, TileToCall, 5, false);
         case ExposureType::Quint:
             return FindCallsMultiple(Hand, TileToCall, 5);
         case ExposureType::Sextet:
@@ -969,20 +890,20 @@ std::vector<AllowedCall> FindCalls(const FHand& Hand, const FTile& Tile, Exposur
         Out.insert(Out.end(), std::make_move_iterator(Calls.begin()),
                    std::make_move_iterator(Calls.end()));
     }
-    std::sort(Out.begin(), Out.end(), [] (const AllowedCall& A, const AllowedCall& B) {
+    std::sort(Out.begin(), Out.end(), [](const AllowedCall& A, const AllowedCall& B) {
         if (A.FirstTile < B.FirstTile) {
-                return true;
-            }
-            if (A.FirstTile > B.FirstTile) {
-                return false;
-            }
+            return true;
+        }
+        if (A.FirstTile > B.FirstTile) {
+            return false;
+        }
 
-            assert(A.TilesInHand.size() == B.TilesInHand.size());
-            return std::lexicographical_compare(A.TilesInHand.begin(), A.TilesInHand.end(),
-                                                B.TilesInHand.begin(), B.TilesInHand.end());
+        assert(A.TilesInHand.size() == B.TilesInHand.size());
+        return std::lexicographical_compare(A.TilesInHand.begin(), A.TilesInHand.end(),
+                                            B.TilesInHand.begin(), B.TilesInHand.end());
     });
     Out.erase(std::unique(Out.begin(), Out.end(),
-                          [bExtended](const AllowedCall& A, const AllowedCall& B) {
+                          [](const AllowedCall& A, const AllowedCall& B) {
                               if (A.FirstTile != B.FirstTile) {
                                   return false;
                               }
@@ -990,14 +911,8 @@ std::vector<AllowedCall> FindCalls(const FHand& Hand, const FTile& Tile, Exposur
                                   return false;
                               }
                               for (std::size_t i = 0; i < A.TilesInHand.size(); ++i) {
-                                  if (bExtended) {
-                                      if (A.TilesInHand[i] != B.TilesInHand[i]) {
-                                          return false;
-                                      }
-                                  } else {
-                                      if (!IsSameSuitRank(A.TilesInHand[i], B.TilesInHand[i])) {
-                                          return false;
-                                      }
+                                  if (!IsSameSuitRank(A.TilesInHand[i], B.TilesInHand[i])) {
+                                      return false;
                                   }
                               }
                               return true;

@@ -18,15 +18,14 @@ AllowedEvents Flower::GetAllowedEvents(int32 Player, const FHand& SortedHand) co
     std::vector<FTile> WildNukiTiles;
     const auto& mAllTiles = Parent.AllTiles();
     for (const auto& Tile : Options.NukiTiles) {
-        if (Options.bAllowWild &&
-            std::binary_search(mAllTiles.begin(), mAllTiles.end(), Tile)) {
+        if (Options.bAllowWild && std::binary_search(mAllTiles.begin(), mAllTiles.end(), Tile)) {
             WildNukiTiles.emplace_back(Tile);
         } else {
             ExactNukiTiles.emplace(Tile);
         }
     }
 
-    AllowedCallsExtended Out;
+    AllowedCalls Out{};
     const auto HandleTile = [&ExactNukiTiles, &WildNukiTiles, &Out](const FTile& Tile) {
         if (ExactNukiTiles.count(FTile{Tile.Suit, Tile.Rank})) {
             Out.Calls.emplace_back(AllowedCall{

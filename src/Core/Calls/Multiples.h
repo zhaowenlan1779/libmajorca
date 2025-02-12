@@ -11,6 +11,7 @@ public:
     ~Chow() override;
 
     AllowedEvents GetAllowedEvents(int32 Player, const FHand& SortedHand) const override;
+    CallType GetCallType() const override;
     ExposureType GetExposureType() const override;
     std::vector<FTile> GetExpectedTiles(const FTile& FirstTile) const override;
 };
@@ -20,6 +21,7 @@ public:
     explicit Pung(MahjongGameView& Parent);
     ~Pung() override;
 
+    CallType GetCallType() const override;
     ExposureType GetExposureType() const override;
     std::vector<FTile> GetExpectedTiles(const FTile& FirstTile) const override;
 };
@@ -29,6 +31,7 @@ public:
     explicit OpenKong(MahjongGameView& Parent);
     ~OpenKong() override;
 
+    CallType GetCallType() const override;
     ExposureType GetExposureType() const override;
     std::vector<FTile> GetExpectedTiles(const FTile& FirstTile) const override;
 };
@@ -38,6 +41,7 @@ public:
     explicit Quint(MahjongGameView& Parent);
     ~Quint() override;
 
+    CallType GetCallType() const override;
     ExposureType GetExposureType() const override;
     std::vector<FTile> GetExpectedTiles(const FTile& FirstTile) const override;
 };
@@ -47,6 +51,7 @@ public:
     explicit Sextet(MahjongGameView& Parent);
     ~Sextet() override;
 
+    CallType GetCallType() const override;
     ExposureType GetExposureType() const override;
     std::vector<FTile> GetExpectedTiles(const FTile& FirstTile) const override;
 };

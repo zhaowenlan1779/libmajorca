@@ -21,16 +21,15 @@ AllowedEvents ConcealedKong::GetAllowedEvents(int32 Player, const FHand& SortedH
     }
 
     auto CandidateCalls = FindCalls(SortedHand, {.Suit = TileSuit::Wild, .Rank = -1},
-                                    ExposureType::ConcealedKong, Parent.AllTiles(), true);
-    AllowedCallsExtended Out;
+                                    ExposureType::ConcealedKong, Parent.AllTiles());
+    AllowedCalls Out{};
     for (auto& Call : CandidateCalls) {
         // Assign actual tiles according to the Call
         auto Hand = Parent.GameInfo.PlayerStates[Player].Hand.PureHand;
         std::vector<FTile> TilesAssigned;
         for (const auto& Tile : Call.TilesInHand) {
-            auto It = std::find_if(Hand.begin(), Hand.end(), [&Tile](const FTile& It) {
-                return IsSameSuitRank(It, Tile);
-            });
+            auto It = std::find_if(Hand.begin(), Hand.end(),
+                                   [&Tile](const FTile& It) { return IsSameSuitRank(It, Tile); });
             assert(It != Hand.end());
             TilesAssigned.emplace_back(*It);
             Hand.erase(It);
@@ -87,8 +86,7 @@ bool ConcealedKong::ValidateCall(const FTranscriptEvent& Event) const {
     }
 
     const auto& mAllTiles = Parent.AllTiles();
-    const bool CanUseWild =
-        std::binary_search(mAllTiles.begin(), mAllTiles.end(), FirstTile);
+    const bool CanUseWild = std::binary_search(mAllTiles.begin(), mAllTiles.end(), FirstTile);
     for (std::size_t i = 0; i < Event.Tiles.size(); ++i) {
         const auto& Tile = Event.Tiles[i];
         if (!CanRepresent(Tile, FirstTile)) {
@@ -107,7 +105,7 @@ bool ConcealedKong::ValidateCall(const FTranscriptEvent& Event) const {
     if (!Options.bAllowAfterRiichi) {
         return false;
     }
-    
+
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
     assert(LastPickedTiles.size() == 1);
 

@@ -245,6 +245,8 @@ enum class CallType : uint8 {
     Chow,
     Pung,
     OpenKong,
+    Quint,
+    Sextet,
     SemiOpenKong,
     ConcealedKong,
     Riichi,
