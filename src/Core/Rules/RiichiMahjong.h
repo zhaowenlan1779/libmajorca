@@ -5,6 +5,15 @@
 
 #include <memory>
 #include "Core/CommonMahjong.h"
+#include "Core/CommonMahjongPlayer.h"
+#include "Core/Calls/ConcealedKong.h"
+#include "Core/Calls/Multiples.h"
+#include "Core/Calls/Riichi.h"
+#include "Core/Calls/Ron.h"
+#include "Core/Calls/SemiOpenKong.h"
+#include "Core/Calls/Tsumo.h"
+#include "Core/WinMatcher/Patterns/RiichiPatterns.h"
+#include "Core/WinMatcher/RiichiWinMatcher.h"
 
 class RiichiWinMatcher;
 
@@ -30,30 +39,40 @@ struct RiichiMahjongGeneralOptions {
 };
 
 struct RiichiMahjongOptions {
-    std::vector<FTile> AllTiles;
-    std::vector<FTile> TileWall;
-
     RiichiMahjongGeneralOptions GeneralOptions;
 
-    const RiichiPatternOptions& PatternOptions;
-    const RiichiWinOptions& WinOptions;
+    RiichiPatternOptions PatternOptions;
+    RiichiWinOptions WinOptions;
 
-    const RonOptions& RonOptions;
-    const TsumoOptions& TsumoOptions;
-    const RiichiOptions& RiichiOptions;
-    const SemiOpenKongOptions& SemiOpenKongOptions;
-    const ConcealedKongOptions& ConcealedKongOptions;
+    RonOptions RonOptions;
+    TsumoOptions TsumoOptions;
+    RiichiOptions RiichiOptions;
+    SemiOpenKongOptions SemiOpenKongOptions;
+    ConcealedKongOptions ConcealedKongOptions;
 };
 
-class RiichiMahjong final : public CommonMahjong {
+class RiichiMahjongCommon : public virtual CommonMahjongCommon {
 public:
-    explicit RiichiMahjong(RiichiMahjongOptions Options, CommonMahjongMatch& Parent, FGameInfo InitGameInfo);
-    virtual ~RiichiMahjong() override;
+    explicit RiichiMahjongCommon(RiichiMahjongOptions Options);
+    virtual ~RiichiMahjongCommon() override;
 
-private:
+protected:
     bool ValidateDiscardsAfterRiichi(int32 Player, const std::vector<FTile>& Tiles);
     bool ValidateDiscardsAfterExposure(int32 Player, const std::vector<FTile>& Tiles);
     virtual bool ValidateDiscards(int32 Player, const std::vector<FTile>& Tiles) override;
 
     RiichiMahjongGeneralOptions RiichiOptions;
+};
+
+class RiichiMahjong final : public CommonMahjong, public RiichiMahjongCommon {
+public:
+    explicit RiichiMahjong(RiichiMahjongOptions Options, CommonMahjongMatch& Parent,
+                           FGameInfo InitGameInfo);
+    virtual ~RiichiMahjong() override;
+};
+
+class RiichiMahjongPlayer final : public CommonMahjongPlayer, public RiichiMahjongCommon {
+public:
+    explicit RiichiMahjongPlayer(RiichiMahjongOptions Options, MahjongClientSystem& System);
+    virtual ~RiichiMahjongPlayer() override;
 };

@@ -5,6 +5,7 @@
 
 #include <cassert>
 #include <map>
+#include <memory>
 #include <string_view>
 #include <vector>
 #include "Core/Common.h"
@@ -288,6 +289,7 @@ enum class TranscriptEventType : uint8 {
     Win,
     Chonbo,
     GameStart,
+    WallGame,
     GameEnd,
     CharlestonPick,
 };
@@ -322,7 +324,6 @@ public:
     virtual ~MahjongPlayer() {}
 
     virtual void ProcessEvent(const FTranscriptEvent& Event) = 0;
-    virtual void SendInput(const FTranscriptEvent& Event) = 0;
 };
 
 class MahjongFrontend {
@@ -330,6 +331,15 @@ public:
     virtual ~MahjongFrontend() {}
 
     virtual void ProcessEvent(const FTranscriptEvent& Event) = 0;
+
+    enum class Command {
+        None,
+        ReadyForDiscard,
+        ReadyForCall,
+        ReadyForWallGameDeclaration,
+        CancelReady,
+    };
+    virtual void ProcessCommand(Command Command) = 0;
 };
 
 class MahjongClient {
@@ -339,8 +349,6 @@ public:
     // Sends the local player's action, represented as an event (sometimes with incomplete fields),
     // to the server
     virtual void SendInput(const FTranscriptEvent& Event) = 0;
-
-    virtual void SetPlayer(MahjongPlayer* Player) = 0;
 };
 
 class MahjongServer {
@@ -348,8 +356,18 @@ public:
     virtual ~MahjongServer() {}
 
     virtual void SendEvent(int32 Player, const FTranscriptEvent& Event) = 0;
+};
 
-    virtual void SetBackend(MahjongBackend* Backend) = 0;
+struct MahjongServerSystem {
+    std::unique_ptr<MahjongServer> Server;
+    std::unique_ptr<MahjongBackend> Backend;
+};
+
+struct MahjongClientSystem {
+    std::unique_ptr<MahjongClient> Client;
+    std::unique_ptr<MahjongPlayer> Player;
+    std::unique_ptr<MahjongFrontend> Frontend;
+    int32 SelfPlayerIdx = -1;
 };
 
 struct MahjongGameView {
@@ -375,7 +393,9 @@ struct MahjongGameView {
         return Event.Tiles;
     }
 
-    void RecordEventAndScore(FTranscriptEvent Event, bool bAddRemainderToRiichi = true);
+    void RecordEventAndScore(FTranscriptEvent Event);
+
+    virtual ~MahjongGameView();
 
     virtual int32 GetStartingPlayer() const;
     virtual int32 GetNextPlayer(int32 Player) const;

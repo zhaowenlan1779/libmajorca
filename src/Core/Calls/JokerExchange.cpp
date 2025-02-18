@@ -8,15 +8,15 @@ JokerExchange::JokerExchange(MahjongGameView& Parent, const JokerExchangeOptions
 JokerExchange::~JokerExchange() = default;
 
 AllowedEvents JokerExchange::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
-    std::vector<FTranscriptEvent> Out;
     if (!CheckBasic(Player)) {
-        return Out;
+        return {};
     }
 
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
     const auto& PlayerStates = Parent.GameInfo.PlayerStates;
     const bool bRiichi = PlayerStates[Player].bRiichi;
 
+    AllowedEvents Out{.bForceSelectLastPickedTile = bRiichi};
     for (int32 PlayerIdx = 0; PlayerIdx < static_cast<int32>(PlayerStates.size()); ++PlayerIdx) {
         const auto& Exposures = PlayerStates[PlayerIdx].Hand.Exposures;
         for (int32 ExposureIdx = 0; ExposureIdx < static_cast<int32>(Exposures.size());
@@ -34,32 +34,25 @@ AllowedEvents JokerExchange::GetAllowedEvents(int32 Player, const FHand& SortedH
                  ++TileIdx) {
                 if (bRiichi) {
                     if (IsSameSuitRank(Exposure.Tiles[TileIdx], LastPickedTiles.back())) {
-                        Out.emplace_back(
-                            FTranscriptEvent{.Type = TranscriptEventType::Call,
-                                             .Player = Player,
-                                             .Tiles = {LastPickedTiles.back()},
-                                             .Data = {static_cast<int32>(CallType::JokerExchange),
-                                                      PlayerIdx, ExposureIdx, TileIdx}});
+                        Out.Calls.emplace_back(AllowedEvent{
+                            .Event = {.Type = TranscriptEventType::Call,
+                                      .Player = Player,
+                                      .Tiles = {LastPickedTiles.back()},
+                                      .Data = {static_cast<int32>(CallType::JokerExchange),
+                                               PlayerIdx, ExposureIdx, TileIdx}}});
                     }
                     continue;
                 }
 
                 const TileComparatorSuitRank TileCmp;
-                const auto [Begin, End] =
-                    std::equal_range(SortedHand.PureHand.begin(), SortedHand.PureHand.end(),
-                                     Exposure.Tiles[TileIdx], TileCmp);
-                const auto BeginIdx = Begin - SortedHand.PureHand.begin();
-                const auto EndIdx = End - SortedHand.PureHand.end();
-                for (int32 i = BeginIdx; i < EndIdx; ++i) {
-                    if (i != BeginIdx && SortedHand.PureHand[i] == SortedHand.PureHand[i - 1]) {
-                        continue;
-                    }
-                    Out.emplace_back(
-                        FTranscriptEvent{.Type = TranscriptEventType::Call,
-                                         .Player = Player,
-                                         .Tiles = {SortedHand.PureHand[i]},
-                                         .Data = {static_cast<int32>(CallType::JokerExchange),
-                                                  PlayerIdx, ExposureIdx, TileIdx}});
+                if (std::binary_search(SortedHand.PureHand.begin(), SortedHand.PureHand.end(),
+                                       Exposure.Tiles[TileIdx], TileCmp)) {
+                    Out.Calls.emplace_back(
+                        AllowedEvent{.Event = {.Type = TranscriptEventType::Call,
+                                               .Player = Player,
+                                               .Tiles = {Exposure.Tiles[TileIdx]},
+                                               .Data = {static_cast<int32>(CallType::JokerExchange),
+                                                        PlayerIdx, ExposureIdx, TileIdx}}});
                 }
             }
         }

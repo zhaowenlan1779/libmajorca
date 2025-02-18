@@ -3,6 +3,7 @@
 
 #include <map>
 #include "Core/Calls/ConcealedKong.h"
+#include "Core/Calls/Exposure.h"
 #include "Core/WinMatcher/WinMatcher.h"
 
 ConcealedKong::ConcealedKong(MahjongGameView& Parent, const ConcealedKongOptions& InOptions,
@@ -12,22 +13,22 @@ ConcealedKong::~ConcealedKong() = default;
 
 AllowedEvents ConcealedKong::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
     if (!CheckBasic(Player)) {
-        return AllowedCalls{};
+        return {};
     }
     if (!Parent.GameInfo.PlayerStates[Player].bRiichi) {
         auto CandidateCalls = FindCalls(SortedHand, {.Suit = TileSuit::Wild, .Rank = -1},
                                         ExposureType::ConcealedKong, Parent.AllTiles());
-        return AllowedCalls{std::move(CandidateCalls)};
+        return ToAllowedEvents(CallType::ConcealedKong, Player, std::move(CandidateCalls), true);
     }
 
     auto CandidateCalls = FindCalls(SortedHand, {.Suit = TileSuit::Wild, .Rank = -1},
                                     ExposureType::ConcealedKong, Parent.AllTiles());
-    AllowedCalls Out{};
+    std::vector<AllowedCall> Out{};
     for (auto& Call : CandidateCalls) {
         // Assign actual tiles according to the Call
         auto Hand = Parent.GameInfo.PlayerStates[Player].Hand.PureHand;
         std::vector<FTile> TilesAssigned;
-        for (const auto& Tile : Call.TilesInHand) {
+        for (const auto& Tile : Call.Tiles) {
             auto It = std::find_if(Hand.begin(), Hand.end(),
                                    [&Tile](const FTile& It) { return IsSameSuitRank(It, Tile); });
             assert(It != Hand.end());
@@ -43,11 +44,11 @@ AllowedEvents ConcealedKong::GetAllowedEvents(int32 Player, const FHand& SortedH
                      static_cast<int32>(Call.FirstTile.Suit), Call.FirstTile.Rank},
         };
         if (ValidateCall(CandidateEvent)) {
-            Out.Calls.emplace_back(std::move(Call));
+            Out.emplace_back(std::move(Call));
         }
     }
 
-    return Out;
+    return ToAllowedEvents(CallType::ConcealedKong, Player, std::move(Out), false);
 }
 
 bool ConcealedKong::CheckBasic(int32 Player) const {
@@ -204,7 +205,7 @@ void ConcealedKong::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Eve
             }
         }
     }
-    ApplyEvent(Game, std::move(EventToSend), FilteredEvent, true);
+    ApplyEvent(Game, std::move(EventToSend), std::move(FilteredEvent), true);
 
     SetNextPick(Event.Player, 1, true);
 }

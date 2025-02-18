@@ -31,14 +31,15 @@ bool SemiOpenKong::CheckBasic(int32 Player) const {
 }
 
 AllowedEvents SemiOpenKong::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
-    std::vector<FTranscriptEvent> Out;
     if (!CheckBasic(Player)) {
-        return Out;
+        return {};
     }
 
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
     const auto& PlayerStates = Parent.GameInfo.PlayerStates;
     const bool bRiichi = PlayerStates[Player].bRiichi;
+
+    AllowedEvents Out{.bForceSelectLastPickedTile = bRiichi};
 
     const auto& Exposures = PlayerStates[Player].Hand.Exposures;
     const auto& mAllTiles = Parent.AllTiles();
@@ -56,11 +57,11 @@ AllowedEvents SemiOpenKong::GetAllowedEvents(int32 Player, const FHand& SortedHa
                                  &Out](const FTile& Tile) {
             if (IsSameSuitRank(Tile, Exposure.Tiles[0]) ||
                 (CanUseWild && CanRepresent(Tile, Exposure.Tiles[0]))) {
-                Out.emplace_back(FTranscriptEvent{
-                    .Type = TranscriptEventType::Call,
-                    .Player = Player,
-                    .Tiles = {LastPickedTiles.back()},
-                    .Data = {static_cast<int32>(CallType::SemiOpenKong), ExposureIdx}});
+                Out.Calls.emplace_back(AllowedEvent{
+                    .Event = {.Type = TranscriptEventType::Call,
+                              .Player = Player,
+                              .Tiles = {Tile},
+                              .Data = {static_cast<int32>(CallType::SemiOpenKong), ExposureIdx}}});
             }
         };
         if (bRiichi) {
@@ -69,7 +70,7 @@ AllowedEvents SemiOpenKong::GetAllowedEvents(int32 Player, const FHand& SortedHa
         }
 
         for (std::size_t i = 0; i < SortedHand.PureHand.size(); ++i) {
-            if (i != 0 && SortedHand.PureHand[i] == SortedHand.PureHand[i - 1]) {
+            if (i != 0 && IsSameSuitRank(SortedHand.PureHand[i], SortedHand.PureHand[i - 1])) {
                 continue;
             }
             HandleTile(SortedHand.PureHand[i]);

@@ -11,7 +11,7 @@ Flower::~Flower() = default;
 
 AllowedEvents Flower::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
     if (!CheckBasic(Player)) {
-        return AllowedCalls{};
+        return {};
     }
 
     std::set<FTile> ExactNukiTiles;
@@ -25,20 +25,28 @@ AllowedEvents Flower::GetAllowedEvents(int32 Player, const FHand& SortedHand) co
         }
     }
 
-    AllowedCalls Out{};
-    const auto HandleTile = [&ExactNukiTiles, &WildNukiTiles, &Out](const FTile& Tile) {
+    AllowedEvents Out{.bForceSelectLastPickedTile = Parent.GameInfo.PlayerStates[Player].bRiichi};
+    const auto HandleTile = [Player, &ExactNukiTiles, &WildNukiTiles, &Out](const FTile& Tile) {
         if (ExactNukiTiles.count(FTile{Tile.Suit, Tile.Rank})) {
-            Out.Calls.emplace_back(AllowedCall{
-                .TilesInHand = {Tile},
-                .FirstTile = Tile,
-            });
+            Out.Calls.emplace_back(
+                AllowedEvent{.Event = {
+                                 .Type = TranscriptEventType::Call,
+                                 .Player = Player,
+                                 .Tiles = {Tile},
+                                 .Data = {static_cast<int32>(CallType::Flower),
+                                          static_cast<int32>(Tile.Suit), Tile.Rank},
+                             }});
         }
         for (const auto& NukiTile : WildNukiTiles) {
             if (CanRepresent(Tile, NukiTile)) {
-                Out.Calls.emplace_back(AllowedCall{
-                    .TilesInHand = {Tile},
-                    .FirstTile = NukiTile,
-                });
+                Out.Calls.emplace_back(
+                    AllowedEvent{.Event = {
+                                     .Type = TranscriptEventType::Call,
+                                     .Player = Player,
+                                     .Tiles = {Tile},
+                                     .Data = {static_cast<int32>(CallType::Flower),
+                                              static_cast<int32>(NukiTile.Suit), NukiTile.Rank},
+                                 }});
             }
         }
     };

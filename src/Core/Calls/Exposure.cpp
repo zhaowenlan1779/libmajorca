@@ -23,13 +23,15 @@ bool ExposureCall::CheckCall(int32 Player, const FHand& SortedHand) const {
 
 AllowedEvents ExposureCall::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
     if (Parent.GameInfo.PlayerStates[Player].bRiichi) {
-        return AllowedCalls{};
+        return {};
     }
     const auto Tiles = GetTilesToCall();
     if (Tiles.empty()) {
-        return AllowedCalls{};
+        return {};
     }
-    return AllowedCalls{FindCalls(SortedHand, Tiles.back(), GetExposureType(), Parent.AllTiles())};
+    return ToAllowedEvents(
+        GetCallType(), Player,
+        FindCalls(SortedHand, Tiles.back(), GetExposureType(), Parent.AllTiles()), false);
 }
 
 bool ExposureCall::ValidateCall(const FTranscriptEvent& Event) const {
@@ -78,8 +80,8 @@ FExposure ExposureCall::GetExposure(const FTranscriptEvent& Event) const {
         .Type = GetExposureType(),
         .Tiles = GetExpectedTiles(FirstTile),
         .OriginalTiles = Event.Tiles,
-        .CalledTileIndex =
-            static_cast<int32>(std::find(Event.Tiles.begin(), Event.Tiles.end(), GetTilesToCall().back()) -
+        .CalledTileIndex = static_cast<int32>(
+            std::find(Event.Tiles.begin(), Event.Tiles.end(), GetTilesToCall().back()) -
             Event.Tiles.begin()),
         .FromPlayer = Parent.Transcript.back().Player,
     };
@@ -128,4 +130,23 @@ void ExposureCall::OnEvent(const FTranscriptEvent& Event) {
         }
         RemoveTileFromUnknownPureHand(Hand, Tile);
     }
+}
+
+AllowedEvents ToAllowedEvents(CallType Type, int32 Player, std::vector<AllowedCall> AllowedCalls,
+                              bool bForceSelectLastTile) {
+    AllowedEvents Out{.bForceSelectLastPickedTile = bForceSelectLastTile};
+    for (auto& Call : AllowedCalls) {
+        Out.Calls.emplace_back(AllowedEvent{
+            .Event =
+                {
+                    .Type = TranscriptEventType::Call,
+                    .Player = Player,
+                    .Tiles = std::move(Call.Tiles),
+                    .Data = {static_cast<int32>(Type), static_cast<int32>(Call.FirstTile.Suit),
+                             Call.FirstTile.Rank},
+                },
+            .CalledTileIndex = Call.CalledTileIndex,
+        });
+    }
+    return Out;
 }

@@ -111,12 +111,12 @@ private:
 };
 
 class ScrollableMenu;
-class TileSelectionManager;
+class EventSelectionManager;
 
-class GameScreen {
+class GameScreen : public MahjongFrontend {
 public:
-    explicit GameScreen(CursesApplication& App, std::vector<int32> PlayerDisplayPositions);
-    ~GameScreen();
+    explicit GameScreen(CursesApplication& App, MahjongClientSystem& System, std::size_t NumPlayers);
+    virtual ~GameScreen() override;
 
     const CursesRect& GetCenterSquareDimensions() const;
 
@@ -125,24 +125,34 @@ public:
 
     CursesRect Dimensions;
     std::vector<int32> PlayerDisplayPositions;
-    int32 SelfPlayerIndex;
 
-    std::shared_ptr<TileSelectionManager> TileSelector;
+protected:
+    virtual void ProcessEvent(const FTranscriptEvent& Event) override;
+    virtual void ProcessCommand(Command Command) override;
+    virtual void StartDiscard();
+    virtual void StartCall(bool bStartDiscardIfCancelled = false);
+    virtual void CancelInteractive();
+    virtual std::vector<chtype> GetCallEventName(const FTranscriptEvent& Event) const;
 
 private:
+    CursesApplication& App;
+    MahjongClientSystem& System;
     std::shared_ptr<CenterSquare> Square;
     std::vector<std::shared_ptr<DiscardsWindow>> Discards;
     std::vector<std::shared_ptr<HandWindow>> Hands;
+
+    std::vector<std::pair<CallType, AllowedEvents>> AllowedCalls;
     std::shared_ptr<ScrollableMenu> Menu;
+    std::shared_ptr<EventSelectionManager> EventSelector;
 
     FGameInfo GameInfo;
 
-    friend class TileSelectionManager;
+    friend class EventSelectionManager;
 };
 
 class ScrollableMenu : public CursesWindow, public Dialog {
 public:
-    explicit ScrollableMenu(const CursesRect& Rect, std::vector<std::string> Items,
+    explicit ScrollableMenu(const CursesRect& Rect, std::vector<std::vector<chtype>> Items,
                             std::function<void(int32)> OnItemSelected,
                             std::function<void()> OnCancel);
     virtual ~ScrollableMenu() override;
@@ -153,7 +163,7 @@ public:
 private:
     void MoveCursor(bool bForward, bool bShift);
 
-    std::vector<std::string> Items;
+    std::vector<std::vector<chtype>> Items;
     std::function<void(int32)> OnItemSelected;
     std::function<void()> OnCancel;
 
@@ -161,25 +171,8 @@ private:
     int32 CurrentActive = 0;
 };
 
-class TileSelectionManager final : public Dialog {
+class EventSelectionManager final : public Dialog {
 public:
-    using AllowedDiscards = std::vector<std::vector<FTile>>;
-    using SelectionRuleT = std::variant<AllowedEvents, AllowedDiscards>;
-
-    explicit TileSelectionManager(GameScreen& Parent, SelectionRuleT SelectionRule,
-                                  std::function<void(std::vector<FTile>)> OnComplete,
-                                  std::function<void()> OnCancel, bool bAutoComplete,
-                                  bool bAutoCompleteOnInitial, bool bIsMultiple);
-    virtual ~TileSelectionManager() override;
-
-    virtual void ProcessEvents() override;
-
-    struct TileEntry : HandWindow::TileEntry {
-        int32 HandIdx{-1};
-
-        auto operator<=>(const TileEntry& other) const = default;
-    };
-
     struct TileIndex {
         int32 HandIdx = -1;
         int32 ExposureIdx = -1;
@@ -188,26 +181,44 @@ public:
         auto operator<=>(const TileIndex& other) const = default;
     };
 
+    struct TileEntry : HandWindow::TileEntry {
+        int32 HandIdx{-1};
+
+        auto operator<=>(const TileEntry& other) const = default;
+        operator TileIndex() const {
+            return TileIndex{HandIdx, ExposureIdx, TileIdx};
+        }
+    };
+
+    explicit EventSelectionManager(GameScreen& Parent, AllowedEvents SelectionRule,
+                                   std::function<void(FTranscriptEvent)> OnComplete,
+                                   std::function<void()> OnCancel, bool bAutoComplete,
+                                   bool bAutoCompleteOnInitial, bool bIsMultiple);
+    virtual ~EventSelectionManager() override;
+
+    virtual void ProcessEvents() override;
     std::vector<HandHighlightInfo> GetHighlightInfo() const;
 
 private:
     void MoveCursor(int Key, bool bShift);
-    std::vector<FTile> GetSortedSelectedTiles() const;
+    std::vector<FTile> GetSelectedTiles() const;
     void UpdateSelectableTiles();
-    void UpdateSelectableTiles(const AllowedDiscards& Discards);
-    void UpdateSelectableTiles(const AllowedCalls& Extended);
-    void UpdateSelectableTiles(const std::vector<FTranscriptEvent>& Candidates);
-
-    void UpdateSelectableTilesByCandidates();
+    bool CheckCompleteSelection(bool bIsInit);
 
     // Joker exchange is quite different from everything else
-    void UpdateSelectableTilesJokerExchange(const std::vector<FTranscriptEvent>& Candidates);
+    void UpdateSelectableTilesByCandidates();
+    void UpdateSelectableTilesJokerExchange();
     std::vector<HandHighlightInfo> GetHighlightInfoJokerExchange() const;
 
-    GameScreen& Parent;
+    void CompleteSelection(std::vector<FTile> Tiles);
 
-    SelectionRuleT SelectionRule;
+    GameScreen& Parent;
+    std::shared_ptr<ScrollableMenu> Menu;
+
+    AllowedEvents SelectionRule;
     std::vector<std::vector<FTile>> SortedCandidates;
+    std::map<TileIndex, std::pair<TileEntry, std::vector<TileEntry>>> JokerExchangeMapSelf;
+    std::map<TileIndex, std::pair<TileEntry, std::vector<TileEntry>>> JokerExchangeMapOther;
     bool bAutoComplete;
     bool bAutoCompleteOnInitial;
     bool bIsMultiple;
@@ -216,7 +227,9 @@ private:
     TileEntry CurrentActive{};
     std::vector<TileIndex> CurrentSelectedTiles;
     bool bIsJokerExchange = false;
+    bool bPartlyFixed = false;
+    bool bFullyFixed = false;
 
-    std::function<void(std::vector<FTile>)> OnComplete;
+    std::function<void(FTranscriptEvent)> OnComplete;
     std::function<void()> OnCancel;
 };

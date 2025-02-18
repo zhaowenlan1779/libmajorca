@@ -15,9 +15,9 @@ AllowedEvents Tsumo::GetAllowedEvents(int32 Player, const FHand& SortedHand) con
                                     .Player = Player,
                                     .Data = {static_cast<int32>(CallType::Tsumo)}};
     if (ValidateCall(CandidateEvent)) {
-        return std::vector<FTranscriptEvent>{std::move(CandidateEvent)};
+        return {{{.Event = std::move(CandidateEvent)}}};
     } else {
-        return std::vector<FTranscriptEvent>{};
+        return {};
     }
 }
 

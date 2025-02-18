@@ -803,7 +803,8 @@ FourteenCardinalResults SearchFourteenCardinals(const FHand& OrigHand,
 namespace {
 
 void FindCallsByTargetTiles(std::vector<AllowedCall>& Out, const FHand& Hand,
-                            const std::vector<FTile>& TargetTiles, int32 CalledTileIndex) {
+                            const std::vector<FTile>& TargetTiles, const FTile& CalledOriginalTile,
+                            int32 CalledTileIndex) {
     const auto Assignments = ReassignPureHandTiles({Combination{
                                                        .Type = CombinationType::None,
                                                        .Tiles = TargetTiles,
@@ -812,26 +813,27 @@ void FindCallsByTargetTiles(std::vector<AllowedCall>& Out, const FHand& Hand,
     for (auto& Assignment : Assignments) {
         auto Tiles = std::move(Assignment[0].OriginalTiles);
         if (CalledTileIndex != -1) {
-            Tiles.insert(Tiles.begin() + CalledTileIndex,
-                         FTile{.Suit = TileSuit::Flower, .Rank = 0});
+            Tiles.insert(Tiles.begin() + CalledTileIndex, CalledOriginalTile);
         }
         Out.emplace_back(AllowedCall{
-            .TilesInHand = std::move(Tiles),
+            .Tiles = std::move(Tiles),
+            .CalledTileIndex = CalledTileIndex,
             .FirstTile = TargetTiles[0],
         });
     }
 }
 
 std::vector<AllowedCall> FindCallsMultiple(const FHand& Hand, const FTile& TileToCall,
-                                           int32 NumTiles, bool bIncludeTileToCall = true) {
+                                           const FTile& OriginalTile, int32 NumTiles,
+                                           bool bIncludeTileToCall = true) {
     std::vector<AllowedCall> Out;
-    FindCallsByTargetTiles(Out, Hand, std::vector<FTile>(NumTiles - 1, TileToCall),
+    FindCallsByTargetTiles(Out, Hand, std::vector<FTile>(NumTiles - 1, TileToCall), OriginalTile,
                            bIncludeTileToCall ? NumTiles - 1 : -1);
     return Out;
 }
 
 std::vector<AllowedCall> FindCallsChow(const FHand& Hand, const FTile& TileToCall,
-                                       std::size_t NumTiles = 3) {
+                                       const FTile& OriginalTile, std::size_t NumTiles = 3) {
     const auto Suit = TileToCall.Suit;
     if (Suit == TileSuit::Symbols || Suit == TileSuit::Flower) {
         // No Chows allowed on symbols or flowers
@@ -848,7 +850,7 @@ std::vector<AllowedCall> FindCallsChow(const FHand& Hand, const FTile& TileToCal
                 TargetTiles.emplace_back(FTile{TileToCall.Suit, Rank});
             }
         }
-        FindCallsByTargetTiles(Out, Hand, TargetTiles, TileToCall.Rank - StartRank);
+        FindCallsByTargetTiles(Out, Hand, TargetTiles, OriginalTile, TileToCall.Rank - StartRank);
     }
     return Out;
 }
@@ -860,17 +862,17 @@ std::vector<AllowedCall> FindCalls(const FHand& Hand, const FTile& Tile, Exposur
     const auto FindCallsImpl = [&](const FTile& TileToCall) -> std::vector<AllowedCall> {
         switch (Type) {
         case ExposureType::Chow:
-            return FindCallsChow(Hand, TileToCall);
+            return FindCallsChow(Hand, TileToCall, Tile);
         case ExposureType::Pung:
-            return FindCallsMultiple(Hand, TileToCall, 3);
+            return FindCallsMultiple(Hand, TileToCall, Tile, 3);
         case ExposureType::OpenKong:
-            return FindCallsMultiple(Hand, TileToCall, 4);
+            return FindCallsMultiple(Hand, TileToCall, Tile, 4);
         case ExposureType::ConcealedKong:
-            return FindCallsMultiple(Hand, TileToCall, 5, false);
+            return FindCallsMultiple(Hand, TileToCall, Tile, 5, false);
         case ExposureType::Quint:
-            return FindCallsMultiple(Hand, TileToCall, 5);
+            return FindCallsMultiple(Hand, TileToCall, Tile, 5);
         case ExposureType::Sextet:
-            return FindCallsMultiple(Hand, TileToCall, 6);
+            return FindCallsMultiple(Hand, TileToCall, Tile, 6);
         default:
             return {};
         }
@@ -897,21 +899,23 @@ std::vector<AllowedCall> FindCalls(const FHand& Hand, const FTile& Tile, Exposur
         if (A.FirstTile > B.FirstTile) {
             return false;
         }
+        // Intentionally do not care about CalledTileIndex - if the original tiles
+        // are the same, so be it
 
-        assert(A.TilesInHand.size() == B.TilesInHand.size());
-        return std::lexicographical_compare(A.TilesInHand.begin(), A.TilesInHand.end(),
-                                            B.TilesInHand.begin(), B.TilesInHand.end());
+        assert(A.Tiles.size() == B.Tiles.size());
+        return std::lexicographical_compare(A.Tiles.begin(), A.Tiles.end(), B.Tiles.begin(),
+                                            B.Tiles.end());
     });
     Out.erase(std::unique(Out.begin(), Out.end(),
                           [](const AllowedCall& A, const AllowedCall& B) {
                               if (A.FirstTile != B.FirstTile) {
                                   return false;
                               }
-                              if (A.TilesInHand.size() != B.TilesInHand.size()) {
+                              if (A.Tiles.size() != B.Tiles.size()) {
                                   return false;
                               }
-                              for (std::size_t i = 0; i < A.TilesInHand.size(); ++i) {
-                                  if (!IsSameSuitRank(A.TilesInHand[i], B.TilesInHand[i])) {
+                              for (std::size_t i = 0; i < A.Tiles.size(); ++i) {
+                                  if (!IsSameSuitRank(A.Tiles[i], B.Tiles[i])) {
                                       return false;
                                   }
                               }

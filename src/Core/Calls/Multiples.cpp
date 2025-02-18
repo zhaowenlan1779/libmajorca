@@ -16,7 +16,7 @@ ExposureType Chow::GetExposureType() const {
 
 AllowedEvents Chow::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
     if (Player != Parent.NextPickPlayer) {
-        return AllowedCalls{};
+        return {};
     }
     return ExposureCall::GetAllowedEvents(Player, SortedHand);
 }

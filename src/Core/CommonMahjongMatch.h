@@ -10,7 +10,7 @@
 struct CommonMahjongOptions {
     std::vector<FTile> AllTiles;
     std::vector<FTile> WallTiles;
-    
+
     bool bSkipWinners = true;
     int32 NumSkippedPlayersToEndGame = 1;
     bool bChonboResultsInDisqualification = true;
@@ -104,10 +104,9 @@ struct CommonMahjongOptions {
 
 class CommonMahjong;
 
-// Logic common to both the backend and the player side of the match
 class CommonMahjongMatch : public MahjongBackend {
 public:
-    explicit CommonMahjongMatch();
+    explicit CommonMahjongMatch(MahjongServerSystem& System);
     virtual ~CommonMahjongMatch() override;
 
     virtual void OnGameEnd();
@@ -133,17 +132,16 @@ protected:
         Optional,
     };
     virtual OyaRepeat CheckOyaRepeat(const FTranscriptEvent& Event) const;
-    
+
     virtual void ProcessGameEnd(OyaRepeat Repeat);
     virtual void RotatePlayerSeats(std::vector<int32>& Seats) const;
     virtual void CreateNextGame(FGameInfo InitGameInfo) = 0;
 
     virtual void EndMatch();
 
+    MahjongServerSystem& System;
     CommonMahjongOptions Options;
-
     std::unique_ptr<CommonMahjong> Game;
-    std::unique_ptr<MahjongServer> Server;
 
     std::vector<FGameTranscript> MatchTranscript;
 

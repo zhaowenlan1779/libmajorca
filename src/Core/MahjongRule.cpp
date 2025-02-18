@@ -82,18 +82,20 @@ std::vector<FTile> ParseTilesSpec(std::string_view Spec) {
     return Out;
 }
 
-void MahjongGameView::RecordEventAndScore(FTranscriptEvent ActualEvent,
-                                          bool bAddRemainderToRiichi) {
+MahjongGameView::~MahjongGameView() = default;
+
+void MahjongGameView::RecordEventAndScore(FTranscriptEvent ActualEvent) {
     int32 TotalScore = 0;
-    for (std::size_t It = 0; It < GameInfo.PlayerStates.size(); ++It) {
-        GameInfo.PlayerPersistentStates[It].Score += ActualEvent.ScoreChanges[It];
-        TotalScore += ActualEvent.ScoreChanges[It];
+
+    if (!ActualEvent.ScoreChanges.empty()) {
+        for (std::size_t It = 0; It < GameInfo.PlayerStates.size(); ++It) {
+            GameInfo.PlayerPersistentStates[It].Score += ActualEvent.ScoreChanges[It];
+            TotalScore += ActualEvent.ScoreChanges[It];
+        }
     }
 
     Transcript.emplace_back(std::move(ActualEvent));
-    if (bAddRemainderToRiichi) {
-        GameInfo.CommonData.RiichiAmount -= TotalScore;
-    }
+    GameInfo.CommonData.RiichiAmount -= TotalScore;
 }
 
 int32 MahjongGameView::GetStartingPlayer() const {

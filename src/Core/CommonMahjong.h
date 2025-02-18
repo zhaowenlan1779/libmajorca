@@ -7,6 +7,7 @@
 #include <optional>
 #include <tuple>
 #include <vector>
+#include "Core/CommonMahjongCommon.h"
 #include "Core/MahjongRule.h"
 
 class Charleston;
@@ -19,7 +20,7 @@ class CommonMahjongMatch;
 //
 // Main loop: Player picks a number of tiles - Player discards a number of tiles -
 // Some other player may call the tile - Player discards a number of tiles
-class CommonMahjong : public MahjongGameView, public MahjongBackend {
+class CommonMahjong : public virtual CommonMahjongCommon {
 public:
     explicit CommonMahjong(CommonMahjongMatch& Parent, FGameInfo InitGameInfo);
     virtual ~CommonMahjong() override;
@@ -28,7 +29,7 @@ public:
 
 protected:
     virtual const std::vector<FTile>& AllTiles() const override;
-    virtual bool ProcessInput(int32 Player, const FTranscriptEvent& Event) override;
+    virtual bool ProcessInput(int32 Player, const FTranscriptEvent& Event);
 
     virtual void OnGameStart();
     virtual int32 GetStartingHandSize(int32 Player) const;
@@ -37,15 +38,8 @@ protected:
         return 1;
     }
     virtual void PlayerPick();
-    
-    virtual bool HandleDiscard(int32 Player, const FTranscriptEvent& Event);
-    virtual bool CanDiscardNumTiles(int32 Num) const {
-        return Num == 1;
-    }
-    virtual bool ValidateDiscards(int32 Player, const std::vector<FTile>& Tiles) {
-        return true;
-    }
 
+    virtual bool HandleDiscard(int32 Player, const FTranscriptEvent& Event);
     virtual bool HandleCall(int32 Player, const FTranscriptEvent& Event);
     virtual void HandlePass(int32 Player);
 
@@ -68,17 +62,12 @@ protected:
     virtual bool CheckGameEnd();
 
     void ApplyEvent(FTranscriptEvent ActualEvent,
-                    const std::optional<FTranscriptEvent>& FilteredEvent = {},
-                    bool bApplyScore = false,
-                    bool bAddRemainderToRiichi = true);
+                    std::optional<FTranscriptEvent> FilteredEvent = {}, bool bApplyScore = false);
     void GameEnd(const FTranscriptEvent& Event);
 
     CommonMahjongMatch& Parent;
     std::unique_ptr<Charleston> Charleston;
-    std::unique_ptr<WinMatcher> WinMatch;
 
-    // Should be populated by a derived class
-    std::vector<std::tuple<CallType, CallOrdering, std::unique_ptr<MahjongCall>>> Calls;
     std::vector<FTile> WallData;
 
     enum class GameState {

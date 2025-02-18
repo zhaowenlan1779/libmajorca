@@ -6,18 +6,17 @@
 #include "Core/SearchCombination.h"
 #include "Core/WinMatcher/WinMatcher.h"
 
-
 Ron::Ron(MahjongGameView& InParent, WinMatcher& InWinMatcher, const RonOptions& InOptions)
     : MahjongCall(InParent), WinMatch(InWinMatcher), Options(InOptions) {}
 Ron::~Ron() = default;
 
 AllowedEvents Ron::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
     if (CheckCall(Player, SortedHand)) {
-        return std::vector<FTranscriptEvent>{{.Type = TranscriptEventType::Call,
-                                              .Player = Player,
-                                              .Data = {static_cast<int32>(CallType::Ron)}}};
+        return {{{.Event = {.Type = TranscriptEventType::Call,
+                           .Player = Player,
+                           .Data = {static_cast<int32>(CallType::Ron)}}}}};
     } else {
-        return std::vector<FTranscriptEvent>{};
+        return {};
     }
 }
 

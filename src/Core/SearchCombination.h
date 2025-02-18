@@ -62,7 +62,8 @@ FourteenCardinalResults SearchFourteenCardinals(const FHand& SortedHand,
                                                 const std::optional<FTile>& LastTile = {});
 
 struct AllowedCall {
-    std::vector<FTile> TilesInHand;
+    std::vector<FTile> Tiles;
+    int32 CalledTileIndex = -1;
     FTile FirstTile;
 };
 

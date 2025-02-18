@@ -4,13 +4,13 @@
 #include "Core/CommonMahjong.h"
 #include "Core/CommonMahjongMatch.h"
 
-CommonMahjongMatch::CommonMahjongMatch() = default;
+CommonMahjongMatch::CommonMahjongMatch(MahjongServerSystem& InSystem) : System(InSystem) {}
 CommonMahjongMatch::~CommonMahjongMatch() = default;
 
 bool CommonMahjongMatch::IsPlayerTop(int32 Player) const {
     const auto& PlayerStates = Game->GameInfo.PlayerPersistentStates;
     for (std::size_t i = 0; i < PlayerStates.size(); ++i) {
-        if (i == Player) {
+        if (static_cast<int32>(i) == Player) {
             continue;
         }
         if (PlayerStates[i].Score > PlayerStates[Player].Score) {
@@ -30,7 +30,7 @@ CommonMahjongMatch::OyaRepeat CommonMahjongMatch::CheckOyaRepeat(
 
     const auto& PlayerSeats = Game->GameInfo.CommonData.PlayerSeats;
     const int32 OyaPlayer =
-        std::find_if(PlayerSeats.begin(), PlayerSeats.end(), 0) - PlayerSeats.begin();
+        std::find(PlayerSeats.begin(), PlayerSeats.end(), 0) - PlayerSeats.begin();
     const bool bIsTop = IsPlayerTop(OyaPlayer);
 
     std::vector<int32> Winners;
@@ -146,6 +146,8 @@ void CommonMahjongMatch::OnGameEnd() {
     ProcessGameEnd(Repeat);
 }
 
+void CommonMahjongMatch::EndMatch() {}
+
 void CommonMahjongMatch::ProcessGameEnd(OyaRepeat Repeat) {
     const auto MatchEnd = ShouldMatchEnd();
     if (MatchEnd == MatchEnd::Always ||
@@ -185,6 +187,17 @@ void CommonMahjongMatch::ProcessGameEnd(OyaRepeat Repeat) {
         }
 
         RotatePlayerSeats(GameInfo.CommonData.PlayerSeats);
+    }
+
+    FTranscriptEvent Event{
+        .Type = TranscriptEventType::GameStart,
+        .Data = {GameInfo.CommonData.SetIndex, GameInfo.CommonData.GameIndex,
+                 GameInfo.CommonData.GameRepeatIndex},
+    };
+    Event.Data.insert(Event.Data.end(), GameInfo.CommonData.PlayerSeats.begin(),
+                      GameInfo.CommonData.PlayerSeats.end());
+    for (std::size_t It = 0; It < GameInfo.PlayerStates.size(); ++It) {
+        System.Server->SendEvent(static_cast<int32>(It), Event);
     }
     CreateNextGame(std::move(GameInfo));
 }

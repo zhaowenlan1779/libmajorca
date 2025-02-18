@@ -9,18 +9,16 @@ Riichi::Riichi(MahjongGameView& Parent, WinMatcher& InWinMatcher, const RiichiOp
     : MahjongCall(Parent), WinMatch(InWinMatcher), Options(InOptions) {}
 Riichi::~Riichi() = default;
 
- AllowedEvents Riichi::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
-    FTranscriptEvent CandidateEvent {
-        .Type = TranscriptEventType::Call,
-        .Player = Player,
-        .Data = {static_cast<int32>(CallType::Riichi)}
-    };
+AllowedEvents Riichi::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
+    FTranscriptEvent CandidateEvent{.Type = TranscriptEventType::Call,
+                                    .Player = Player,
+                                    .Data = {static_cast<int32>(CallType::Riichi)}};
     if (ValidateCall(CandidateEvent)) {
-        return std::vector<FTranscriptEvent>{std::move(CandidateEvent)};
+        return {{{.Event = std::move(CandidateEvent)}}};
     } else {
-        return std::vector<FTranscriptEvent>{};
+        return {};
     }
- }
+}
 
 bool Riichi::ValidateCall(const FTranscriptEvent& Event) const {
     if (Event.Player != Parent.NextDiscardPlayer) {
@@ -37,9 +35,11 @@ bool Riichi::ValidateCall(const FTranscriptEvent& Event) const {
     }
     const auto& Hand = PlayerState.Hand;
     if (!Options.bAllowRiichiAfterExposure) {
-        if (std::find_if(Hand.Exposures.begin(), Hand.Exposures.end(), [](const FExposure& Exposure) {
-                return Exposure.Type != ExposureType::Flowers && Exposure.Type != ExposureType::ConcealedKong;
-            }) != Hand.Exposures.end()) {
+        if (std::find_if(Hand.Exposures.begin(), Hand.Exposures.end(),
+                         [](const FExposure& Exposure) {
+                             return Exposure.Type != ExposureType::Flowers &&
+                                    Exposure.Type != ExposureType::ConcealedKong;
+                         }) != Hand.Exposures.end()) {
             return false;
         }
     }

@@ -31,6 +31,12 @@ add_library(majorca SHARED
     Common.h
     CommonMahjong.cpp
     CommonMahjong.h
+    CommonMahjongCommon.cpp
+    CommonMahjongCommon.h
+    CommonMahjongMatch.cpp
+    CommonMahjongMatch.h
+    CommonMahjongPlayer.cpp
+    CommonMahjongPlayer.h
     MahjongRule.cpp
     MahjongRule.h
     Network/DummyNetwork.cpp

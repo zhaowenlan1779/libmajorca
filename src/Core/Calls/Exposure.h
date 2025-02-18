@@ -23,3 +23,6 @@ public:
 private:
     FExposure GetExposure(const FTranscriptEvent& Event) const;
 };
+
+AllowedEvents ToAllowedEvents(CallType Type, int32 Player, std::vector<AllowedCall> AllowedCalls,
+                              bool bForceSelectLastTile);

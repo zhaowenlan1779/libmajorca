@@ -1,6 +1,7 @@
 // Copyright 2025 Pengfei Zhu
 // Refer to LICENSE file included.
 
+#include "Core/Rules/RiichiMahjong.h"
 #include "FrontendCli/Curses.h"
 #include "FrontendCli/MahjongWidgets.h"
 
@@ -8,14 +9,23 @@
 #include <format>
 #include <thread>
 
+class DummyClient final : public MahjongClient {
+public:
+    explicit DummyClient() = default;
+    virtual ~DummyClient() override = default;
+
+    virtual void SendInput(const FTranscriptEvent& Event) override {}
+};
+
 using namespace std::chrono_literals;
 
 int main_ScrollableMenuTest() {
     CursesApplication App;
 
-    std::vector<std::string> Items;
+    std::vector<std::vector<chtype>> Items;
     for (std::size_t i = 0; i < 3; ++i) {
-        Items.emplace_back(std::format("Item {}", i));
+        const auto Str = std::format("Item {}", i);
+        Items.emplace_back(Str.begin(), Str.end());
     }
     std::shared_ptr<ScrollableMenu> Menu = std::make_shared<ScrollableMenu>(
         CursesRect{.height = 5, .width = 20, .y = 5, .x = 0}, Items,
@@ -106,8 +116,14 @@ int main() {
                                  TileOrientation::Normal,
                              }};
 
-    GameScreen Game(App, {2, 3, 0, 1});
-    Game.SetGameInfo(
+    MahjongClientSystem System{};
+    System.Player = std::make_unique<RiichiMahjongPlayer>(RiichiMahjongOptions{}, System);
+    System.Client = std::make_unique<DummyClient>();
+    System.SelfPlayerIdx = 2;
+    System.Frontend = std::make_unique<GameScreen>(App, System, 4);
+
+    auto& Player = static_cast<CommonMahjongPlayer&>(*System.Player);
+    Player.GameInfo =
         FGameInfo{.CommonData =
                       {
                           .SetIndex = 7,
@@ -147,7 +163,7 @@ int main() {
                                    {
                                        .Hand =
                                            {
-                                               .PureHand = ParseTilesSpec("123406m789s12p"),
+                                               .PureHand = ParseTilesSpec("234056m550p"),
                                                .Exposures = {{
                                                    .Type = ExposureType::Pung,
                                                    .Tiles = ParseTilesSpec("777m"),
@@ -165,31 +181,48 @@ int main() {
                                                .Exposures = GetExposures(3),
                                            },
                                        .Discards = Discards,
-                                   }}});
+                                   }}};
+
+    Player.CurrentAllowedCalls = {
+        {CallType::Chow,
+         {.Calls =
+              {
+                  {{.Tiles = ParseTilesSpec("456m"),
+                    .Data = {static_cast<int32>(CallType::Chow),
+                             static_cast<int32>(TileSuit::Characters), 4}},
+                   0},
+                  {{.Tiles = ParseTilesSpec("345m"),
+                    .Data = {static_cast<int32>(CallType::Chow),
+                             static_cast<int32>(TileSuit::Characters), 3}},
+                   1},
+                  {{.Tiles = ParseTilesSpec("234m"),
+                    .Data = {static_cast<int32>(CallType::Chow),
+                             static_cast<int32>(TileSuit::Characters), 2}},
+                   2},
+              }}},
+        {CallType::Pung,
+         {.Calls =
+              {
+                  {{.Tiles = ParseTilesSpec("555p"),
+                    .Data = {static_cast<int32>(CallType::Pung), static_cast<int32>(TileSuit::Dots),
+                             5}},
+                   2},
+              }}},
+        {CallType::OpenKong,
+         {.Calls = {
+              {{.Tiles = ParseTilesSpec("5555p"),
+                .Data = {static_cast<int32>(CallType::OpenKong), static_cast<int32>(TileSuit::Dots),
+                         5}},
+               3},
+          }}}};
+
+    auto& Game = static_cast<GameScreen&>(*System.Frontend);
+    Game.SetGameInfo(Player.GameInfo);
     Game.Update();
+    static_cast<MahjongFrontend&>(Game).ProcessCommand(MahjongFrontend::Command::ReadyForCall);
     App.Refresh();
 
-    std::vector<FTranscriptEvent> Events;
-    for (std::size_t i = 0; i < 4; ++i) {
-        Events.emplace_back(FTranscriptEvent{
-            .Type = TranscriptEventType::Call,
-            .Data = {static_cast<int32>(CallType::JokerExchange), static_cast<int32>(i), 0, 0},
-        });
-        Events.emplace_back(FTranscriptEvent{
-            .Type = TranscriptEventType::Call,
-            .Data = {static_cast<int32>(CallType::JokerExchange), static_cast<int32>(i), 0, 1},
-        });
-    }
-
-    Game.TileSelector = std::make_shared<TileSelectionManager>(
-        Game, AllowedEvents{Events},
-        [&Game](std::vector<FTile> Tiles) { Game.TileSelector.reset(); },
-        [&Game] {
-            printw("Cancelled");
-            Game.TileSelector.reset();
-        },
-        false, false, false);
-    App.AddDialog(Game.TileSelector);
+    // App.AddDialog(Game.TileSelector);
 
     while (true) {
         App.Refresh();

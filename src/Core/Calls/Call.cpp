@@ -28,9 +28,8 @@ bool MahjongCall::HasInHand(int32 Player, std::vector<FTile> AdditionalTiles,
 
 void MahjongCall::ApplyEvent(CommonMahjong& Game, FTranscriptEvent ActualEvent,
                              const std::optional<FTranscriptEvent>& FilteredEvent,
-                             bool bApplyScore,
-                             bool bAddRemainderToRiichi) const {
-    Game.ApplyEvent(std::move(ActualEvent), FilteredEvent, bApplyScore, bAddRemainderToRiichi);
+                             bool bApplyScore) const {
+    Game.ApplyEvent(std::move(ActualEvent), FilteredEvent, bApplyScore);
 }
 
 void MahjongCall::SetNextPick(int32 Player, int32 NumTiles, bool bFromBack) {

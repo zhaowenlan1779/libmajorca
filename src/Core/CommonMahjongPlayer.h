@@ -7,19 +7,26 @@
 #include "Core/CommonMahjong.h"
 #include "Core/CommonMahjongMatch.h"
 #include "Core/MahjongRule.h"
-
-class MahjongCall;
+#include "Core/Calls/Call.h"
 
 // Client implementation corresponding to CommonMahjong
 
-class CommonMahjongPlayer : public MahjongGameView, public MahjongPlayer {
+class CommonMahjongPlayer : public MahjongPlayer, public virtual CommonMahjongCommon {
 public:
-    explicit CommonMahjongPlayer(MahjongFrontend& Frontend);
+    explicit CommonMahjongPlayer(MahjongClientSystem& System);
     virtual ~CommonMahjongPlayer() override;
 
+    virtual std::vector<std::pair<CallType, AllowedEvents>> GetAllowedCalls() const;
+    virtual const MahjongCall& GetCall(CallType Type) const;
+
+    std::vector<std::pair<CallType, AllowedEvents>> CurrentAllowedCalls;
+
 protected:
+    virtual int32 GetPickNumTiles() const {
+        return 1;
+    }
+
     virtual const std::vector<FTile>& AllTiles() const override;
-    virtual void SendInput(const FTranscriptEvent& Event) override;
     virtual void ProcessEvent(const FTranscriptEvent& Event) override;
 
     virtual void HandleGameStart(const FTranscriptEvent& Event);
@@ -28,12 +35,25 @@ protected:
     virtual void HandleCall(const FTranscriptEvent& Event);
     virtual void HandleWin(const FTranscriptEvent& Event);
     virtual void HandleChonbo(const FTranscriptEvent& Event);
+    virtual void HandleWallGame(const FTranscriptEvent& Event);
+    virtual void HandleWallGameDeclaration(const FTranscriptEvent& Event);
     virtual void HandleGameEnd(const FTranscriptEvent& Event);
 
-    CommonMahjongOptions Options;
-    MahjongFrontend& Frontend;
-    std::unique_ptr<MahjongClient> Client;
+    virtual void OnCharlestonEnd();
+    virtual bool NeedWallGameDeclaration() const;
 
-    std::vector<std::tuple<CallType, CallOrdering, std::unique_ptr<MahjongCall>>> Calls;
-    std::vector<FGameTranscript> MatchTranscript;
+    virtual void UpdateAllowedCalls();
+
+    MahjongClientSystem& System;
+    CommonMahjongOptions Options;
+
+    enum class GameState {
+        InitialDeal,
+        Charleston,
+        Playing,
+        WallGameDeclarations,
+    };
+    GameState State = GameState::InitialDeal;
+
+    std::vector<FGameTranscript> MatchTranscript;    
 };

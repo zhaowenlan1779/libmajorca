@@ -1,12 +1,10 @@
 // Copyright 2024 Pengfei Zhu
 // Refer to LICENSE file included.
 
-#include "Core/CommonMahjongPlayer.h"
 #include "Core/Calls/Call.h"
+#include "Core/CommonMahjongPlayer.h"
 
-CommonMahjongPlayer::CommonMahjongPlayer(MahjongFrontend& InFrontend)
-    : Frontend(InFrontend) {
-}
+CommonMahjongPlayer::CommonMahjongPlayer(MahjongClientSystem& InSystem) : System(InSystem) {}
 
 CommonMahjongPlayer::~CommonMahjongPlayer() = default;
 
@@ -19,46 +17,88 @@ void CommonMahjongPlayer::ProcessEvent(const FTranscriptEvent& Event) {
         HandleGameStart(Event);
     }
 
-    RecordEventAndScore(Event, true);
-    Frontend.ProcessEvent(Event);
+    RecordEventAndScore(Event);
+    System.Frontend->ProcessEvent(Event);
 
     switch (Event.Type) {
     case TranscriptEventType::GameStart: {
-        return;
+        break;
     }
     case TranscriptEventType::Pick: {
-        return HandlePick(Event);
+        HandlePick(Event);
+        break;
     }
     case TranscriptEventType::Discard: {
-        return HandleDiscard(Event);
+        HandleDiscard(Event);
+        break;
     }
     case TranscriptEventType::Call: {
-        return HandleCall(Event);
+        HandleCall(Event);
+        break;
     }
     case TranscriptEventType::Win: {
-        return HandleWin(Event);
+        HandleWin(Event);
+        break;
     }
     case TranscriptEventType::Chonbo: {
-        return HandleChonbo(Event);
+        HandleChonbo(Event);
+        break;
+    }
+    case TranscriptEventType::WallGame: {
+        HandleWallGame(Event);
+        break;
     }
     case TranscriptEventType::GameEnd: {
-        return HandleGameEnd(Event);
+        HandleGameEnd(Event);
+        break;
     }
+    case TranscriptEventType::WallGameDeclaration: {
+        HandleWallGameDeclaration(Event);
+        break;
+    }
+    default: {
+        assert(false);
+        break;
+    }
+    }
+
+    if (State == GameState::InitialDeal) {
+        if (NextPickPlayer == GetStartingPlayer()) {
+            State = GameState::Charleston;
+            OnCharlestonEnd();
+        }
+        return;
+    }
+    if (State == GameState::WallGameDeclarations) {
+        if (NextPickPlayer == System.SelfPlayerIdx && NeedWallGameDeclaration()) {
+            System.Frontend->ProcessCommand(MahjongFrontend::Command::ReadyForWallGameDeclaration);
+        }
+        return;
+    }
+
+    if (NextDiscardPlayer == System.SelfPlayerIdx) {
+        System.Frontend->ProcessCommand(MahjongFrontend::Command::ReadyForDiscard);
+    } else if (!CurrentAllowedCalls.empty()) {
+        System.Frontend->ProcessCommand(MahjongFrontend::Command::ReadyForCall);
+    } else {
+        System.Frontend->ProcessCommand(MahjongFrontend::Command::CancelReady);
     }
 }
 
-void CommonMahjongPlayer::HandleGameStart(const FTranscriptEvent& Event) {
-     MatchTranscript.emplace_back(FGameTranscript{
-        .CommonData = GameInfo.CommonData,
-        .Transcript = std::move(Transcript),
-    });
+void CommonMahjongPlayer::OnCharlestonEnd() {
+    State = GameState::Playing;
+    NextPickNumTiles = GetPickNumTiles();
+    NextDiscardPlayer = NextPickPlayer;
+    NextPickPlayer = -1;
+}
 
+void CommonMahjongPlayer::HandleGameStart(const FTranscriptEvent& Event) {
     GameInfo = FGameInfo{
         .CommonData = std::move(GameInfo.CommonData),
         .TotalNumTiles = static_cast<int32>(Options.WallTiles.size()),
         .PlayerPersistentStates = std::move(GameInfo.PlayerPersistentStates),
     };
-    GameInfo.PlayerStates.resize(GameInfo.PlayerStates.size());
+    GameInfo.PlayerStates.resize(GameInfo.PlayerPersistentStates.size());
 
     GameInfo.CommonData.SetIndex = Event.Data[0];
     GameInfo.CommonData.GameIndex = Event.Data[1];
@@ -87,6 +127,7 @@ void CommonMahjongPlayer::HandleDiscard(const FTranscriptEvent& Event) {
     NextDiscardPlayer = -1;
     NextPickPlayer = GetNextPlayer(Event.Player);
     bNextPickFromBack = false;
+    UpdateAllowedCalls();
 }
 
 void CommonMahjongPlayer::HandlePick(const FTranscriptEvent& Event) {
@@ -103,12 +144,14 @@ void CommonMahjongPlayer::HandlePick(const FTranscriptEvent& Event) {
 
     NextDiscardPlayer = Event.Player;
     NextPickPlayer = -1;
+    UpdateAllowedCalls();
 }
 
 void CommonMahjongPlayer::HandleCall(const FTranscriptEvent& Event) {
     for (auto& [Type, _, Call] : Calls) {
         if (Type == static_cast<CallType>(Event.Data[0])) {
             Call->OnEvent(Event);
+            UpdateAllowedCalls();
             return;
         }
     }
@@ -127,6 +170,74 @@ void CommonMahjongPlayer::HandleChonbo(const FTranscriptEvent& Event) {
     }
 }
 
-void CommonMahjongPlayer::SendInput(const FTranscriptEvent& Event) {
-    Client->SendInput(Event);
+void CommonMahjongPlayer::HandleWallGame(const FTranscriptEvent& Event) {
+    State = GameState::WallGameDeclarations;
+    int32 FirstPlayer = GetStartingPlayer();
+    while (GameInfo.PlayerStates[FirstPlayer].bSkipped) {
+        FirstPlayer = GetNextPlayer(FirstPlayer);
+    }
+    NextPickPlayer = FirstPlayer;
+}
+
+void CommonMahjongPlayer::HandleWallGameDeclaration(const FTranscriptEvent& Event) {
+    NextPickPlayer = GetNextPlayer(NextPickPlayer);
+}
+
+bool CommonMahjongPlayer::NeedWallGameDeclaration() const {
+    if (Options.bDisqualifiedForceNoTen &&
+        GameInfo.PlayerStates[System.SelfPlayerIdx].bDisqualified) {
+        return false;
+    }
+    if (Options.bAutoDetermineTenPai ||
+        (Options.bRiichiForceTenPai && GameInfo.PlayerStates[System.SelfPlayerIdx].bRiichi)) {
+        return false;
+    }
+    return true;
+}
+
+void CommonMahjongPlayer::HandleGameEnd(const FTranscriptEvent& Event) {
+    MatchTranscript.emplace_back(FGameTranscript{
+        .CommonData = GameInfo.CommonData,
+        .Transcript = std::move(Transcript),
+    });
+}
+
+static bool IsCallPermitted(const MahjongGameView& GameView, CallOrdering Ordering,
+                            int32 PlayerNum) {
+    if (Ordering == CallOrdering::BeforeDiscard) {
+        return GameView.NextDiscardPlayer == PlayerNum;
+    }
+    if (Ordering == CallOrdering::NextSeatOnly) {
+        return GameView.NextPickPlayer == PlayerNum;
+    }
+    return true;
+}
+
+void CommonMahjongPlayer::UpdateAllowedCalls() {
+    auto SortedHand = GameInfo.PlayerStates[System.SelfPlayerIdx].Hand;
+    SortHand(SortedHand);
+
+    CurrentAllowedCalls.clear();
+    for (const auto& [Type, Ordering, Call] : Calls) {
+        if (IsCallPermitted(*this, Ordering, System.SelfPlayerIdx)) {
+            if (auto Events = Call->GetAllowedEvents(System.SelfPlayerIdx, SortedHand);
+                !Events.Calls.empty()) {
+                CurrentAllowedCalls.emplace_back(Type, std::move(Events));
+            }
+        }
+    }
+}
+
+std::vector<std::pair<CallType, AllowedEvents>> CommonMahjongPlayer::GetAllowedCalls() const {
+    return CurrentAllowedCalls;
+}
+
+const MahjongCall& CommonMahjongPlayer::GetCall(CallType Type) const {
+    for (const auto& [ItType, Ordering, Call] : Calls) {
+        if (Type == ItType) {
+            return *Call;
+        }
+    }
+    assert(false);
+    return *std::get<2>(Calls[0]);
 }

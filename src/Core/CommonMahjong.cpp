@@ -66,9 +66,9 @@ void CommonMahjong::OnGameStart() {
 void CommonMahjong::OnCharlestonEnd() {
     State = GameState::Playing;
     NextPickNumTiles = GetPickNumTiles();
-    ResetPendingCalls();
     NextDiscardPlayer = NextPickPlayer;
     NextPickPlayer = -1;
+    ResetPendingCalls();
 }
 
 bool CommonMahjong::ProcessInput(int32 Player, const FTranscriptEvent& Event) {
@@ -126,7 +126,10 @@ bool CommonMahjong::HandleDiscard(int32 Player, const FTranscriptEvent& Event) {
         return false;
     }
 
-    if (Event.bIsLastPickedTile) {
+    const bool bShouldIgnoreLastPickedTile =
+        Transcript.back().Type != TranscriptEventType::Pick || Transcript.back().Player != Player;
+
+    if (!bShouldIgnoreLastPickedTile && Event.bIsLastPickedTile) {
         const auto& LastPickedTiles = GetLastPickedTiles();
         if (std::find(LastPickedTiles.begin(), LastPickedTiles.end(), Event.Tiles.back()) ==
             LastPickedTiles.end()) {
@@ -142,7 +145,7 @@ bool CommonMahjong::HandleDiscard(int32 Player, const FTranscriptEvent& Event) {
         }
     }
     // NewHand must still contain a copy of the last tile
-    if (!Event.bIsLastPickedTile &&
+    if (!bShouldIgnoreLastPickedTile && !Event.bIsLastPickedTile &&
         std::find(NewHand.begin(), NewHand.end(), Event.Tiles.back()) == NewHand.end()) {
         return false;
     }
@@ -171,13 +174,13 @@ bool CommonMahjong::HandleDiscard(int32 Player, const FTranscriptEvent& Event) {
             };
         }
     }
-    ApplyEvent(Event, FilteredEvent);
+    ApplyEvent(Event, std::move(FilteredEvent));
 
-    ResetPendingCalls();
     NextDiscardPlayer = -1;
     NextPickPlayer = GetNextPlayer(Player);
     NextPickNumTiles = GetPickNumTiles();
     bNextPickFromBack = false;
+    ResetPendingCalls();
 
     return true;
 }
@@ -210,8 +213,7 @@ static constexpr int32 GetWallIndex(int32 WallLength, int32 FrontIndex, int32 Ba
 }
 
 void CommonMahjong::PlayerPick() {
-    if (static_cast<int32>(WallData.size()) - GameInfo.WallIndex - GameInfo.WallIndexBack - NextPickNumTiles <
-        GameInfo.TotalRetainTiles) {
+    if (GameInfo.GetNumRemainingTiles() < NextPickNumTiles) {
         OnWallGame();
         return;
     }
@@ -246,22 +248,23 @@ void CommonMahjong::PlayerPick() {
             };
         }
     }
-    ApplyEvent(std::move(PickEvent), FilteredEvent);
+    ApplyEvent(std::move(PickEvent), std::move(FilteredEvent));
 
-    ResetPendingCalls();
     NextDiscardPlayer = NextPickPlayer;
     NextPickPlayer = -1;
+    ResetPendingCalls();
 }
 
 void CommonMahjong::OnWallGame() {
+    ApplyEvent({
+        .Type = TranscriptEventType::WallGame,
+    });
+
     State = GameState::WallGameDeclarations;
-    int32 FirstPlayer = -1;
-    for (std::size_t i = 0; i < GameInfo.PlayerStates.size(); ++i) {
-        if (!GameInfo.PlayerStates[i].bSkipped &&
-            (FirstPlayer == -1 ||
-             GameInfo.CommonData.PlayerSeats[i] < GameInfo.CommonData.PlayerSeats[FirstPlayer])) {
-            FirstPlayer = i;
-        }
+
+    int32 FirstPlayer = GetStartingPlayer();
+    while (GameInfo.PlayerStates[FirstPlayer].bSkipped) {
+        FirstPlayer = GetNextPlayer(FirstPlayer);
     }
     WallGameDeclarationStartingPlayer = FirstPlayer;
     NextPickPlayer = FirstPlayer;
@@ -632,19 +635,21 @@ void CommonMahjong::GameEnd(const FTranscriptEvent& Event) {
 }
 
 void CommonMahjong::ApplyEvent(FTranscriptEvent ActualEvent,
-                               const std::optional<FTranscriptEvent>& FilteredEvent,
-                               bool bApplyScore, bool bAddRemainderToRiichi) {
-    for (std::size_t It = 0; It < GameInfo.PlayerStates.size(); ++It) {
-        if (!FilteredEvent || static_cast<int32>(It) == ActualEvent.Player) {
-            Parent.Server->SendEvent(static_cast<int32>(It), ActualEvent);
-        } else {
-            Parent.Server->SendEvent(static_cast<int32>(It), *FilteredEvent);
+                               std::optional<FTranscriptEvent> FilteredEvent, bool bApplyScore) {
+    if (!bApplyScore) {
+        ActualEvent.ScoreChanges.clear();
+        if (FilteredEvent) {
+            FilteredEvent->ScoreChanges.clear();
         }
     }
 
-    if (bApplyScore) {
-        RecordEventAndScore(std::move(ActualEvent), bAddRemainderToRiichi);
-    } else {
-        Transcript.emplace_back(std::move(ActualEvent));
+    for (std::size_t It = 0; It < GameInfo.PlayerStates.size(); ++It) {
+        if (!FilteredEvent || static_cast<int32>(It) == ActualEvent.Player) {
+            Parent.System.Server->SendEvent(static_cast<int32>(It), ActualEvent);
+        } else {
+            Parent.System.Server->SendEvent(static_cast<int32>(It), *FilteredEvent);
+        }
     }
+
+    RecordEventAndScore(std::move(ActualEvent));
 }

@@ -1,18 +1,12 @@
 // Copyright 2024 Pengfei Zhu
 // Refer to LICENSE file included.
 
-#include "Core/Calls/ConcealedKong.h"
-#include "Core/Calls/Multiples.h"
-#include "Core/Calls/Riichi.h"
-#include "Core/Calls/Ron.h"
-#include "Core/Calls/SemiOpenKong.h"
-#include "Core/Calls/Tsumo.h"
 #include "Core/Rules/RiichiMahjong.h"
-#include "Core/WinMatcher/RiichiWinMatcher.h"
 
-RiichiMahjong::RiichiMahjong(RiichiMahjongOptions Options, CommonMahjongMatch& Parent, FGameInfo InitGameInfo)
-    : CommonMahjong(Parent, std::move(InitGameInfo)),
-      RiichiOptions(Options.GeneralOptions) {
+RiichiMahjongCommon::RiichiMahjongCommon(RiichiMahjongOptions Options)
+    : RiichiOptions(std::move(Options.GeneralOptions)) {
+    WinMatch =
+        std::make_unique<RiichiWinMatcher>(*this, Options.PatternOptions, Options.WinOptions);
     Calls.emplace_back(CallType::Ron, CallOrdering::AllowSimultaneous,
                        std::make_unique<Ron>(*this, *WinMatch, Options.RonOptions));
     Calls.emplace_back(CallType::OpenKong, CallOrdering::NoOrdering,
@@ -30,9 +24,10 @@ RiichiMahjong::RiichiMahjong(RiichiMahjongOptions Options, CommonMahjongMatch& P
                        std::make_unique<Tsumo>(*this, *WinMatch, Options.TsumoOptions));
 }
 
-RiichiMahjong::~RiichiMahjong() = default;
+RiichiMahjongCommon::~RiichiMahjongCommon() = default;
 
-bool RiichiMahjong::ValidateDiscardsAfterRiichi(int32 Player, const std::vector<FTile>& Tiles) {
+bool RiichiMahjongCommon::ValidateDiscardsAfterRiichi(int32 Player,
+                                                      const std::vector<FTile>& Tiles) {
     auto Hand = GameInfo.PlayerStates[Player].Hand;
     for (const auto& Tile : Tiles) {
         EraseSingle(Hand.PureHand, Tile);
@@ -58,7 +53,8 @@ bool RiichiMahjong::ValidateDiscardsAfterRiichi(int32 Player, const std::vector<
     return true;
 }
 
-bool RiichiMahjong::ValidateDiscardsAfterExposure(int32 Player, const std::vector<FTile>& Tiles) {
+bool RiichiMahjongCommon::ValidateDiscardsAfterExposure(int32 Player,
+                                                        const std::vector<FTile>& Tiles) {
     const auto& Hand = GameInfo.PlayerStates[Player].Hand;
     assert(Hand.Exposures.size() != 0);
 
@@ -101,7 +97,7 @@ bool RiichiMahjong::ValidateDiscardsAfterExposure(int32 Player, const std::vecto
     return true;
 }
 
-bool RiichiMahjong::ValidateDiscards(int32 Player, const std::vector<FTile>& Tiles) {
+bool RiichiMahjongCommon::ValidateDiscards(int32 Player, const std::vector<FTile>& Tiles) {
     const auto& Event = Transcript.back();
     assert(Event.Player == Player);
 
@@ -118,3 +114,14 @@ bool RiichiMahjong::ValidateDiscards(int32 Player, const std::vector<FTile>& Til
     }
     return true;
 }
+
+RiichiMahjong::RiichiMahjong(RiichiMahjongOptions Options, CommonMahjongMatch& Parent,
+                             FGameInfo InitGameInfo)
+    : CommonMahjong(Parent, std::move(InitGameInfo)), RiichiMahjongCommon(std::move(Options)) {}
+
+RiichiMahjong::~RiichiMahjong() = default;
+
+RiichiMahjongPlayer::RiichiMahjongPlayer(RiichiMahjongOptions Options, MahjongClientSystem& System)
+    : CommonMahjongPlayer(System), RiichiMahjongCommon(std::move(Options)) {}
+
+RiichiMahjongPlayer::~RiichiMahjongPlayer() = default;
