@@ -5,5 +5,10 @@
 #include "Core/CommonMahjongCommon.h"
 #include "Core/WinMatcher/WinMatcher.h"
 
-CommonMahjongCommon::CommonMahjongCommon() = default;
+CommonMahjongCommon::CommonMahjongCommon(CommonMahjongOptions InOptions)
+    : Options(std::move(InOptions)) {}
 CommonMahjongCommon::~CommonMahjongCommon() = default;
+
+const std::vector<FTile>& CommonMahjongCommon::AllTiles() const {
+    return Options.AllTiles;
+}

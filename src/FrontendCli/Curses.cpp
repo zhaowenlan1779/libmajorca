@@ -22,6 +22,7 @@ CursesWindow::~CursesWindow() {
         endwin();
     } else {
         werase(Window);
+        wnoutrefresh(Window);
         delwin(Window);
     }
 }

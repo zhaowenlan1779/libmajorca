@@ -64,15 +64,15 @@ int main() {
         },
         {
             .Type = ExposureType::Chow,
-            .Tiles = ParseTilesSpec("234m"),
-            .OriginalTiles = ParseTilesSpec("234m"),
+            .Tiles = ParseTilesSpec("345m"),
+            .OriginalTiles = ParseTilesSpec("W4mWw"),
             .CalledTileIndex = 1,
             .FromPlayer = 0,
         },
         {
             .Type = ExposureType::SemiOpenKong,
             .Tiles = ParseTilesSpec("5550m"),
-            .OriginalTiles = ParseTilesSpec("5550m"),
+            .OriginalTiles = ParseTilesSpec("5WmWw0m"),
             .CalledTileIndex = 2,
             .FromPlayer = 1,
         },
@@ -117,7 +117,13 @@ int main() {
                              }};
 
     MahjongClientSystem System{};
-    System.Player = std::make_unique<RiichiMahjongPlayer>(RiichiMahjongOptions{}, System);
+    System.Player = std::make_unique<RiichiMahjongPlayer>(
+        RiichiMahjongOptions{
+            .CommonOptions =
+                {
+                    .AllTiles = ParseTilesSpec("123456789m123456789s123456789p1234567z"),
+                }},
+        System);
     System.Client = std::make_unique<DummyClient>();
     System.SelfPlayerIdx = 2;
     System.Frontend = std::make_unique<GameScreen>(App, System, 4);
@@ -163,16 +169,17 @@ int main() {
                                    {
                                        .Hand =
                                            {
-                                               .PureHand = ParseTilesSpec("234056m550p"),
+                                               .PureHand = ParseTilesSpec("248m55Wp6WWWw"),
                                                .Exposures = {{
-                                                   .Type = ExposureType::Pung,
-                                                   .Tiles = ParseTilesSpec("777m"),
-                                                   .OriginalTiles = ParseTilesSpec("777m"),
+                                                   .Type = ExposureType::Chow,
+                                                   .Tiles = ParseTilesSpec("789m"),
+                                                   .OriginalTiles = ParseTilesSpec("7Ww9m"),
                                                    .CalledTileIndex = 0,
                                                    .FromPlayer = 0,
                                                }},
                                            },
                                        .Discards = Discards,
+                                       .bRiichi = false,
                                    },
                                    {
                                        .Hand =
@@ -182,39 +189,15 @@ int main() {
                                            },
                                        .Discards = Discards,
                                    }}};
-
-    Player.CurrentAllowedCalls = {
-        {CallType::Chow,
-         {.Calls =
-              {
-                  {{.Tiles = ParseTilesSpec("456m"),
-                    .Data = {static_cast<int32>(CallType::Chow),
-                             static_cast<int32>(TileSuit::Characters), 4}},
-                   0},
-                  {{.Tiles = ParseTilesSpec("345m"),
-                    .Data = {static_cast<int32>(CallType::Chow),
-                             static_cast<int32>(TileSuit::Characters), 3}},
-                   1},
-                  {{.Tiles = ParseTilesSpec("234m"),
-                    .Data = {static_cast<int32>(CallType::Chow),
-                             static_cast<int32>(TileSuit::Characters), 2}},
-                   2},
-              }}},
-        {CallType::Pung,
-         {.Calls =
-              {
-                  {{.Tiles = ParseTilesSpec("555p"),
-                    .Data = {static_cast<int32>(CallType::Pung), static_cast<int32>(TileSuit::Dots),
-                             5}},
-                   2},
-              }}},
-        {CallType::OpenKong,
-         {.Calls = {
-              {{.Tiles = ParseTilesSpec("5555p"),
-                .Data = {static_cast<int32>(CallType::OpenKong), static_cast<int32>(TileSuit::Dots),
-                         5}},
-               3},
-          }}}};
+    Player.NextDiscardPlayer = 2;
+    Player.NextPickPlayer = -1;
+    Player.Transcript = {
+        FTranscriptEvent{
+            .Type = TranscriptEventType::Pick,
+            .Tiles = {{TileSuit::Characters, 5}},
+        },
+    };
+    Player.UpdateAllowedCalls();
 
     auto& Game = static_cast<GameScreen&>(*System.Frontend);
     Game.SetGameInfo(Player.GameInfo);

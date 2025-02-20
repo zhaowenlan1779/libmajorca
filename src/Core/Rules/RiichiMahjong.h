@@ -39,6 +39,7 @@ struct RiichiMahjongGeneralOptions {
 };
 
 struct RiichiMahjongOptions {
+    CommonMahjongOptions CommonOptions;
     RiichiMahjongGeneralOptions GeneralOptions;
 
     RiichiPatternOptions PatternOptions;

@@ -211,6 +211,7 @@ private:
     std::vector<HandHighlightInfo> GetHighlightInfoJokerExchange() const;
 
     void CompleteSelection(std::vector<FTile> Tiles);
+    void CompleteSelectionJokerExchange();
 
     GameScreen& Parent;
     std::shared_ptr<ScrollableMenu> Menu;

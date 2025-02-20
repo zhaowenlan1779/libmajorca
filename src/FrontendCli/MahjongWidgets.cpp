@@ -152,12 +152,9 @@ struct TileDrawInfo {
     HighlightType Highlight;
 };
 
-std::vector<chtype> GetPrettyString(const std::vector<FTile>& InTiles,
+std::vector<chtype> GetPrettyString(const std::vector<FTile>& Tiles,
                                     const std::vector<FTile>& OriginalTiles) {
     std::vector<chtype> Out;
-
-    auto Tiles = InTiles;
-    std::sort(Tiles.begin(), Tiles.end());
     for (std::size_t i = 0; i < Tiles.size(); ++i) {
         const auto TileStr = Tiles[i].ToString();
 
@@ -174,7 +171,8 @@ std::vector<chtype> GetPrettyString(const std::vector<FTile>& InTiles,
             Out.emplace_back(TileStr[0]);
         }
 
-        if (i == 0 || Tiles[i].Suit != Tiles[i - 1].Suit) {
+        if (i == Tiles.size() - 1 || Tiles[i].Suit != Tiles[i + 1].Suit ||
+            (!OriginalTiles.empty() && OriginalTiles[i].Suit != OriginalTiles[i + 1].Suit)) {
             const bool bShouldSuitStandout =
                 Tiles.size() <= 1 &&
                 (IsTransparent(Tiles[i].Type) ||
@@ -531,26 +529,23 @@ static std::tuple<int, int, std::vector<std::pair<int, int>>> PaintExposure(
     std::vector<TileDrawInfo>& Out, int y, int x, const FExposure& Exposure,
     int32 SidewaysTileIndex, TileTableWindow::Orientation Orien,
     const std::vector<HighlightType>& Highlight) {
-    std::vector<FTile> Tiles = Exposure.Tiles;
-    std::vector<FTile> OriginalTiles = Exposure.OriginalTiles;
-    if (Exposure.CalledTileIndex != -1) {
-        const auto CalledTile = Tiles[Exposure.CalledTileIndex];
-        Tiles.erase(Tiles.begin() + Exposure.CalledTileIndex);
-        Tiles.insert(Tiles.begin() + SidewaysTileIndex, CalledTile);
 
-        const auto CalledOriginalTile = OriginalTiles[Exposure.CalledTileIndex];
-        OriginalTiles.erase(OriginalTiles.begin() + Exposure.CalledTileIndex);
-        OriginalTiles.insert(OriginalTiles.begin() + SidewaysTileIndex, CalledOriginalTile);
+    std::vector<std::size_t> Indices(Exposure.Tiles.size());
+    std::iota(Indices.begin(), Indices.end(), 0);
+
+    if (Exposure.CalledTileIndex != -1) {
+        Indices.erase(Indices.begin() + Exposure.CalledTileIndex);
+        Indices.insert(Indices.begin() + SidewaysTileIndex, Exposure.CalledTileIndex);
     }
 
-    std::vector<std::pair<int, int>> TilePositions;
+    std::vector<std::pair<int, int>> TilePositions(Indices.size());
 
     int CurX = x;
     int CurY = y;
     int StackX = -1;
     int StackY = -1;
-    for (int32 i = Tiles.size() - 1; i >= 0; --i) {
-        if (i == static_cast<int32>(Tiles.size() - 1) &&
+    for (int32 i = Indices.size() - 1; i >= 0; --i) {
+        if (i == static_cast<int32>(Indices.size() - 1) &&
             Exposure.Type == ExposureType::SemiOpenKong) {
             continue;
         }
@@ -558,7 +553,7 @@ static std::tuple<int, int, std::vector<std::pair<int, int>>> PaintExposure(
         auto TileOrienRaw =
             i == SidewaysTileIndex ? TileOrientation::Sideways : TileOrientation::Normal;
         if (Exposure.Type == ExposureType::ConcealedKong &&
-            (i == 0 || i == static_cast<int32>(Tiles.size() - 1))) {
+            (i == 0 || i == static_cast<int32>(Indices.size() - 1))) {
             TileOrienRaw = TileOrientation::Concealed;
         }
 
@@ -575,10 +570,10 @@ static std::tuple<int, int, std::vector<std::pair<int, int>>> PaintExposure(
             Y -= GetHeight(TileOrien) - 1;
         }
 
-        Out.emplace_back(Y, X, Tiles[i], OriginalTiles[i], TileOrien,
-                         Highlight.size() > static_cast<std::size_t>(i) ? Highlight[i]
-                                                                        : HighlightType::Normal);
-        TilePositions.emplace_back(Y, X);
+        Out.emplace_back(
+            Y, X, Exposure.Tiles[Indices[i]], Exposure.OriginalTiles[Indices[i]], TileOrien,
+            Highlight.size() > Indices[i] ? Highlight[Indices[i]] : HighlightType::Normal);
+        TilePositions[Indices[i]] = {Y, X};
         if (i == SidewaysTileIndex) {
             StackX = X;
             StackY = Y;
@@ -594,7 +589,6 @@ static std::tuple<int, int, std::vector<std::pair<int, int>>> PaintExposure(
             CurY -= GetHeight(TileOrien) - 1;
         }
     }
-    std::reverse(TilePositions.begin(), TilePositions.end());
 
     if (Exposure.Type == ExposureType::SemiOpenKong) {
         const auto TileOrien = CombineOrientations(Orien, TileOrientation::Sideways);
@@ -610,10 +604,10 @@ static std::tuple<int, int, std::vector<std::pair<int, int>>> PaintExposure(
         } else if (Orien == TileTableWindow::Orientation::SidewaysFaceRight) {
             X += GetWidth(TileOrien) - 1;
         }
-        Out.emplace_back(Y, X, Tiles.back(), OriginalTiles.back(), TileOrien,
+        Out.emplace_back(Y, X, Exposure.Tiles.back(), Exposure.OriginalTiles.back(), TileOrien,
                          Highlight.size() >= Exposure.Tiles.size() ? Highlight.back()
                                                                    : HighlightType::Normal);
-        TilePositions.emplace_back(Y, X);
+        TilePositions.back() = {Y, X};
     }
 
     if (Orien == TileTableWindow::Orientation::Normal) {
@@ -1428,6 +1422,7 @@ static std::vector<FTile> TryAutoAssign(const std::vector<FTile>& Target,
     }
 
     auto Hand = PureHand;
+    std::sort(Hand.begin(), Hand.end());
     for (const auto& Tile : SelectedTiles) {
         EraseSingle(Hand, Tile);
         const FTile Key{.Suit = Tile.Suit, .Rank = Tile.Rank};
@@ -1448,8 +1443,8 @@ static std::vector<FTile> TryAutoAssign(const std::vector<FTile>& Target,
         if (*Begin != *(End - 1) && (!bIsMultiple || Remainder < NumTilesInHand)) {
             return {};
         }
-        assert(Remainder == NumTilesInHand);
-        AssignedTiles[Tile].insert(AssignedTiles[Tile].end(), Begin, End);
+        assert(Remainder <= NumTilesInHand);
+        AssignedTiles[Tile].insert(AssignedTiles[Tile].end(), Begin, Begin + Remainder);
     }
 
     std::map<FTile, std::size_t> TileIndices;
@@ -1476,7 +1471,9 @@ void EventSelectionManager::UpdateSelectableTilesByCandidates() {
         SortedCandidates.reserve(SelectionRule.Calls.size());
         for (const auto& Candidate : SelectionRule.Calls) {
             auto Tiles = Candidate.Event.Tiles;
-            Tiles.erase(Tiles.begin() + Candidate.CalledTileIndex);
+            if (Candidate.CalledTileIndex != -1) {
+                Tiles.erase(Tiles.begin() + Candidate.CalledTileIndex);
+            }
             std::sort(Tiles.begin(), Tiles.end());
             SortedCandidates.emplace_back(std::move(Tiles));
         }
@@ -1630,11 +1627,11 @@ bool EventSelectionManager::CheckCompleteSelection(bool bIsInit) {
             }
         }
 
-        if (auto SelectedTiles = GetSelectedTiles(); SelectedTiles.size() >= 2) {
+        if (CurrentSelectedTiles.size() >= 2) {
             if (bIsInit) {
                 bFullyFixed = true;
             }
-            CompleteSelection(std::move(SelectedTiles));
+            CompleteSelectionJokerExchange();
             return true;
         }
     } else {
@@ -1696,6 +1693,16 @@ std::vector<HandHighlightInfo> EventSelectionManager::GetHighlightInfo() const {
     return {{.PureHand = std::move(Out)}};
 }
 
+static void SetHighlight(std::vector<HandHighlightInfo>& Out,
+                         const EventSelectionManager::TileIndex& Index, HighlightType Type) {
+    auto& Info = Out[Index.HandIdx];
+    if (Index.ExposureIdx == -1) {
+        Info.PureHand[Index.TileIdx] = Type;
+    } else {
+        Info.Exposures[Index.ExposureIdx][Index.TileIdx] = Type;
+    }
+}
+
 std::vector<HandHighlightInfo> EventSelectionManager::GetHighlightInfoJokerExchange() const {
     std::vector<HandHighlightInfo> Out(4);
     for (std::size_t i = 0; i < Parent.PlayerDisplayPositions.size(); ++i) {
@@ -1708,15 +1715,17 @@ std::vector<HandHighlightInfo> EventSelectionManager::GetHighlightInfoJokerExcha
             Highlights.resize(Exposure.Tiles.size(), HighlightType::Disabled);
         }
     }
+    Out[0].PureHand.resize(
+        Parent.GameInfo.PlayerStates[Parent.System.SelfPlayerIdx].Hand.PureHand.size(),
+        HighlightType::Disabled);
     for (const auto& Tile : SelectableTiles) {
-        Out[Tile.HandIdx].Exposures[Tile.ExposureIdx][Tile.TileIdx] = HighlightType::Normal;
+        SetHighlight(Out, Tile, HighlightType::Normal);
     }
     for (const auto& Tile : CurrentSelectedTiles) {
-        Out[Tile.HandIdx].Exposures[Tile.ExposureIdx][Tile.TileIdx] = HighlightType::Selected;
+        SetHighlight(Out, Tile, HighlightType::Selected);
     }
-    if (!Menu && CurrentActive.HandIdx != -1 && CurrentActive.ExposureIdx != -1) {
-        Out[CurrentActive.HandIdx].Exposures[CurrentActive.ExposureIdx][CurrentActive.TileIdx] =
-            HighlightType::Active;
+    if (!Menu && CurrentActive.HandIdx != -1) {
+        SetHighlight(Out, CurrentActive, HighlightType::Active);
     }
     return Out;
 }
@@ -1790,4 +1799,25 @@ void EventSelectionManager::CompleteSelection(std::vector<FTile> Tiles) {
         });
     Parent.App.AddChild(Menu);
     Parent.App.AddDialog(Menu);
+}
+
+void EventSelectionManager::CompleteSelectionJokerExchange() {
+    assert(CurrentSelectedTiles.size() == 2);
+    const auto SelfTileIdx =
+        CurrentSelectedTiles[0].HandIdx == 0 ? CurrentSelectedTiles[0] : CurrentSelectedTiles[1];
+    const auto OtherTileIdx =
+        CurrentSelectedTiles[0].HandIdx == 0 ? CurrentSelectedTiles[1] : CurrentSelectedTiles[0];
+    const auto SelfTile = Parent.GameInfo.PlayerStates[Parent.System.SelfPlayerIdx]
+                              .Hand.PureHand[SelfTileIdx.TileIdx];
+    for (const auto& [Event, _] : SelectionRule.Calls) {
+        const int32 PlayerIdx = Event.Data[1];
+        const int32 ExposureIdx = Event.Data[2];
+        const int32 TileIdx = Event.Data[3];
+        if (IsSameSuitRank(SelfTile, Event.Tiles[0]) &&
+            OtherTileIdx == TileIndex{Parent.PlayerDisplayPositions[PlayerIdx], ExposureIdx,
+                                      static_cast<std::size_t>(TileIdx)}) {
+            OnComplete(Event);
+            return;
+        }
+    }
 }

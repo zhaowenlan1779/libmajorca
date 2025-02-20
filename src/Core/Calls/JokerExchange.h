@@ -9,7 +9,7 @@
 struct JokerExchangeOptions {
     bool bAllowAfterRiichi = true;
     bool bAllowExchangeFlowers = true;
-    bool bAllowExchangeConcealedKong = true;
+    bool bAllowExchangeConcealedKong = false;
 };
 
 class JokerExchange final : public MahjongCall {

@@ -4,24 +4,25 @@
 #include "Core/Rules/RiichiMahjong.h"
 
 RiichiMahjongCommon::RiichiMahjongCommon(RiichiMahjongOptions Options)
-    : RiichiOptions(std::move(Options.GeneralOptions)) {
+    : CommonMahjongCommon(std::move(Options.CommonOptions)),
+      RiichiOptions(std::move(Options.GeneralOptions)) {
     WinMatch =
         std::make_unique<RiichiWinMatcher>(*this, Options.PatternOptions, Options.WinOptions);
     Calls.emplace_back(CallType::Ron, CallOrdering::AllowSimultaneous,
                        std::make_unique<Ron>(*this, *WinMatch, Options.RonOptions));
+    Calls.emplace_back(CallType::Tsumo, CallOrdering::BeforeDiscard,
+                       std::make_unique<Tsumo>(*this, *WinMatch, Options.TsumoOptions));
+    Calls.emplace_back(CallType::Chow, CallOrdering::NextSeatOnly, std::make_unique<Chow>(*this));
+    Calls.emplace_back(CallType::Pung, CallOrdering::NoOrdering, std::make_unique<Pung>(*this));
     Calls.emplace_back(CallType::OpenKong, CallOrdering::NoOrdering,
                        std::make_unique<OpenKong>(*this));
-    Calls.emplace_back(CallType::Pung, CallOrdering::NoOrdering, std::make_unique<Pung>(*this));
-    Calls.emplace_back(CallType::Chow, CallOrdering::NextSeatOnly, std::make_unique<Chow>(*this));
+    Calls.emplace_back(CallType::Riichi, CallOrdering::BeforeDiscard,
+                       std::make_unique<Riichi>(*this, *WinMatch, Options.RiichiOptions));
     Calls.emplace_back(CallType::SemiOpenKong, CallOrdering::BeforeDiscard,
                        std::make_unique<SemiOpenKong>(*this, Options.SemiOpenKongOptions));
     Calls.emplace_back(
         CallType::ConcealedKong, CallOrdering::BeforeDiscard,
         std::make_unique<ConcealedKong>(*this, Options.ConcealedKongOptions, *WinMatch));
-    Calls.emplace_back(CallType::Riichi, CallOrdering::BeforeDiscard,
-                       std::make_unique<Riichi>(*this, *WinMatch, Options.RiichiOptions));
-    Calls.emplace_back(CallType::Tsumo, CallOrdering::BeforeDiscard,
-                       std::make_unique<Tsumo>(*this, *WinMatch, Options.TsumoOptions));
 }
 
 RiichiMahjongCommon::~RiichiMahjongCommon() = default;
@@ -117,11 +118,13 @@ bool RiichiMahjongCommon::ValidateDiscards(int32 Player, const std::vector<FTile
 
 RiichiMahjong::RiichiMahjong(RiichiMahjongOptions Options, CommonMahjongMatch& Parent,
                              FGameInfo InitGameInfo)
-    : CommonMahjong(Parent, std::move(InitGameInfo)), RiichiMahjongCommon(std::move(Options)) {}
+    : CommonMahjongCommon(Options.CommonOptions), CommonMahjong(Parent, std::move(InitGameInfo)),
+      RiichiMahjongCommon(std::move(Options)) {}
 
 RiichiMahjong::~RiichiMahjong() = default;
 
 RiichiMahjongPlayer::RiichiMahjongPlayer(RiichiMahjongOptions Options, MahjongClientSystem& System)
-    : CommonMahjongPlayer(System), RiichiMahjongCommon(std::move(Options)) {}
+    : CommonMahjongCommon(Options.CommonOptions),
+      CommonMahjongPlayer(System, Options.CommonOptions), RiichiMahjongCommon(std::move(Options)) {}
 
 RiichiMahjongPlayer::~RiichiMahjongPlayer() = default;

@@ -10,17 +10,13 @@
 #include "Core/WinMatcher/WinMatcher.h"
 
 CommonMahjong::CommonMahjong(CommonMahjongMatch& InParent, FGameInfo InitGameInfo)
-    : Parent(InParent) {
+    : CommonMahjongCommon(InParent.Options), Parent(InParent) {
     GameInfo = std::move(InitGameInfo);
 
     OnGameStart();
 }
 
 CommonMahjong::~CommonMahjong() = default;
-
-const std::vector<FTile>& CommonMahjong::AllTiles() const {
-    return Parent.Options.AllTiles;
-}
 
 int32 CommonMahjong::GetStartingHandSize(int32 Player) const {
     if (GameInfo.CommonData.PlayerSeats[Player] == 0) {

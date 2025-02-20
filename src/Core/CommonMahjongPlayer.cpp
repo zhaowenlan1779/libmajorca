@@ -4,13 +4,11 @@
 #include "Core/Calls/Call.h"
 #include "Core/CommonMahjongPlayer.h"
 
-CommonMahjongPlayer::CommonMahjongPlayer(MahjongClientSystem& InSystem) : System(InSystem) {}
+CommonMahjongPlayer::CommonMahjongPlayer(MahjongClientSystem& InSystem,
+                                         CommonMahjongOptions InOptions)
+    : CommonMahjongCommon(std::move(InOptions)), System(InSystem) {}
 
 CommonMahjongPlayer::~CommonMahjongPlayer() = default;
-
-const std::vector<FTile>& CommonMahjongPlayer::AllTiles() const {
-    return Options.AllTiles;
-}
 
 void CommonMahjongPlayer::ProcessEvent(const FTranscriptEvent& Event) {
     if (Event.Type == TranscriptEventType::GameStart) {

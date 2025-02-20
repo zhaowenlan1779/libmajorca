@@ -32,6 +32,11 @@ AllowedEvents JokerExchange::GetAllowedEvents(int32 Player, const FHand& SortedH
             }
             for (int32 TileIdx = 0; TileIdx < static_cast<int32>(Exposure.OriginalTiles.size());
                  ++TileIdx) {
+                if (Exposure.OriginalTiles[TileIdx].Rank != -1 &&
+                    Exposure.OriginalTiles[TileIdx].Suit != TileSuit::Wild) {
+                    continue;
+                }
+
                 if (bRiichi) {
                     if (IsSameSuitRank(Exposure.Tiles[TileIdx], LastPickedTiles.back())) {
                         Out.Calls.emplace_back(AllowedEvent{

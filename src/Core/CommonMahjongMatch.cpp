@@ -4,7 +4,9 @@
 #include "Core/CommonMahjong.h"
 #include "Core/CommonMahjongMatch.h"
 
-CommonMahjongMatch::CommonMahjongMatch(MahjongServerSystem& InSystem) : System(InSystem) {}
+CommonMahjongMatch::CommonMahjongMatch(MahjongServerSystem& InSystem,
+                                       CommonMahjongOptions InOptions)
+    : System(InSystem), Options(std::move(InOptions)) {}
 CommonMahjongMatch::~CommonMahjongMatch() = default;
 
 bool CommonMahjongMatch::IsPlayerTop(int32 Player) const {

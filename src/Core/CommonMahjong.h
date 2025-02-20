@@ -28,7 +28,6 @@ public:
     virtual void OnCharlestonEnd();
 
 protected:
-    virtual const std::vector<FTile>& AllTiles() const override;
     virtual bool ProcessInput(int32 Player, const FTranscriptEvent& Event);
 
     virtual void OnGameStart();

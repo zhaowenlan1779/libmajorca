@@ -106,7 +106,7 @@ class CommonMahjong;
 
 class CommonMahjongMatch : public MahjongBackend {
 public:
-    explicit CommonMahjongMatch(MahjongServerSystem& System);
+    explicit CommonMahjongMatch(MahjongServerSystem& System, CommonMahjongOptions Options);
     virtual ~CommonMahjongMatch() override;
 
     virtual void OnGameEnd();

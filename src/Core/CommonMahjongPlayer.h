@@ -4,29 +4,28 @@
 #pragma once
 
 #include <memory>
+#include "Core/Calls/Call.h"
 #include "Core/CommonMahjong.h"
 #include "Core/CommonMahjongMatch.h"
 #include "Core/MahjongRule.h"
-#include "Core/Calls/Call.h"
 
 // Client implementation corresponding to CommonMahjong
 
 class CommonMahjongPlayer : public MahjongPlayer, public virtual CommonMahjongCommon {
 public:
-    explicit CommonMahjongPlayer(MahjongClientSystem& System);
+    explicit CommonMahjongPlayer(MahjongClientSystem& System, CommonMahjongOptions Options);
     virtual ~CommonMahjongPlayer() override;
 
     virtual std::vector<std::pair<CallType, AllowedEvents>> GetAllowedCalls() const;
     virtual const MahjongCall& GetCall(CallType Type) const;
 
-    std::vector<std::pair<CallType, AllowedEvents>> CurrentAllowedCalls;
+    virtual void UpdateAllowedCalls();
 
 protected:
     virtual int32 GetPickNumTiles() const {
         return 1;
     }
 
-    virtual const std::vector<FTile>& AllTiles() const override;
     virtual void ProcessEvent(const FTranscriptEvent& Event) override;
 
     virtual void HandleGameStart(const FTranscriptEvent& Event);
@@ -42,10 +41,7 @@ protected:
     virtual void OnCharlestonEnd();
     virtual bool NeedWallGameDeclaration() const;
 
-    virtual void UpdateAllowedCalls();
-
     MahjongClientSystem& System;
-    CommonMahjongOptions Options;
 
     enum class GameState {
         InitialDeal,
@@ -55,5 +51,6 @@ protected:
     };
     GameState State = GameState::InitialDeal;
 
-    std::vector<FGameTranscript> MatchTranscript;    
+    std::vector<FGameTranscript> MatchTranscript;
+    std::vector<std::pair<CallType, AllowedEvents>> CurrentAllowedCalls;
 };

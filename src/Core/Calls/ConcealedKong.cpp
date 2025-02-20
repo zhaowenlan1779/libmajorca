@@ -18,7 +18,7 @@ AllowedEvents ConcealedKong::GetAllowedEvents(int32 Player, const FHand& SortedH
     if (!Parent.GameInfo.PlayerStates[Player].bRiichi) {
         auto CandidateCalls = FindCalls(SortedHand, {.Suit = TileSuit::Wild, .Rank = -1},
                                         ExposureType::ConcealedKong, Parent.AllTiles());
-        return ToAllowedEvents(CallType::ConcealedKong, Player, std::move(CandidateCalls), true);
+        return ToAllowedEvents(CallType::ConcealedKong, Player, std::move(CandidateCalls), false);
     }
 
     auto CandidateCalls = FindCalls(SortedHand, {.Suit = TileSuit::Wild, .Rank = -1},
@@ -48,7 +48,7 @@ AllowedEvents ConcealedKong::GetAllowedEvents(int32 Player, const FHand& SortedH
         }
     }
 
-    return ToAllowedEvents(CallType::ConcealedKong, Player, std::move(Out), false);
+    return ToAllowedEvents(CallType::ConcealedKong, Player, std::move(Out), true);
 }
 
 bool ConcealedKong::CheckBasic(int32 Player) const {
