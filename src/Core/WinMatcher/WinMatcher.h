@@ -26,6 +26,8 @@ struct WinningCombination {
     std::strong_ordering operator<=>(const WinningCombination& Other) const;
 };
 
+struct MahjongGameView;
+
 class WinMatcher {
 public:
     explicit WinMatcher(MahjongGameView& InParent, const WinMatcherOptions& Options);
@@ -39,9 +41,8 @@ public:
 
     virtual std::vector<FTile> GetWaitingTilesInForm(const FHand& Hand) const;
 
-    virtual std::vector<int32> CalculateScoreChanges(
-        const FTranscriptEvent& Event, const WinningCombination& Win
-        ) const = 0;
+    virtual std::vector<int32> CalculateScoreChanges(const FTranscriptEvent& Event,
+                                                     const WinningCombination& Win) const = 0;
 
     virtual std::vector<int32> GetChonboScoreChanges(int32 Player) const = 0;
 
@@ -81,9 +82,7 @@ public:
         return false;
     }
 
-    virtual std::vector<int32> GetWallGameScoreChanges(std::vector<int32> TenPaiDeclarations) const {
-        return std::vector<int32>(Parent.GameInfo.PlayerStates.size(), 0);
-    }
+    virtual std::vector<int32> GetWallGameScoreChanges(std::vector<int32> TenPaiDeclarations) const;
 
 protected:
     const std::vector<FTile>& AllTiles() const;

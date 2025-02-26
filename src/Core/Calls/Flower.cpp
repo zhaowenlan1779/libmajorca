@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <set>
 #include "Core/Calls/Flower.h"
+#include "Core/CommonMahjongCommon.h"
 
 Flower::Flower(MahjongGameView& Parent, const FlowerOptions& InOptions)
     : MahjongCall(Parent), Options(InOptions) {}
@@ -165,7 +166,7 @@ void Flower::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
     SetNextPick(Event.Player, 1, true);
 }
 
-void Flower::OnEvent(const FTranscriptEvent& Event) {
+void Flower::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
     auto& PlayerStates = Parent.GameInfo.PlayerStates;
     auto& Hand = PlayerStates[Event.Player].Hand;
 
@@ -179,6 +180,6 @@ void Flower::OnEvent(const FTranscriptEvent& Event) {
     ExposureIt->Tiles.emplace_back(GetAssignedTile(Event));
     ExposureIt->OriginalTiles.emplace_back(Event.Tiles[0]);
 
-    RemoveTileFromUnknownPureHand(Hand, Event.Tiles[0]);
+    Parent.RemoveTileFromUnknownPureHand(SelfPlayerIdx, Event.Player, Event.Tiles[0]);
     SetNextPick(Event.Player, 1, true);
 }

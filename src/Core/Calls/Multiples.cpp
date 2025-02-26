@@ -2,6 +2,7 @@
 // Refer to LICENSE file included.
 
 #include "Core/Calls/Multiples.h"
+#include "Core/CommonMahjongCommon.h"
 
 Chow::Chow(MahjongGameView& Parent) : ExposureCall(Parent) {}
 Chow::~Chow() = default;
@@ -12,6 +13,13 @@ CallType Chow::GetCallType() const {
 
 ExposureType Chow::GetExposureType() const {
     return ExposureType::Chow;
+}
+
+bool Chow::CheckCall(int32 Player, const FHand& SortedHand) const {
+    if (Player != Parent.NextPickPlayer) {
+        return false;
+    }
+    return ExposureCall::CheckCall(Player, SortedHand);
 }
 
 AllowedEvents Chow::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {

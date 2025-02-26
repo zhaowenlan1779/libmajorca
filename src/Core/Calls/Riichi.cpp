@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include "Core/Calls/Riichi.h"
+#include "Core/CommonMahjongCommon.h"
 #include "Core/WinMatcher/WinMatcher.h"
 
 Riichi::Riichi(MahjongGameView& Parent, WinMatcher& InWinMatcher, const RiichiOptions& InOptions)
@@ -27,6 +28,9 @@ bool Riichi::ValidateCall(const FTranscriptEvent& Event) const {
 
     const auto& PlayerPersistent = Parent.GameInfo.PlayerPersistentStates[Event.Player];
     const auto& PlayerState = Parent.GameInfo.PlayerStates[Event.Player];
+    if (PlayerState.bRiichi) {
+        return false;
+    }
     if (PlayerPersistent.Score < Options.Price && !Options.bAllowNegative) {
         return false;
     }
@@ -85,7 +89,7 @@ void Riichi::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
     ApplyEvent(Game, std::move(EventToSend), {}, true);
 }
 
-void Riichi::OnEvent(const FTranscriptEvent& Event) {
+void Riichi::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
     auto& PlayerStates = Parent.GameInfo.PlayerStates;
     PlayerStates[Event.Player].bRiichi = true;
 }

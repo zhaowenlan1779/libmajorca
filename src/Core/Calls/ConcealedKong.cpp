@@ -4,6 +4,7 @@
 #include <map>
 #include "Core/Calls/ConcealedKong.h"
 #include "Core/Calls/Exposure.h"
+#include "Core/CommonMahjongCommon.h"
 #include "Core/WinMatcher/WinMatcher.h"
 
 ConcealedKong::ConcealedKong(MahjongGameView& Parent, const ConcealedKongOptions& InOptions,
@@ -210,11 +211,11 @@ void ConcealedKong::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Eve
     SetNextPick(Event.Player, 1, true);
 }
 
-void ConcealedKong::OnEvent(const FTranscriptEvent& Event) {
+void ConcealedKong::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
     auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
     Hand.Exposures.emplace_back(GetExposure(Event));
     for (const auto& Tile : Event.Tiles) {
-        RemoveTileFromUnknownPureHand(Hand, Tile);
+        Parent.RemoveTileFromUnknownPureHand(SelfPlayerIdx, Event.Player, Tile);
     }
 
     SetNextPick(Event.Player, 1, true);

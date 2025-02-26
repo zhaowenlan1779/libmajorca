@@ -114,7 +114,7 @@ int32 RiichiWinMatcher::ComputeBase(int32 Player,
         }
     }
 
-    if (bConcealed && bTsumo && Score == 22) {
+    if (bConcealed && bTsumo && Score == 22 && RiichiOptions.bPinHuTsumoFix20) {
         // PinHu special case
         Score = 20;
     }
@@ -875,22 +875,17 @@ bool RiichiWinMatcher::HasRonOpportunitySince(int32 Player, const std::vector<FT
             continue;
         }
 
-        bool bIsValidTile = false;
-        for (const auto& WaitTile : WaitingTiles) {
-            if (IsSameSuitRank(Event.Tiles.back(), WaitTile) ||
-                (std::binary_search(mAllTiles.begin(), mAllTiles.end(), WaitTile) &&
-                 CanRepresent(Event.Tiles.back(), WaitTile))) {
-
-                bIsValidTile = true;
-                break;
-            }
-        }
-        if (!bIsValidTile) {
+        if (!IsRonAllowed(Player, i)) {
             continue;
         }
 
-        if (IsRonAllowed(Player, i)) {
-            return true;
+        for (const auto& WaitTile : WaitingTiles) {
+            if (IsSameSuitRank(Event.Tiles.back(), WaitTile) ||
+                (CanRepresent(Event.Tiles.back(), WaitTile) &&
+                 std::binary_search(mAllTiles.begin(), mAllTiles.end(), WaitTile))) {
+
+                return true;
+            }
         }
     }
     return false;
@@ -900,10 +895,10 @@ bool RiichiWinMatcher::IsHuriTenByRecentRound(int32 Player,
                                               const std::vector<FTile>& WaitingTiles) const {
     const auto& mTranscript = Transcript();
     const auto It = std::find_if(
-        mTranscript.begin(), mTranscript.end(), [Player](const FTranscriptEvent& Event) {
+        mTranscript.rbegin(), mTranscript.rend(), [Player](const FTranscriptEvent& Event) {
             return Event.Type == TranscriptEventType::Discard && Event.Player == Player;
         });
-    const int32 LastIdx = It == Transcript().end() ? 0 : It - Transcript().begin();
+    const int32 LastIdx = It == mTranscript.rend() ? 0 : (&*It) - mTranscript.data();
     return HasRonOpportunitySince(Player, WaitingTiles, LastIdx);
 }
 
@@ -914,11 +909,11 @@ bool RiichiWinMatcher::IsHuriTenByRiichi(int32 Player,
     }
     const auto& mTranscript = Transcript();
     const auto It = std::find_if(
-        mTranscript.begin(), mTranscript.end(), [Player](const FTranscriptEvent& Event) {
+        mTranscript.rbegin(), mTranscript.rend(), [Player](const FTranscriptEvent& Event) {
             return Event.Type == TranscriptEventType::Call && Event.Player == Player &&
                    static_cast<CallType>(Event.Data[0]) == CallType::Riichi;
         });
-    const int32 LastIdx = It == Transcript().end() ? 0 : It - Transcript().begin();
+    const int32 LastIdx = It == mTranscript.rend() ? 0 : (&*It) - mTranscript.data();
     return HasRonOpportunitySince(Player, WaitingTiles, LastIdx);
 }
 
@@ -983,18 +978,18 @@ bool RiichiWinMatcher::IsTsumoAutomaticChonbo(int32 Player) const {
 bool RiichiWinMatcher::CheckHuriTenForRiichi(int32 Player, const FHand& SortedHand,
                                              const std::vector<FTile>& WaitingTiles) const {
     if (RiichiOptions.bAllowHuriTenRiichi || RiichiOptions.bPartialHuriTen) {
-        return false;
+        return true;
     }
 
     if (RiichiOptions.bPartialHuriTenForPureFourteenCardinals &&
         HasPureFourteenCardinalsWait(SortedHand, WaitingTiles)) {
-        return false;
+        return true;
     }
 
     if (!RiichiOptions.bHuriTenByDiscard) {
-        return false;
+        return true;
     }
-    return IsHuriTenByDiscard(Player, WaitingTiles);
+    return !IsHuriTenByDiscard(Player, WaitingTiles);
 }
 
 bool RiichiWinMatcher::DoesConcealedKongChangeForm(int32 Player, const FHand& Hand,

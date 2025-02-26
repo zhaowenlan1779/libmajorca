@@ -10,6 +10,7 @@ public:
     explicit Chow(MahjongGameView& Parent);
     ~Chow() override;
 
+    bool CheckCall(int32 Player, const FHand& SortedHand) const override;
     AllowedEvents GetAllowedEvents(int32 Player, const FHand& SortedHand) const override;
     CallType GetCallType() const override;
     ExposureType GetExposureType() const override;

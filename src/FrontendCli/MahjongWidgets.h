@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <functional>
 #include <optional>
 #include <set>
@@ -53,7 +54,8 @@ public:
                             int32 SelfDisplayPosition);
     virtual ~DiscardsWindow() override;
 
-    void Update(const FDiscards& Discards, int TilesPerRow = 6);
+    void Update(const FDiscards& Discards, bool bIsLastDiscard, bool bIsPicked,
+                int TilesPerRow = 6);
 };
 
 struct HandHighlightInfo {
@@ -67,7 +69,8 @@ public:
                         int32 SelfDisplayPosition);
     virtual ~HandWindow() override;
 
-    void Update(const FHand& Hand, const std::optional<HandHighlightInfo>& Highlight = {});
+    void Update(const FHand& Hand, bool bWasLastPick,
+                const std::optional<HandHighlightInfo>& Highlight = {});
 
     struct TileEntry {
         int y{};
@@ -89,6 +92,15 @@ private:
     std::vector<TileEntry> TilePositions;
 };
 
+class CallLabel final : public CursesWindow {
+public:
+    explicit CallLabel(int32 SelfDisplayPosition, const CursesRect& HandRect,
+                       const CursesRect& DiscardRect);
+    virtual ~CallLabel() override;
+
+    void Update(CallType Type);
+};
+
 struct CenterSquareOptions {
     int Height;
     int Width;
@@ -103,24 +115,26 @@ public:
     explicit CenterSquare(const GameScreen& Parent, const CenterSquareOptions& Options);
     virtual ~CenterSquare() override;
 
-    void Update(const FGameInfo& GameInfo);
+    void Update(const FGameInfo& GameInfo, int32 NextDiscardPlayer);
 
 private:
     const GameScreen& Parent;
     CenterSquareOptions Options;
 };
 
+struct MahjongGameView;
 class ScrollableMenu;
 class EventSelectionManager;
 
 class GameScreen : public MahjongFrontend {
 public:
-    explicit GameScreen(CursesApplication& App, MahjongClientSystem& System, std::size_t NumPlayers);
+    explicit GameScreen(CursesApplication& App, MahjongClientSystem& System,
+                        MahjongGameView& GameView, size_t NumPlayers);
     virtual ~GameScreen() override;
 
     const CursesRect& GetCenterSquareDimensions() const;
 
-    void SetGameInfo(const FGameInfo& GameInfo);
+    void UpdatePlayerDisplayPositions();
     void Update();
 
     CursesRect Dimensions;
@@ -135,17 +149,25 @@ protected:
     virtual std::vector<chtype> GetCallEventName(const FTranscriptEvent& Event) const;
 
 private:
+    const FHand& GetHand(int32 Player = -1) const;
+
     CursesApplication& App;
     MahjongClientSystem& System;
+    MahjongGameView& GameView;
     std::shared_ptr<CenterSquare> Square;
     std::vector<std::shared_ptr<DiscardsWindow>> Discards;
     std::vector<std::shared_ptr<HandWindow>> Hands;
+    std::vector<std::shared_ptr<CallLabel>> CallLabels;
 
     std::vector<std::pair<CallType, AllowedEvents>> AllowedCalls;
     std::shared_ptr<ScrollableMenu> Menu;
     std::shared_ptr<EventSelectionManager> EventSelector;
 
-    FGameInfo GameInfo;
+    int32 LastDiscardPlayer = -1;
+    bool bLastDiscardWasPicked = false;
+
+    static constexpr std::chrono::duration CallDisplayDuration = std::chrono::seconds{2};
+    std::vector<std::pair<CallType, std::chrono::system_clock::time_point>> PlayerLastCalls;
 
     friend class EventSelectionManager;
 };
@@ -194,6 +216,7 @@ public:
                                    std::function<void(FTranscriptEvent)> OnComplete,
                                    std::function<void()> OnCancel, bool bAutoComplete,
                                    bool bAutoCompleteOnInitial, bool bIsMultiple);
+    void Initialize();
     virtual ~EventSelectionManager() override;
 
     virtual void ProcessEvents() override;

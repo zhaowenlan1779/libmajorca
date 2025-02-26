@@ -1,6 +1,7 @@
 #include <memory>
 #include <set>
 #include <catch2/catch_test_macros.hpp>
+#include "Core/CommonMahjongCommon.h"
 #include "Core/WinMatcher/Patterns/RiichiPatterns.h"
 #include "Core/WinMatcher/RiichiWinMatcher.h"
 

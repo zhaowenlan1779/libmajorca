@@ -3,6 +3,7 @@
 
 #include <array>
 #include <unordered_map>
+#include <spdlog/spdlog.h>
 #include "Core/Calls/Exposure.h"
 #include "Core/CommonMahjongPlayer.h"
 #include "FrontendCli/MahjongWidgets.h"
@@ -451,17 +452,28 @@ DiscardsWindow::DiscardsWindow(const GameScreen& Parent, int MaxCol, int MaxRow,
 
 DiscardsWindow::~DiscardsWindow() = default;
 
-void DiscardsWindow::Update(const FDiscards& Discards, int TilesPerRow) {
-    std::size_t Start = 0;
+void DiscardsWindow::Update(const FDiscards& Discards, bool bIsLastDiscard, bool bIsPicked,
+                            int TilesPerRow) {
+    std::size_t CurIdx = 0;
     std::vector<TileRow> Rows;
-    while (Start < Discards.Tiles.size()) {
-        const std::size_t End = std::min(Start + TilesPerRow, Discards.Tiles.size());
-        Rows.emplace_back(TileRow{
-            .Tiles = {Discards.Tiles.begin() + Start, Discards.Tiles.begin() + End},
-            .Orientations = {Discards.TileOrientations.begin() + Start,
-                             Discards.TileOrientations.begin() + End},
-        });
-        Start = End;
+    while (CurIdx < Discards.Tiles.size()) {
+        TileRow Row;
+        while (CurIdx < Discards.Tiles.size() &&
+               Row.Tiles.size() < static_cast<std::size_t>(TilesPerRow)) {
+            if (Discards.TileOrientations[CurIdx] == TileOrientation::Taken) {
+                ++CurIdx;
+                continue;
+            }
+            Row.Tiles.emplace_back(Discards.Tiles[CurIdx]);
+            Row.Orientations.emplace_back(Discards.TileOrientations[CurIdx]);
+            ++CurIdx;
+        }
+        Rows.emplace_back(Row);
+    }
+    auto& LastRow = Rows.back();
+    if (bIsLastDiscard && Discards.TileOrientations.back() != TileOrientation::Taken) {
+        LastRow.Highlight.resize(LastRow.Tiles.size(), HighlightType::Normal);
+        LastRow.Highlight.back() = bIsPicked ? HighlightType::Selected : HighlightType::Active;
     }
     TileTableWindow::Update(Rows);
 }
@@ -621,18 +633,38 @@ static std::tuple<int, int, std::vector<std::pair<int, int>>> PaintExposure(
     }
 }
 
-void HandWindow::Update(const FHand& Hand, const std::optional<HandHighlightInfo>& Highlight) {
-    const auto PureHandPositions = TileTableWindow::Update(
-        {{.Tiles = Hand.PureHand,
-          .Orientations{Hand.PureHand.size(), TileOrientation::Normal},
-          .Highlight = Highlight ? Highlight->PureHand : std::vector<HighlightType>{}}});
+void HandWindow::Update(const FHand& Hand, bool bWasLastPick,
+                        const std::optional<HandHighlightInfo>& Highlight) {
+    std::vector<std::pair<FTile, std::size_t>> SortedPureHand;
+    const std::size_t LastIdx = bWasLastPick ? Hand.PureHand.size() - 1 : Hand.PureHand.size();
+    for (std::size_t i = 0; i < LastIdx; ++i) {
+        SortedPureHand.emplace_back(Hand.PureHand[i], i);
+    }
+    std::sort(SortedPureHand.begin(), SortedPureHand.end());
+    if (bWasLastPick) {
+        SortedPureHand.emplace_back(Hand.PureHand.back(), Hand.PureHand.size() - 1);
+    }
+
+    std::vector<FTile> PureHandTiles;
+    std::vector<HighlightType> PureHandHighlight;
+    for (const auto& [Tile, Idx] : SortedPureHand) {
+        PureHandTiles.emplace_back(Tile);
+        if (Highlight) {
+            PureHandHighlight.emplace_back(Highlight->PureHand[Idx]);
+        }
+    }
+
+    const auto PureHandPositions =
+        TileTableWindow::Update({{.Tiles = std::move(PureHandTiles),
+                                  .Orientations{Hand.PureHand.size(), TileOrientation::Normal},
+                                  .Highlight = std::move(PureHandHighlight)}});
     TilePositions.clear();
     for (std::size_t i = 0; i < PureHandPositions.size(); ++i) {
         TilePositions.emplace_back(TileEntry{
             .y = PureHandPositions[i].first + Dimensions.y,
             .x = PureHandPositions[i].second + Dimensions.x,
             .ExposureIdx = -1,
-            .TileIdx = i,
+            .TileIdx = SortedPureHand[i].second,
         });
     }
 
@@ -667,6 +699,70 @@ void HandWindow::Update(const FHand& Hand, const std::optional<HandHighlightInfo
         CurX = NextX;
     }
     DrawAndHighlightTiles(Window, Tiles);
+}
+
+static CursesRect GetCallLabelRect(const CursesRect& HandRect, const CursesRect& DiscardRect,
+                                   int32 DisplayPosition, int Width = 6) {
+
+    int Y = 0;
+    if (DisplayPosition == 1 || DisplayPosition == 3) {
+        Y = LINES / 2;
+    } else if (DisplayPosition == 0) {
+        Y = (DiscardRect.y + DiscardRect.height + HandRect.y) / 2;
+    } else if (DisplayPosition == 2) {
+        Y = (HandRect.y + HandRect.height + DiscardRect.y) / 2;
+    }
+
+    int X = 0;
+    if (DisplayPosition == 0 || DisplayPosition == 2) {
+        X = COLS / 2;
+    } else if (DisplayPosition == 1) {
+        X = (DiscardRect.x + DiscardRect.width + HandRect.x) / 2;
+    } else {
+        X = (HandRect.x + HandRect.width + DiscardRect.x) / 2;
+    }
+
+    return {
+        .height = 1,
+        .width = Width,
+        .y = Y,
+        .x = X - Width / 2,
+    };
+}
+
+CallLabel::CallLabel(int32 SelfDisplayPosition, const CursesRect& HandRect,
+                     const CursesRect& DiscardRect)
+    : CursesWindow(GetCallLabelRect(HandRect, DiscardRect, SelfDisplayPosition)) {}
+
+CallLabel::~CallLabel() = default;
+
+void CallLabel::Update(CallType Type) {
+    werase(Window);
+    if (Type == CallType::None) {
+        return;
+    }
+
+    static const std::map<CallType, std::string_view> CallShortNames{{
+        {CallType::Chow, "Chow"},
+        {CallType::Pung, "Pung"},
+        {CallType::OpenKong, "Kong"},
+        {CallType::Quint, "Quint"},
+        {CallType::Sextet, "Sextet"},
+        {CallType::Ron, "Ron"},
+        {CallType::Tsumo, "Tsumo"},
+        {CallType::SemiOpenKong, "Kong"},
+        {CallType::ConcealedKong, "Kong"},
+        {CallType::Flower, "Flower"},
+        {CallType::Riichi, "Riichi"},
+        {CallType::JokerExchange, "Joker"},
+        {CallType::DeclareNoGame, "NoGame"},
+        {CallType::DeadHand, "Dead"},
+    }};
+    assert(CallShortNames.count(Type));
+
+    const auto Name = CallShortNames.at(Type);
+    const int X = (Dimensions.width - Name.size()) / 2;
+    mvwaddnstr(Window, 0, X, Name.data(), Name.size());
 }
 
 static CursesRect ComputeCenterRect(const CursesRect& ParentRect, int Height, int Width) {
@@ -722,24 +818,40 @@ static std::string GetGameStateText(const FGameInfo& GameInfo, const CenterSquar
 }
 
 static void DrawPlayerScore(WINDOW* Window, const CursesRect& Dimensions, int32 DisplayPosition,
-                            int32 Seat, int32 Score, const CenterSquareOptions& Options) {
-    std::string Out;
-    if (Seat == 0) {
-        Out = "E";
-    } else if (Seat == 1) {
-        Out = "S";
-    } else if (Seat == 2) {
-        Out = "W";
-    } else if (Seat == 3) {
-        Out = "N";
+                            int32 Seat, int32 Score, const CenterSquareOptions& Options,
+                            bool bIsActive) {
+    std::vector<chtype> Out;
+    if (bIsActive) {
+        if (DisplayPosition == 0) {
+            Out.emplace_back(ACS_DARROW);
+        } else if (DisplayPosition == 1) {
+            Out.emplace_back(ACS_RARROW);
+        } else if (DisplayPosition == 2) {
+            Out.emplace_back(ACS_UARROW);
+        } else {
+            Out.emplace_back(ACS_LARROW);
+        }
+        Out.emplace_back(' ');
     }
 
-    Out += ' ';
-    Out += std::to_string(Score / Options.ScoreResolution);
+    if (Seat == 0) {
+        Out.emplace_back('E');
+    } else if (Seat == 1) {
+        Out.emplace_back('S');
+    } else if (Seat == 2) {
+        Out.emplace_back('W');
+    } else if (Seat == 3) {
+        Out.emplace_back('N');
+    }
+
+    Out.emplace_back(' ');
+    const auto ScoreStr = std::to_string(Score / Options.ScoreResolution);
+    Out.insert(Out.end(), ScoreStr.begin(), ScoreStr.end());
 
     if (DisplayPosition == 0 || DisplayPosition == 2) {
         const int X = (Dimensions.width - Out.size()) / 2;
-        mvwaddstr(Window, DisplayPosition == 0 ? Dimensions.height - 2 : 1, X, Out.c_str());
+        mvwaddchnstr(Window, DisplayPosition == 0 ? Dimensions.height - 2 : 1, X, Out.data(),
+                     Out.size());
     } else {
         const int Y = (Dimensions.height - Out.size()) / 2;
         const int X = DisplayPosition == 1 ? Dimensions.width - 2 : 1;
@@ -749,7 +861,7 @@ static void DrawPlayerScore(WINDOW* Window, const CursesRect& Dimensions, int32 
     }
 }
 
-void CenterSquare::Update(const FGameInfo& GameInfo) {
+void CenterSquare::Update(const FGameInfo& GameInfo, int32 NextDiscardPlayer) {
     werase(Window);
     box(Window, 0, 0);
 
@@ -803,14 +915,15 @@ void CenterSquare::Update(const FGameInfo& GameInfo) {
         const int32 DisplayPosition = Parent.PlayerDisplayPositions[i];
         if (DisplayPosition != -1) {
             DrawPlayerScore(Window, Dimensions, DisplayPosition, GameInfo.CommonData.PlayerSeats[i],
-                            GameInfo.PlayerPersistentStates[i].Score, Options);
+                            GameInfo.PlayerPersistentStates[i].Score, Options,
+                            NextDiscardPlayer == static_cast<int32>(i));
         }
     }
 }
 
 GameScreen::GameScreen(CursesApplication& InApp, MahjongClientSystem& InSystem,
-                       std::size_t NumPlayers)
-    : App(InApp), System(InSystem) {
+                       MahjongGameView& InGameView, std::size_t NumPlayers)
+    : App(InApp), System(InSystem), GameView(InGameView) {
     Dimensions = {LINES, COLS, 0, 0};
     Square = std::make_shared<CenterSquare>(*this, CenterSquareOptions{
                                                        .Height = 13,
@@ -821,36 +934,51 @@ GameScreen::GameScreen(CursesApplication& InApp, MahjongClientSystem& InSystem,
 
     Discards.resize(NumPlayers);
     Hands.resize(NumPlayers);
+    CallLabels.resize(NumPlayers);
+    PlayerLastCalls.resize(NumPlayers);
     for (std::size_t i = 0; i < NumPlayers; ++i) {
         Discards[i] = std::make_shared<DiscardsWindow>(*this, 6, 4, 1, i);
         App.AddChild(Discards[i]);
         Hands[i] = std::make_shared<HandWindow>(*this, 18, 4, i);
         App.AddChild(Hands[i]);
+        CallLabels[i] = std::make_shared<CallLabel>(
+            static_cast<int32>(i), Hands[i]->GetDimensions(), Discards[i]->GetDimensions());
+        App.AddChild(CallLabels[i]);
     }
 }
 
 GameScreen::~GameScreen() = default;
 
+const FHand& GameScreen::GetHand(int32 Player) const {
+    if (Player == -1) {
+        return GameView.GameInfo.PlayerStates[System.SelfPlayerIdx].Hand;
+    } else {
+        return GameView.GameInfo.PlayerStates[Player].Hand;
+    }
+}
+
 const CursesRect& GameScreen::GetCenterSquareDimensions() const {
     return Square->GetDimensions();
 }
 
-void GameScreen::SetGameInfo(const FGameInfo& InGameInfo) {
-    GameInfo = InGameInfo;
-
+void GameScreen::UpdatePlayerDisplayPositions() {
     // Update player display positions
-    const int32 ReferenceSeat = GameInfo.CommonData.PlayerSeats[System.SelfPlayerIdx];
-    const int32 NumPlayers = static_cast<int32>(GameInfo.CommonData.PlayerSeats.size());
+    const int32 ReferenceSeat = GameView.GameInfo.CommonData.PlayerSeats[System.SelfPlayerIdx];
+    const int32 NumPlayers = static_cast<int32>(GameView.GameInfo.CommonData.PlayerSeats.size());
     PlayerDisplayPositions.resize(NumPlayers);
     for (std::size_t i = 0; i < PlayerDisplayPositions.size(); ++i) {
         PlayerDisplayPositions[i] =
-            (static_cast<int32>(GameInfo.CommonData.PlayerSeats[i]) - ReferenceSeat + NumPlayers) %
+            (static_cast<int32>(GameView.GameInfo.CommonData.PlayerSeats[i]) - ReferenceSeat +
+             NumPlayers) %
             NumPlayers;
     }
 }
 
 void GameScreen::Update() {
-    Square->Update(GameInfo);
+    UpdatePlayerDisplayPositions();
+
+    const auto& GameInfo = GameView.GameInfo;
+    Square->Update(GameInfo, GameView.NextDiscardPlayer);
 
     std::vector<HandHighlightInfo> HighlightInfo;
     if (EventSelector) {
@@ -860,12 +988,34 @@ void GameScreen::Update() {
     for (std::size_t i = 0; i < PlayerDisplayPositions.size(); ++i) {
         const int32 DisplayPosition = PlayerDisplayPositions[i];
         if (DisplayPosition != -1) {
-            Discards[DisplayPosition]->Update(GameInfo.PlayerStates[i].Discards);
+            Discards[DisplayPosition]->Update(GameInfo.PlayerStates[i].Discards,
+                                              LastDiscardPlayer == static_cast<int32>(i),
+                                              bLastDiscardWasPicked);
+
+            bool bWasLastPick = false;
+            if (!GameView.Transcript.empty() &&
+                GameView.Transcript.back().Player == static_cast<int32>(i)) {
+                const auto& LastEvent = GameView.Transcript.back();
+                if (LastEvent.Type == TranscriptEventType::Pick) {
+                    bWasLastPick = true;
+                }
+                if (LastEvent.Type == TranscriptEventType::Call &&
+                    LastEvent.Data[0] == static_cast<int32>(CallType::Riichi)) {
+                    bWasLastPick = true;
+                }
+            }
             if (static_cast<std::size_t>(DisplayPosition) < HighlightInfo.size()) {
-                Hands[DisplayPosition]->Update(GameInfo.PlayerStates[i].Hand,
+                Hands[DisplayPosition]->Update(GameInfo.PlayerStates[i].Hand, bWasLastPick,
                                                HighlightInfo[DisplayPosition]);
             } else {
-                Hands[DisplayPosition]->Update(GameInfo.PlayerStates[i].Hand);
+                Hands[DisplayPosition]->Update(GameInfo.PlayerStates[i].Hand, bWasLastPick);
+            }
+
+            const auto& [Call, Time] = PlayerLastCalls[i];
+            if (Time + CallDisplayDuration >= std::chrono::system_clock::now()) {
+                CallLabels[DisplayPosition]->Update(Call);
+            } else {
+                CallLabels[DisplayPosition]->Update(CallType::None);
             }
         }
     }
@@ -887,7 +1037,7 @@ static CursesRect GetMenuRect(int Y, int X, const std::vector<std::vector<chtype
 
 std::vector<chtype> GameScreen::GetCallEventName(const FTranscriptEvent& Event) const {
     assert(Event.Type == TranscriptEventType::Call);
-    const auto& Hand = GameInfo.PlayerStates[System.SelfPlayerIdx].Hand;
+    const auto& Hand = GetHand();
     const auto Type = static_cast<CallType>(Event.Data[0]);
     switch (Type) {
     case CallType::SemiOpenKong: {
@@ -923,19 +1073,21 @@ std::vector<chtype> GameScreen::GetCallEventName(const FTranscriptEvent& Event) 
 }
 
 void GameScreen::StartCall(bool bStartDiscardIfCancelled) {
+    Update();
+
     auto& Player = dynamic_cast<CommonMahjongPlayer&>(*System.Player);
     AllowedCalls = Player.GetAllowedCalls();
 
     auto OnCancel = [this, bStartDiscardIfCancelled] {
-        Menu.reset();
         if (bStartDiscardIfCancelled) {
             StartDiscard();
         } else {
-            System.Client->SendInput(FTranscriptEvent{
+            auto* Client = System.Client.get();
+            CancelInteractive();
+            Client->SendInput(FTranscriptEvent{
                 .Type = TranscriptEventType::Pass,
                 .Player = System.SelfPlayerIdx,
             });
-            CancelInteractive();
         }
     };
     if (AllowedCalls.empty()) {
@@ -980,15 +1132,19 @@ void GameScreen::StartCall(bool bStartDiscardIfCancelled) {
             EventSelector = std::make_shared<EventSelectionManager>(
                 *this, AllowedCalls[Item].second,
                 [this](FTranscriptEvent Event) {
-                    System.Client->SendInput(Event);
+                    auto* Client = System.Client.get();
                     CancelInteractive();
+                    Client->SendInput(Event);
                 },
                 [this] {
                     // Reactivate the menu
                     EventSelector.reset();
                 },
                 false, true, /*isMultiple*/ AllowedCalls[Item].first != CallType::Chow);
-            App.AddDialog(EventSelector);
+            EventSelector->Initialize();
+            if (EventSelector) {
+                App.AddDialog(EventSelector);
+            }
         },
         std::move(OnCancel));
     App.AddChild(Menu);
@@ -996,35 +1152,48 @@ void GameScreen::StartCall(bool bStartDiscardIfCancelled) {
 }
 
 void GameScreen::StartDiscard() {
-    auto Hand = GameInfo.PlayerStates[System.SelfPlayerIdx].Hand;
-    SortHand(Hand);
+    const auto& Hand = GetHand();
 
-    AllowedEvents Discards{
-        .bForceSelectLastPickedTile = GameInfo.PlayerStates[System.SelfPlayerIdx].bRiichi,
-    };
+    const auto& LastEvent = GameView.Transcript.back();
+    const bool bWasJustRiichi = LastEvent.Type == TranscriptEventType::Call &&
+                                LastEvent.Player == System.SelfPlayerIdx &&
+                                LastEvent.Data[0] == static_cast<int32>(CallType::Riichi);
+    const bool bRiichi =
+        GameView.GameInfo.PlayerStates[System.SelfPlayerIdx].bRiichi && !bWasJustRiichi;
+    AllowedEvents Discards{.bForceSelectLastPickedTile = bRiichi};
     auto& Player = dynamic_cast<CommonMahjongPlayer&>(*System.Player);
-    const auto HandleTile = [this, &Player, &Discards](const FTile& Tile) {
-        if (Player.ValidateDiscards(System.SelfPlayerIdx, {Tile})) {
-            Discards.Calls.emplace_back(AllowedEvent{.Event = {.Type = TranscriptEventType::Discard,
-                                                               .Player = System.SelfPlayerIdx,
-                                                               .Tiles = {Tile}}});
+    const auto HandleTile = [this, &Player, &Discards](const FTile& Tile, bool bIsLastPicked) {
+        for (const auto Orien : {TileOrientation::Normal, TileOrientation::Sideways}) {
+            if (Player.ValidateDiscards(System.SelfPlayerIdx, {Tile}, {Orien}, bIsLastPicked) !=
+                Penalty{PenaltyType::Disallowed}) {
+                Discards.Calls.emplace_back(
+                    AllowedEvent{.Event = {.Type = TranscriptEventType::Discard,
+                                           .Player = System.SelfPlayerIdx,
+                                           .Tiles = {Tile},
+                                           .Data = {static_cast<int32>(Orien)}}});
+                return;
+            }
         }
     };
-    if (GameInfo.PlayerStates[System.SelfPlayerIdx].bRiichi) {
-        HandleTile(Player.GetLastPickedTiles().back());
+    if (bRiichi) {
+        HandleTile(Player.GetLastPickedTiles().back(), true);
     } else {
+        std::set<FTile, TileComparatorSuitRank> TileSet;
         for (std::size_t i = 0; i < Hand.PureHand.size(); ++i) {
-            if (i == 0 || !IsSameSuitRank(Hand.PureHand[i], Hand.PureHand[i - 1])) {
-                HandleTile(Hand.PureHand[i]);
+            if (TileSet.count(Hand.PureHand[i])) {
+                continue;
             }
+            TileSet.emplace(Hand.PureHand[i]);
+            HandleTile(Hand.PureHand[i], i == Hand.PureHand.size() - 1);
         }
     }
 
     EventSelector = std::make_shared<EventSelectionManager>(
         *this, Discards,
         [this](FTranscriptEvent Event) {
-            System.Client->SendInput(Event);
+            auto* Client = System.Client.get();
             CancelInteractive();
+            Client->SendInput(Event);
         },
         [this] {
             if (AllowedCalls.empty()) {
@@ -1032,9 +1201,13 @@ void GameScreen::StartDiscard() {
                 return;
             }
             EventSelector.reset();
-            StartCall(true);
         },
         false, false, false);
+    EventSelector->Initialize();
+
+    if (EventSelector) {
+        App.AddDialog(EventSelector);
+    }
 }
 
 void GameScreen::CancelInteractive() {
@@ -1042,9 +1215,37 @@ void GameScreen::CancelInteractive() {
     EventSelector.reset();
 }
 
-void GameScreen::ProcessEvent(const FTranscriptEvent& Event) {}
+void GameScreen::ProcessEvent(const FTranscriptEvent& Event) {
+    switch (Event.Type) {
+    case TranscriptEventType::Discard: {
+        LastDiscardPlayer = Event.Player;
+        bLastDiscardWasPicked = Event.bIsLastPickedTile;
+        break;
+    }
+    case TranscriptEventType::Call: {
+        PlayerLastCalls[Event.Player] = {
+            static_cast<CallType>(Event.Data[0]),
+            std::chrono::system_clock::now(),
+        };
+        break;
+    }
+    case TranscriptEventType::GameStart: {
+        LastDiscardPlayer = -1;
+        bLastDiscardWasPicked = false;
+        for (auto& [Type, Time] : PlayerLastCalls) {
+            Type = CallType::None;
+        }
+        break;
+    }
+    default: {
+        break;
+    }
+    }
+    Update();
+}
 
 void GameScreen::ProcessCommand(Command Cmd) {
+    SPDLOG_INFO("Player {} frontend command {}", System.SelfPlayerIdx, static_cast<int32>(Cmd));
     switch (Cmd) {
     case Command::ReadyForCall: {
         StartCall();
@@ -1277,15 +1478,20 @@ EventSelectionManager::EventSelectionManager(GameScreen& InParent, AllowedEvents
                                              bool InAutoCompleteInitial, bool InIsMultiple)
     : Parent(InParent), SelectionRule(std::move(InSelectionRule)), bAutoComplete(InAutoComplete),
       bAutoCompleteOnInitial(InAutoCompleteInitial), bIsMultiple(InIsMultiple),
-      OnComplete(std::move(InOnComplete)), OnCancel(std::move(InOnCancel)) {
+      OnComplete(std::move(InOnComplete)), OnCancel(std::move(InOnCancel)) {}
 
+void EventSelectionManager::Initialize() {
     UpdateSelectableTiles();
     if (CheckCompleteSelection(true)) {
         return;
     }
 
     assert(!SelectableTiles.empty());
-    CurrentActive = *SelectableTiles.begin();
+    if (SelectionRule.Calls.front().Event.Type == TranscriptEventType::Discard) {
+        CurrentActive = *SelectableTiles.rbegin();
+    } else {
+        CurrentActive = *SelectableTiles.begin();
+    }
     if (std::find(CurrentSelectedTiles.begin(), CurrentSelectedTiles.end(), CurrentActive) !=
         CurrentSelectedTiles.end()) {
         MoveCursor(GetDefaultDirectionKey(CurrentActive.HandIdx), false);
@@ -1404,7 +1610,7 @@ static bool IsCompatible(const std::vector<FTile>& SortedTarget,
 
 std::vector<FTile> EventSelectionManager::GetSelectedTiles() const {
     std::vector<FTile> SelectedTiles;
-    const auto& Hand = Parent.GameInfo.PlayerStates[Parent.System.SelfPlayerIdx].Hand;
+    const auto& Hand = Parent.GetHand();
     for (const auto& Tile : CurrentSelectedTiles) {
         SelectedTiles.emplace_back(Hand.PureHand[Tile.TileIdx]);
     }
@@ -1458,6 +1664,11 @@ static std::vector<FTile> TryAutoAssign(const std::vector<FTile>& Target,
 
 void EventSelectionManager::UpdateSelectableTiles() {
     assert(!SelectionRule.Calls.empty());
+    if (SelectionRule.Calls[0].Event.Type != TranscriptEventType::Call) {
+        UpdateSelectableTilesByCandidates();
+        return;
+    }
+
     const auto Type = static_cast<CallType>(SelectionRule.Calls[0].Event.Data[0]);
     if (Type == CallType::JokerExchange) {
         UpdateSelectableTilesJokerExchange();
@@ -1467,6 +1678,7 @@ void EventSelectionManager::UpdateSelectableTiles() {
 }
 
 void EventSelectionManager::UpdateSelectableTilesByCandidates() {
+    const auto& Hand = Parent.GetHand();
     if (SortedCandidates.empty()) {
         SortedCandidates.reserve(SelectionRule.Calls.size());
         for (const auto& Candidate : SelectionRule.Calls) {
@@ -1482,9 +1694,7 @@ void EventSelectionManager::UpdateSelectableTilesByCandidates() {
             CurrentSelectedTiles.emplace_back(TileIndex{
                 .HandIdx = 0,
                 .ExposureIdx = -1,
-                .TileIdx =
-                    Parent.GameInfo.PlayerStates[Parent.System.SelfPlayerIdx].Hand.PureHand.size() -
-                    1,
+                .TileIdx = Hand.PureHand.size() - 1,
             });
             bPartlyFixed = true;
         }
@@ -1492,8 +1702,6 @@ void EventSelectionManager::UpdateSelectableTilesByCandidates() {
 
     auto SortedSelectedTiles = GetSelectedTiles();
     std::sort(SortedSelectedTiles.begin(), SortedSelectedTiles.end());
-
-    const auto& Hand = Parent.GameInfo.PlayerStates[Parent.System.SelfPlayerIdx].Hand;
 
     SelectableTiles.clear();
     const auto Tiles = Parent.Hands[0]->GetTilePositions();
@@ -1541,7 +1749,7 @@ void EventSelectionManager::UpdateSelectableTilesJokerExchange() {
         }
 
         std::vector<std::pair<TileEntry, TileEntry>> JokerExchangePairs;
-        const auto& Hand = Parent.GameInfo.PlayerStates[Parent.System.SelfPlayerIdx].Hand.PureHand;
+        const auto& Hand = Parent.GetHand().PureHand;
         for (const auto& [Event, CalledTileIndex] : SelectionRule.Calls) {
             const int32 PlayerIdx = Event.Data[1];
             const int32 ExposureIdx = Event.Data[2];
@@ -1656,7 +1864,7 @@ bool EventSelectionManager::CheckCompleteSelection(bool bIsInit) {
             }
         }
 
-        const auto& Hand = Parent.GameInfo.PlayerStates[Parent.System.SelfPlayerIdx].Hand;
+        const auto& Hand = Parent.GetHand();
 
         assert(SortedCandidates.empty() || !FilteredCandidateIndices.empty());
         if (FilteredCandidateIndices.size() == 1 && ShouldAutoComplete) {
@@ -1679,7 +1887,7 @@ std::vector<HandHighlightInfo> EventSelectionManager::GetHighlightInfo() const {
         return GetHighlightInfoJokerExchange();
     }
 
-    const auto& Hand = Parent.GameInfo.PlayerStates[Parent.System.SelfPlayerIdx].Hand;
+    const auto& Hand = Parent.GetHand();
     std::vector<HighlightType> Out(Hand.PureHand.size(), HighlightType::Disabled);
     for (const auto& Tile : SelectableTiles) {
         Out[Tile.TileIdx] = HighlightType::Normal;
@@ -1706,7 +1914,7 @@ static void SetHighlight(std::vector<HandHighlightInfo>& Out,
 std::vector<HandHighlightInfo> EventSelectionManager::GetHighlightInfoJokerExchange() const {
     std::vector<HandHighlightInfo> Out(4);
     for (std::size_t i = 0; i < Parent.PlayerDisplayPositions.size(); ++i) {
-        const auto& Hand = Parent.GameInfo.PlayerStates[i].Hand;
+        const auto& Hand = Parent.GetHand(i);
         auto& OutExposures = Out[Parent.PlayerDisplayPositions[i]].Exposures;
         OutExposures.resize(Hand.Exposures.size());
         for (std::size_t j = 0; j < Hand.Exposures.size(); ++j) {
@@ -1715,9 +1923,7 @@ std::vector<HandHighlightInfo> EventSelectionManager::GetHighlightInfoJokerExcha
             Highlights.resize(Exposure.Tiles.size(), HighlightType::Disabled);
         }
     }
-    Out[0].PureHand.resize(
-        Parent.GameInfo.PlayerStates[Parent.System.SelfPlayerIdx].Hand.PureHand.size(),
-        HighlightType::Disabled);
+    Out[0].PureHand.resize(Parent.GetHand().PureHand.size(), HighlightType::Disabled);
     for (const auto& Tile : SelectableTiles) {
         SetHighlight(Out, Tile, HighlightType::Normal);
     }
@@ -1767,8 +1973,7 @@ static std::vector<FTranscriptEvent> GetCallCandidates(const AllowedEvents& Allo
 void EventSelectionManager::CompleteSelection(std::vector<FTile> Tiles) {
     const bool bIsLastPickedTile =
         !CurrentSelectedTiles.empty() &&
-        CurrentSelectedTiles.back().TileIdx ==
-            Parent.GameInfo.PlayerStates[Parent.System.SelfPlayerIdx].Hand.PureHand.size() - 1;
+        CurrentSelectedTiles.back().TileIdx == Parent.GetHand().PureHand.size() - 1;
 
     auto CallCandidates = GetCallCandidates(SelectionRule, Tiles, bIsLastPickedTile);
     assert(!CallCandidates.empty());
@@ -1790,11 +1995,12 @@ void EventSelectionManager::CompleteSelection(std::vector<FTile> Tiles) {
             OnComplete(std::move(Candidates[Item]));
         },
         [this] {
+            auto* That = this;
             Menu.reset();
-            if (bFullyFixed) {
-                OnCancel();
+            if (That->bFullyFixed) {
+                That->OnCancel();
             } else {
-                CurrentSelectedTiles.pop_back();
+                That->CurrentSelectedTiles.pop_back();
             }
         });
     Parent.App.AddChild(Menu);
@@ -1807,8 +2013,7 @@ void EventSelectionManager::CompleteSelectionJokerExchange() {
         CurrentSelectedTiles[0].HandIdx == 0 ? CurrentSelectedTiles[0] : CurrentSelectedTiles[1];
     const auto OtherTileIdx =
         CurrentSelectedTiles[0].HandIdx == 0 ? CurrentSelectedTiles[1] : CurrentSelectedTiles[0];
-    const auto SelfTile = Parent.GameInfo.PlayerStates[Parent.System.SelfPlayerIdx]
-                              .Hand.PureHand[SelfTileIdx.TileIdx];
+    const auto SelfTile = Parent.GetHand().PureHand[SelfTileIdx.TileIdx];
     for (const auto& [Event, _] : SelectionRule.Calls) {
         const int32 PlayerIdx = Event.Data[1];
         const int32 ExposureIdx = Event.Data[2];

@@ -25,12 +25,12 @@ public:
     explicit CommonMahjong(CommonMahjongMatch& Parent, FGameInfo InitGameInfo);
     virtual ~CommonMahjong() override;
 
+    virtual void OnGameStart();
     virtual void OnCharlestonEnd();
 
 protected:
     virtual bool ProcessInput(int32 Player, const FTranscriptEvent& Event);
 
-    virtual void OnGameStart();
     virtual int32 GetStartingHandSize(int32 Player) const;
 
     virtual int32 GetPickNumTiles() const {
@@ -62,10 +62,9 @@ protected:
 
     void ApplyEvent(FTranscriptEvent ActualEvent,
                     std::optional<FTranscriptEvent> FilteredEvent = {}, bool bApplyScore = false);
-    void GameEnd(const FTranscriptEvent& Event);
 
     CommonMahjongMatch& Parent;
-    std::unique_ptr<Charleston> Charleston;
+    std::unique_ptr<Charleston> CharlestonManager;
 
     std::vector<FTile> WallData;
 

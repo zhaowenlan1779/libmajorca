@@ -102,6 +102,7 @@ struct RiichiWinOptions {
     bool bAllowYakumanCombination = true;
     bool bAllowDoubleYakuman = true;
     bool bCountDoubleWindPairs = true;
+    bool bPinHuTsumoFix20 = true;
 
     int32 TotalNumAkas = 3;
     int32 AllAkaBonus = 0;

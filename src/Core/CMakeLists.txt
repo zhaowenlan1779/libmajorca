@@ -1,4 +1,4 @@
-add_library(majorca SHARED
+add_library(majorca STATIC
     Calls/Call.cpp
     Calls/Call.h
     Calls/ConcealedKong.cpp
@@ -58,3 +58,5 @@ add_library(majorca SHARED
     WinMatcher/WinMatcher.cpp
     WinMatcher/WinMatcher.h
 )
+target_compile_definitions(majorca PRIVATE -DSPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_DEBUG)
+target_link_libraries(majorca PRIVATE spdlog::spdlog)

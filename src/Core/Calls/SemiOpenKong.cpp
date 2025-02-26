@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include "Core/Calls/SemiOpenKong.h"
+#include "Core/CommonMahjongCommon.h"
 
 SemiOpenKong::SemiOpenKong(MahjongGameView& Parent, const SemiOpenKongOptions& InOptions)
     : MahjongCall(Parent), Options(InOptions) {}
@@ -153,7 +154,7 @@ void SemiOpenKong::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Even
     SetNextPick(Event.Player, 1, true);
 }
 
-void SemiOpenKong::OnEvent(const FTranscriptEvent& Event) {
+void SemiOpenKong::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
     const int32 ExposureIdx = Event.Data[1];
     auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
     auto& Exposure = Hand.Exposures[ExposureIdx];
@@ -169,7 +170,7 @@ void SemiOpenKong::OnEvent(const FTranscriptEvent& Event) {
     Exposure.Type = ExposureType::SemiOpenKong;
     Exposure.Tiles.emplace_back(AssignedTile);
     Exposure.OriginalTiles.emplace_back(Tile);
-    RemoveTileFromUnknownPureHand(Hand, Tile);
+    Parent.RemoveTileFromUnknownPureHand(SelfPlayerIdx, Event.Player, Tile);
 
     SetNextPick(Event.Player, 1, true);
 }

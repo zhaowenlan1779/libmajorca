@@ -15,7 +15,7 @@ bool ExposureCall::CheckCall(int32 Player, const FHand& SortedHand) const {
         return false;
     }
     const auto Tiles = GetTilesToCall();
-    if (Tiles.empty()) {
+    if (Tiles.empty() || Parent.Transcript.back().Player == Player) {
         return false;
     }
     return !FindCalls(SortedHand, Tiles.back(), GetExposureType(), Parent.AllTiles()).empty();
@@ -26,7 +26,7 @@ AllowedEvents ExposureCall::GetAllowedEvents(int32 Player, const FHand& SortedHa
         return {};
     }
     const auto Tiles = GetTilesToCall();
-    if (Tiles.empty()) {
+    if (Tiles.empty() || Parent.Transcript.back().Player == Player) {
         return {};
     }
     return ToAllowedEvents(
@@ -111,9 +111,12 @@ void ExposureCall::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Even
         }
     }
     ApplyEvent(Game, Event);
+
+    Parent.NextPickPlayer = -1;
+    Parent.NextDiscardPlayer = Event.Player;
 }
 
-void ExposureCall::OnEvent(const FTranscriptEvent& Event) {
+void ExposureCall::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
     const auto CalledTile = GetTilesToCall().back();
 
     auto& Discards = Parent.GameInfo.PlayerStates[Parent.Transcript.back().Player].Discards;
@@ -128,8 +131,11 @@ void ExposureCall::OnEvent(const FTranscriptEvent& Event) {
         if (EraseSingle(AdditionalTiles, Tile)) {
             continue;
         }
-        RemoveTileFromUnknownPureHand(Hand, Tile);
+        Parent.RemoveTileFromUnknownPureHand(SelfPlayerIdx, Event.Player, Tile);
     }
+
+    Parent.NextPickPlayer = -1;
+    Parent.NextDiscardPlayer = Event.Player;
 }
 
 AllowedEvents ToAllowedEvents(CallType Type, int32 Player, std::vector<AllowedCall> AllowedCalls,

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <memory>
+#include <queue>
 #include "Core/MahjongRule.h"
 
 class DummyClient;
@@ -13,12 +14,16 @@ public:
     explicit DummyServer(MahjongServerSystem& System);
     virtual ~DummyServer() override;
 
-    void SetClient(int32 Player, std::shared_ptr<DummyClient> Client);
+    void SetClient(int32 Player, DummyClient* Client);
     virtual void SendEvent(int32 Player, const FTranscriptEvent& Event) override;
 
 private:
+    void ProcessPendingInputs();
+
     MahjongServerSystem& System;
-    std::vector<std::shared_ptr<DummyClient>> Clients;
+    std::vector<DummyClient*> Clients;
+    std::queue<FTranscriptEvent> PendingInputs;
+    bool bIsProcessingInput = false;
 
     friend class DummyClient;
 };

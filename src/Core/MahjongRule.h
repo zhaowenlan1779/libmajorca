@@ -183,6 +183,10 @@ constexpr bool IsConcealed(TileOrientation Orientation) {
            Orientation == TileOrientation::SidewaysConcealed;
 }
 
+constexpr bool IsValid(TileOrientation Orientation) {
+    return static_cast<uint8>(Orientation) <= static_cast<uint8>(TileOrientation::Taken);
+}
+
 struct FDiscards {
     std::vector<FTile> Tiles;
     std::vector<TileOrientation> TileOrientations;
@@ -337,6 +341,7 @@ public:
         ReadyForDiscard,
         ReadyForCall,
         ReadyForWallGameDeclaration,
+        ReadyForOyaOption,
         CancelReady,
     };
     virtual void ProcessCommand(Command Command) = 0;
@@ -370,39 +375,6 @@ struct MahjongClientSystem {
     int32 SelfPlayerIdx = -1;
 };
 
-struct MahjongGameView {
-    FGameInfo GameInfo;
-    std::vector<FTranscriptEvent> Transcript;
-    int32 NextPickPlayer = -1;
-    int32 NextDiscardPlayer = -1;
-    int32 NextPickNumTiles = -1;
-    bool bNextPickFromBack = false;
-
-    int32 GetNumRemainingTiles() const {
-        return GameInfo.GetNumRemainingTiles();
-    }
-
-    std::vector<FTile> GetLastPickedTiles() const {
-        if (Transcript.empty()) {
-            return {};
-        }
-        const auto& Event = Transcript.back();
-        if (Event.Type != TranscriptEventType::Pick) {
-            return {};
-        }
-        return Event.Tiles;
-    }
-
-    void RecordEventAndScore(FTranscriptEvent Event);
-
-    virtual ~MahjongGameView();
-
-    virtual int32 GetStartingPlayer() const;
-    virtual int32 GetNextPlayer(int32 Player) const;
-
-    virtual const std::vector<FTile>& AllTiles() const = 0;
-};
-
 enum class CallOrdering {
     BeforeDiscard, // Cannot call after a discard
     NoOrdering,    // Earlier call first
@@ -410,17 +382,3 @@ enum class CallOrdering {
     NearestSeatFirst,
     AllowSimultaneous,
 };
-
-inline void RemoveTileFromUnknownPureHand(FHand& Hand, const FTile& Tile) {
-    if (IsTransparent(Tile.Type)) {
-        EraseSingle(Hand.PureHand, Tile);
-    } else {
-        // Remove one single unknown tile
-        for (std::size_t i = 0; i < Hand.PureHand.size(); ++i) {
-            if (Hand.PureHand[i].Rank == 0) {
-                Hand.PureHand.erase(Hand.PureHand.begin() + i);
-                break;
-            }
-        }
-    }
-}

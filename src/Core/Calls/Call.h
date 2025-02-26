@@ -10,6 +10,7 @@
 #include "Core/SearchCombination.h"
 
 class CommonMahjong;
+struct MahjongGameView;
 struct WinningCombination;
 
 struct AllowedEvent {
@@ -39,7 +40,7 @@ public:
     virtual void ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) = 0;
 
     // Called on the client
-    virtual void OnEvent(const FTranscriptEvent& Event) {}
+    virtual void OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {}
 
 protected:
     // Helper functions

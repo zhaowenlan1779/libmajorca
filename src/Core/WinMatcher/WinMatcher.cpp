@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <map>
 #include "Core/CommonMahjong.h"
+#include "Core/CommonMahjongCommon.h"
 #include "Core/SearchCombination.h"
 #include "Core/WinMatcher/WinMatcher.h"
 
@@ -90,4 +91,10 @@ int32 WinMatcher::GetLastEventIndex() const {
         --Idx;
     }
     return Idx;
+}
+
+std::vector<int32> WinMatcher::GetWallGameScoreChanges(
+    std::vector<int32> TenPaiDeclarations) const {
+
+    return std::vector<int32>(Parent.GameInfo.PlayerStates.size(), 0);
 }

@@ -16,7 +16,8 @@ struct CommonMahjongOptions {
     bool bChonboResultsInDisqualification = true;
     int32 NumDisqualifiedPlayersToEndGame = 1;
 
-    int32 StartScore = 25000;
+    std::size_t NumPlayers = 4;
+    std::vector<int32> StartScore{25000, 25000, 25000, 25000};
     int32 ScoreResolution = 100;
     int32 RegularNumSets = 2;
     int32 MaxNumSets = 3;
@@ -109,9 +110,10 @@ public:
     explicit CommonMahjongMatch(MahjongServerSystem& System, CommonMahjongOptions Options);
     virtual ~CommonMahjongMatch() override;
 
-    virtual void OnGameEnd();
+    virtual void OnGameEnd(FTranscriptEvent Event);
 
 protected:
+    virtual void StartMatch() override;
     virtual bool ProcessInput(int32 Player, const FTranscriptEvent& Event) override;
 
     virtual bool HandleOyaOption(const FTranscriptEvent& Event);
@@ -135,7 +137,7 @@ protected:
 
     virtual void ProcessGameEnd(OyaRepeat Repeat);
     virtual void RotatePlayerSeats(std::vector<int32>& Seats) const;
-    virtual void CreateNextGame(FGameInfo InitGameInfo) = 0;
+    virtual void CreateGame(FGameInfo InitGameInfo) = 0;
 
     virtual void EndMatch();
 

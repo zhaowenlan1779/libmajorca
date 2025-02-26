@@ -4,14 +4,14 @@
 #pragma once
 
 #include <memory>
-#include "Core/CommonMahjong.h"
-#include "Core/CommonMahjongPlayer.h"
 #include "Core/Calls/ConcealedKong.h"
 #include "Core/Calls/Multiples.h"
 #include "Core/Calls/Riichi.h"
 #include "Core/Calls/Ron.h"
 #include "Core/Calls/SemiOpenKong.h"
 #include "Core/Calls/Tsumo.h"
+#include "Core/CommonMahjong.h"
+#include "Core/CommonMahjongPlayer.h"
 #include "Core/WinMatcher/Patterns/RiichiPatterns.h"
 #include "Core/WinMatcher/RiichiWinMatcher.h"
 
@@ -26,12 +26,6 @@ struct SemiOpenKongOptions;
 struct ConcealedKongOptions;
 
 struct RiichiMahjongGeneralOptions {
-    enum class PenaltyType {
-        Disallowed,
-        Allowed,
-        ImmediateDisqualification,
-        DelayedChonbo,
-    };
     PenaltyType NoTenRiichi = PenaltyType::Disallowed;
     PenaltyType HuriTenRiichi = PenaltyType::Allowed;
     PenaltyType DiscardSameTileAsExposure = PenaltyType::Disallowed;
@@ -45,35 +39,49 @@ struct RiichiMahjongOptions {
     RiichiPatternOptions PatternOptions;
     RiichiWinOptions WinOptions;
 
-    RonOptions RonOptions;
-    TsumoOptions TsumoOptions;
-    RiichiOptions RiichiOptions;
-    SemiOpenKongOptions SemiOpenKongOptions;
-    ConcealedKongOptions ConcealedKongOptions;
+    RonOptions Ron;
+    TsumoOptions Tsumo;
+    RiichiOptions Riichi;
+    SemiOpenKongOptions SemiOpenKong;
+    ConcealedKongOptions ConcealedKong;
 };
 
 class RiichiMahjongCommon : public virtual CommonMahjongCommon {
 public:
-    explicit RiichiMahjongCommon(RiichiMahjongOptions Options);
+    explicit RiichiMahjongCommon(const RiichiMahjongOptions& Options);
     virtual ~RiichiMahjongCommon() override;
 
 protected:
-    bool ValidateDiscardsAfterRiichi(int32 Player, const std::vector<FTile>& Tiles);
-    bool ValidateDiscardsAfterExposure(int32 Player, const std::vector<FTile>& Tiles);
-    virtual bool ValidateDiscards(int32 Player, const std::vector<FTile>& Tiles) override;
+    Penalty ValidateDiscardsAfterRiichi(int32 Player, const std::vector<FTile>& Tiles);
+    Penalty ValidateDiscardsAfterExposure(int32 Player, const std::vector<FTile>& Tiles);
+    bool ValidateOrientations(int32 Player, const std::vector<TileOrientation>& Orientations);
+    virtual Penalty ValidateDiscards(int32 Player, const std::vector<FTile>& Tiles,
+                                     const std::vector<TileOrientation>& Orientations,
+                                     bool bIsLastPickedTile) override;
 
     RiichiMahjongGeneralOptions RiichiOptions;
 };
 
 class RiichiMahjong final : public CommonMahjong, public RiichiMahjongCommon {
 public:
-    explicit RiichiMahjong(RiichiMahjongOptions Options, CommonMahjongMatch& Parent,
+    explicit RiichiMahjong(const RiichiMahjongOptions& Options, CommonMahjongMatch& Parent,
                            FGameInfo InitGameInfo);
     virtual ~RiichiMahjong() override;
 };
 
 class RiichiMahjongPlayer final : public CommonMahjongPlayer, public RiichiMahjongCommon {
 public:
-    explicit RiichiMahjongPlayer(RiichiMahjongOptions Options, MahjongClientSystem& System);
+    explicit RiichiMahjongPlayer(const RiichiMahjongOptions& Options, MahjongClientSystem& System);
     virtual ~RiichiMahjongPlayer() override;
+};
+
+class RiichiMahjongMatch final : public CommonMahjongMatch {
+public:
+    explicit RiichiMahjongMatch(RiichiMahjongOptions Options, MahjongServerSystem& System);
+    virtual ~RiichiMahjongMatch() override;
+
+private:
+    virtual void CreateGame(FGameInfo InitGameInfo) override;
+
+    RiichiMahjongOptions Options;
 };

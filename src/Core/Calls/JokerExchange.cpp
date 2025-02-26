@@ -2,6 +2,7 @@
 // Refer to LICENSE file included.
 
 #include "Core/Calls/JokerExchange.h"
+#include "Core/CommonMahjongCommon.h"
 
 JokerExchange::JokerExchange(MahjongGameView& Parent, const JokerExchangeOptions& InOptions)
     : MahjongCall(Parent), Options(InOptions) {}
@@ -153,7 +154,7 @@ void JokerExchange::SetExposureDead(int32 Player, int32 ExposureIdx) {
     DeadExposures.emplace(Player, ExposureIdx);
 }
 
-void JokerExchange::OnEvent(const FTranscriptEvent& Event) {
+void JokerExchange::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
     const int32 PlayerIdx = Event.Data[1];
     const int32 ExposureIdx = Event.Data[2];
     const int32 TileIdx = Event.Data[3];
@@ -163,7 +164,7 @@ void JokerExchange::OnEvent(const FTranscriptEvent& Event) {
     const auto Tile = Exposure.OriginalTiles[TileIdx];
     Exposure.Tiles[TileIdx] = Exposure.OriginalTiles[TileIdx] = Event.Tiles[0];
 
-    RemoveTileFromUnknownPureHand(Hand, Event.Tiles[0]);
+    Parent.RemoveTileFromUnknownPureHand(SelfPlayerIdx, Event.Player, Event.Tiles[0]);
     if (IsTransparent(Tile.Type)) {
         Hand.PureHand.emplace_back(Tile);
     } else {

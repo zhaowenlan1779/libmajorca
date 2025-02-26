@@ -1,6 +1,8 @@
 // Copyright 2024 Pengfei Zhu
 // Refer to LICENSE file included.
 
+#include <spdlog/fmt/ranges.h>
+#include <spdlog/spdlog.h>
 #include "Core/CommonMahjong.h"
 #include "Core/CommonMahjongMatch.h"
 
@@ -139,8 +141,15 @@ bool CommonMahjongMatch::IsAllLast() const {
             CommonData.GameIndex >= Options.NumGamesPerSet);
 }
 
-void CommonMahjongMatch::OnGameEnd() {
-    const auto Repeat = CheckOyaRepeat(Game->Transcript.back());
+void CommonMahjongMatch::OnGameEnd(FTranscriptEvent Event) {
+    const auto Repeat = CheckOyaRepeat(Event);
+    Event.Data.emplace_back(static_cast<int32>(Repeat == OyaRepeat::Optional));
+
+    for (std::size_t It = 0; It < Game->GameInfo.PlayerStates.size(); ++It) {
+        System.Server->SendEvent(static_cast<int32>(It), Event);
+    }
+    Game->RecordEventAndScore(std::move(Event));
+
     if (Repeat == OyaRepeat::Optional) {
         bWaitingForOyaOption = true;
         return;
@@ -190,18 +199,39 @@ void CommonMahjongMatch::ProcessGameEnd(OyaRepeat Repeat) {
 
         RotatePlayerSeats(GameInfo.CommonData.PlayerSeats);
     }
+    CreateGame(std::move(GameInfo));
+    Game->OnGameStart();
+}
 
-    FTranscriptEvent Event{
-        .Type = TranscriptEventType::GameStart,
-        .Data = {GameInfo.CommonData.SetIndex, GameInfo.CommonData.GameIndex,
-                 GameInfo.CommonData.GameRepeatIndex},
-    };
-    Event.Data.insert(Event.Data.end(), GameInfo.CommonData.PlayerSeats.begin(),
-                      GameInfo.CommonData.PlayerSeats.end());
-    for (std::size_t It = 0; It < GameInfo.PlayerStates.size(); ++It) {
-        System.Server->SendEvent(static_cast<int32>(It), Event);
+void CommonMahjongMatch::StartMatch() {
+    std::vector<int32> PlayerSeats(Options.NumPlayers);
+    std::iota(PlayerSeats.begin(), PlayerSeats.end(), 0);
+
+    std::uniform_int_distribution<std::size_t> Dist(0, PlayerSeats.size() - 1);
+    for (std::size_t i = 0; i < PlayerSeats.size(); ++i) {
+        std::size_t j = Dist(Gen);
+        if (i != j) {
+            std::swap(PlayerSeats[i], PlayerSeats[j]);
+        }
     }
-    CreateNextGame(std::move(GameInfo));
+
+    SPDLOG_INFO("Starting match, player seats={}", fmt::join(PlayerSeats, ", "));
+
+    FGameInfo GameInfo{
+        .CommonData =
+            {
+                .PlayerSeats = std::move(PlayerSeats),
+            },
+        .TotalNumTiles = static_cast<int32>(Options.WallTiles.size()),
+    };
+    GameInfo.PlayerStates.resize(Options.NumPlayers);
+    GameInfo.PlayerPersistentStates.resize(Options.NumPlayers);
+    for (std::size_t i = 0; i < GameInfo.PlayerPersistentStates.size(); ++i) {
+        GameInfo.PlayerPersistentStates[i].Score = Options.StartScore[i];
+    }
+
+    CreateGame(std::move(GameInfo));
+    Game->OnGameStart();
 }
 
 void CommonMahjongMatch::RotatePlayerSeats(std::vector<int32>& Seats) const {

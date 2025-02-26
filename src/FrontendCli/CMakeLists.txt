@@ -1,4 +1,4 @@
-
+set(CURSES_NEED_NCURSES TRUE)
 find_package(Curses)
 
 add_executable(frontend
@@ -15,4 +15,6 @@ if (NOT CURSES_HAVE_CURSES_H)
 endif()
 target_link_libraries(frontend PRIVATE ${CURSES_LIBRARIES})
 
-target_link_libraries(frontend PRIVATE majorca)
+target_compile_definitions(frontend PRIVATE -DSPDLOG_ACTIVE_LEVEL=SPDLOG_LEVEL_DEBUG)
+
+target_link_libraries(frontend PRIVATE majorca spdlog::spdlog)

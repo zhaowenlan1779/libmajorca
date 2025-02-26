@@ -13,14 +13,21 @@ Ron::~Ron() = default;
 AllowedEvents Ron::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
     if (CheckCall(Player, SortedHand)) {
         return {{{.Event = {.Type = TranscriptEventType::Call,
-                           .Player = Player,
-                           .Data = {static_cast<int32>(CallType::Ron)}}}}};
+                            .Player = Player,
+                            .Data = {static_cast<int32>(CallType::Ron)}}}}};
     } else {
         return {};
     }
 }
 
 bool Ron::CheckCall(int32 Player, const FHand& SortedHand) const {
+    const auto& LastEvent = Parent.Transcript.back();
+    if (LastEvent.Type == TranscriptEventType::Call &&
+        (LastEvent.Data[0] == static_cast<int32>(CallType::Ron) ||
+         LastEvent.Data[0] == static_cast<int32>(CallType::Tsumo))) {
+
+        return false;
+    }
     if (Parent.GameInfo.PlayerStates[Player].bDisqualified || !WinMatch.IsRonAllowed(Player)) {
         return false;
     }
@@ -28,7 +35,7 @@ bool Ron::CheckCall(int32 Player, const FHand& SortedHand) const {
         return false;
     }
 
-    const auto Tile = Parent.Transcript.back().Tiles.back();
+    const auto Tile = LastEvent.Tiles.back();
     auto Hand = SortedHand;
     Hand.PureHand.emplace_back(Tile);
     SortHand(Hand);

@@ -81,6 +81,7 @@ constexpr int32 ToPatternID(RiichiPatterns Pattern) {
 
 struct RiichiPatternOptions {
     bool AllowExposedDanyao = true;
+    bool AllowPinHuTsumo = true;
     bool AllGreenRequiresDragon = false;
     bool UseLocalPatterns = false;
     int32 HumanWinHan = -1;

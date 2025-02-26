@@ -224,6 +224,9 @@ BEGIN_DEFINE_PATTERN(PinHu, 1, RP_ConcealedOnly,
                      {CombinationType::Chow, CombinationType::Chow, CombinationType::Chow,
                       CombinationType::Chow, CombinationType::Pair})
 
+if (!Options.AllowPinHuTsumo && IsTsumo()) {
+    return false;
+}
 // Cannot win on the pair
 if (Combinations[4].Exposure == ExposureType::Win) {
     return false;

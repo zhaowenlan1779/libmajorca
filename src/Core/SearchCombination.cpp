@@ -804,7 +804,7 @@ namespace {
 
 void FindCallsByTargetTiles(std::vector<AllowedCall>& Out, const FHand& Hand,
                             const std::vector<FTile>& TargetTiles, const FTile& CalledOriginalTile,
-                            int32 CalledTileIndex) {
+                            int32 CalledTileIndex, const FTile& FirstTile) {
     const auto Assignments = ReassignPureHandTiles({Combination{
                                                        .Type = CombinationType::None,
                                                        .Tiles = TargetTiles,
@@ -818,7 +818,7 @@ void FindCallsByTargetTiles(std::vector<AllowedCall>& Out, const FHand& Hand,
         Out.emplace_back(AllowedCall{
             .Tiles = std::move(Tiles),
             .CalledTileIndex = CalledTileIndex,
-            .FirstTile = TargetTiles[0],
+            .FirstTile = FirstTile,
         });
     }
 }
@@ -828,7 +828,7 @@ std::vector<AllowedCall> FindCallsMultiple(const FHand& Hand, const FTile& TileT
                                            bool bIncludeTileToCall = true) {
     std::vector<AllowedCall> Out;
     FindCallsByTargetTiles(Out, Hand, std::vector<FTile>(NumTiles - 1, TileToCall), OriginalTile,
-                           bIncludeTileToCall ? NumTiles - 1 : -1);
+                           bIncludeTileToCall ? NumTiles - 1 : -1, TileToCall);
     return Out;
 }
 
@@ -850,7 +850,8 @@ std::vector<AllowedCall> FindCallsChow(const FHand& Hand, const FTile& TileToCal
                 TargetTiles.emplace_back(FTile{TileToCall.Suit, Rank});
             }
         }
-        FindCallsByTargetTiles(Out, Hand, TargetTiles, OriginalTile, TileToCall.Rank - StartRank);
+        FindCallsByTargetTiles(Out, Hand, TargetTiles, OriginalTile, TileToCall.Rank - StartRank,
+                               FTile{TileToCall.Suit, StartRank});
     }
     return Out;
 }
