@@ -113,6 +113,17 @@ bool CommonMahjong::ProcessInput(int32 Player, const FTranscriptEvent& Event) {
         ProcessPendingWins();
     }
 
+    // Delayed call only applied after player's discard (in case of Riichi)
+    if (NextDiscardPlayer == -1 && PendingCalls.empty() && PendingDelayedCall) {
+        SPDLOG_INFO("Executing delayed call, type = {}",
+                    static_cast<int32>(PendingDelayedCall->Data[0]));
+        auto Call = std::move(*PendingDelayedCall);
+        Call.Type = TranscriptEventType::CallDelayedExecution;
+        PendingDelayedCall = {};
+
+        ExecuteCall(Call);
+        ResetPendingCalls();
+    }
     if (PendingCalls.empty() && NextPickPlayer != -1) {
         PlayerPick();
     }
@@ -139,11 +150,14 @@ bool CommonMahjong::HandleDiscard(int32 Player, const FTranscriptEvent& Event) {
         return false;
     }
 
-    const bool bShouldIgnoreLastPickedTile =
-        Transcript.back().Type != TranscriptEventType::Pick || Transcript.back().Player != Player;
+    const bool bShouldCheckLastPickedTile =
+        Transcript.back().Player == Player &&
+        (Transcript.back().Type == TranscriptEventType::Pick ||
+         (Transcript.back().Type == TranscriptEventType::Call &&
+          Transcript.back().Data[0] == static_cast<int32>(CallType::Riichi)));
 
-    if (!bShouldIgnoreLastPickedTile && Event.bIsLastPickedTile) {
-        const auto& LastPickedTiles = GetLastPickedTiles();
+    if (bShouldCheckLastPickedTile && Event.bIsLastPickedTile) {
+        const auto& LastPickedTiles = GetLastPickedTiles(CallType::Riichi);
         if (std::find(LastPickedTiles.begin(), LastPickedTiles.end(), Event.Tiles.back()) ==
             LastPickedTiles.end()) {
             return false;
@@ -158,8 +172,8 @@ bool CommonMahjong::HandleDiscard(int32 Player, const FTranscriptEvent& Event) {
         }
     }
     // NewHand must still contain a copy of the last tile
-    if (!bShouldIgnoreLastPickedTile && !Event.bIsLastPickedTile &&
-        std::find(NewHand.begin(), NewHand.end(), Transcript.back().Tiles.back()) ==
+    if (bShouldCheckLastPickedTile && !Event.bIsLastPickedTile &&
+        std::find(NewHand.begin(), NewHand.end(), GetLastPickedTiles(CallType::Riichi).back()) ==
             NewHand.end()) {
         return false;
     }
@@ -315,9 +329,13 @@ void CommonMahjong::CheckWallGameAutoDeclaration() {
 bool CommonMahjong::HandleCall(int32 Player, const FTranscriptEvent& Event) {
     // If we are waiting before a discard (as opposed to after one), all calls are executed
     // immediately
-    if (NextPickPlayer == -1) {
+    if (NextDiscardPlayer != -1) {
+        if (PendingDelayedCall) {
+            return false;
+        }
         if (ValidateCall(Event)) {
             ExecuteCall(Event);
+            ResetPendingCalls();
         }
         return true;
     }
@@ -364,12 +382,8 @@ void CommonMahjong::HandlePass(int32 Player) {
         }
     }
 
-    if (PendingCalls.empty()) {
-        if (NextPickPlayer != -1) {
-            PlayerPick();
-        }
-    } else if (!PendingCallEvents[0].empty() &&
-               (!PendingCalls[0].bAllowSimultaneous || PendingCalls[0].Calls.empty())) {
+    if (!PendingCallEvents[0].empty() &&
+        (!PendingCalls[0].bAllowSimultaneous || PendingCalls[0].Calls.empty())) {
         for (const auto& Event : PendingCallEvents[0]) {
             ExecuteCall(Event);
         }
@@ -428,9 +442,9 @@ bool CommonMahjong::HandleWallGameDeclaration(int32 Player, const FTranscriptEve
                 .ScoreChanges = WinMatch->GetWallGameScoreChanges(TenPaiDeclarations),
             });
         }
+    } else {
+        CheckWallGameAutoDeclaration();
     }
-
-    CheckWallGameAutoDeclaration();
     return true;
 }
 
@@ -445,6 +459,9 @@ std::vector<CommonMahjong::AllowedCalls> CommonMahjong::GetAllowedCalls() const 
 
     std::vector<AllowedCalls> Out;
     for (const auto& [Type, Ordering, Call] : Calls) {
+        if (PendingDelayedCall && !Call->HasPriorityOverDelayExecution()) {
+            continue;
+        }
         if (Ordering == CallOrdering::BeforeDiscard) {
             continue;
         }
@@ -494,7 +511,17 @@ bool CommonMahjong::ValidateCall(const FTranscriptEvent& Event) const {
 void CommonMahjong::ExecuteCall(const FTranscriptEvent& Event) {
     for (auto& [Type, _, Call] : Calls) {
         if (Type == static_cast<CallType>(Event.Data[0])) {
-            Call->ExecuteCall(*this, Event);
+            if (Event.Type == TranscriptEventType::CallDelayedExecution) {
+                Call->ExecuteCallSecondPhase(*this, Event);
+            } else {
+                if (Call->ShouldDelayExecution()) {
+                    PendingDelayedCall = Event;
+                    bPendingDelayedCallCancelIfRon = Call->IsCancelIfRon();
+                } else if (PendingDelayedCall && bPendingDelayedCallCancelIfRon) {
+                    PendingDelayedCall = {};
+                }
+                Call->ExecuteCall(*this, Event);
+            }
             return;
         }
     }

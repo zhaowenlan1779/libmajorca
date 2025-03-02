@@ -86,6 +86,7 @@ struct RiichiPatternOptions {
     bool UseLocalPatterns = false;
     int32 HumanWinHan = -1;
 
+    bool FlowerCountsAsStealKong = false;
     bool FlowerCountsAsKongTsumo = false;
     
     bool FlowerBreaksYiPaTsu = false;

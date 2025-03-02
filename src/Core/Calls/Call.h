@@ -42,6 +42,21 @@ public:
     // Called on the client
     virtual void OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {}
 
+    // Calls that are declared and then only executed in full once the tile has been checked
+    // for a Ron call.
+    virtual bool HasPriorityOverDelayExecution() const {
+        return false;
+    }
+    virtual bool ShouldDelayExecution() const {
+        return false;
+    }
+    virtual bool IsCancelIfRon() const {
+        return false;
+    }
+
+    virtual void ExecuteCallSecondPhase(CommonMahjong& Game, const FTranscriptEvent& Event) {}
+    virtual void OnEventSecondPhase(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {}
+
 protected:
     // Helper functions
     void ApplyEvent(CommonMahjong& Game, FTranscriptEvent ActualEvent,
@@ -51,7 +66,7 @@ protected:
 
     void SetNextPick(int32 Player, int32 NumTiles, bool bFromBack);
 
-    std::vector<FTile> GetTilesToCall() const;
+    std::optional<FTranscriptEvent> GetEventToCall() const;
     bool HasInHand(int32 Player, std::vector<FTile> AdditionalTiles,
                    const std::vector<FTile>& Tiles) const;
 

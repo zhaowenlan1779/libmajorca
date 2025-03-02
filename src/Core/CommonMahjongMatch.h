@@ -5,6 +5,7 @@
 
 #include <memory>
 #include <random>
+#include <unordered_set>
 #include "Core/MahjongRule.h"
 
 struct CommonMahjongOptions {
@@ -116,7 +117,7 @@ protected:
     virtual void StartMatch() override;
     virtual bool ProcessInput(int32 Player, const FTranscriptEvent& Event) override;
 
-    virtual bool HandleOyaOption(const FTranscriptEvent& Event);
+    virtual bool HandleGameEndOk(const FTranscriptEvent& Event);
 
     enum class MatchEnd {
         Always,
@@ -151,7 +152,9 @@ protected:
     std::seed_seq SeedSeq;
     std::mt19937 Gen;
 
-    bool bWaitingForOyaOption = false;
+    bool bWaitingForGameEndOk = false;
+    OyaRepeat RepeatType{};
+    std::unordered_set<int32> GameEndOkPlayers;
 
     friend class CommonMahjong;
 };

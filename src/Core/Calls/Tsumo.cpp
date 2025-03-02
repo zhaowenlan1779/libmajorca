@@ -10,7 +10,14 @@ Tsumo::Tsumo(MahjongGameView& InParent, WinMatcher& InWinMatcher, const TsumoOpt
     : MahjongCall(InParent), WinMatch(InWinMatcher), Options(InOptions) {}
 Tsumo::~Tsumo() = default;
 
+bool Tsumo::CheckBasic(int32 Player) const {
+    return Player == Parent.NextDiscardPlayer;
+}
+
 AllowedEvents Tsumo::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
+    if (!CheckBasic(Player)) {
+        return {};
+    }
     FTranscriptEvent CandidateEvent{.Type = TranscriptEventType::Call,
                                     .Player = Player,
                                     .Data = {static_cast<int32>(CallType::Tsumo)}};
@@ -22,12 +29,16 @@ AllowedEvents Tsumo::GetAllowedEvents(int32 Player, const FHand& SortedHand) con
 }
 
 bool Tsumo::ValidateCall(const FTranscriptEvent& Event) const {
-    if (Parent.GameInfo.PlayerStates[Event.Player].bDisqualified ||
-        !WinMatch.IsTsumoAllowed(Event.Player)) {
+    if (!CheckBasic(Event.Player)) {
         return false;
     }
 
-    auto Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
+    const auto& PlayerState = Parent.GameInfo.PlayerStates[Event.Player];
+    if (PlayerState.bDisqualified || !WinMatch.IsTsumoAllowed(Event.Player)) {
+        return false;
+    }
+
+    auto Hand = PlayerState.Hand;
     SortHand(Hand);
     if (Options.bOnlyValidWin) {
         const auto Tiles = Parent.GetLastPickedTiles();

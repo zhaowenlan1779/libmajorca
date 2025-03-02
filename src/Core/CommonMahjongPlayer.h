@@ -53,4 +53,7 @@ protected:
 
     std::vector<FGameTranscript> MatchTranscript;
     std::vector<std::pair<CallType, AllowedEvents>> CurrentAllowedCalls;
+
+    bool bHasPendingDelayedCall = false;
+    bool bPendingDelayedCallCancelIfRon = false;
 };

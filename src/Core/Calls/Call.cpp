@@ -4,15 +4,18 @@
 #include "Core/Calls/Call.h"
 #include "Core/CommonMahjong.h"
 
-std::vector<FTile> MahjongCall::GetTilesToCall() const {
+std::optional<FTranscriptEvent> MahjongCall::GetEventToCall() const {
     if (Parent.Transcript.empty()) {
         return {};
     }
-    const auto& Event = Parent.Transcript.back();
-    if (Event.Type != TranscriptEventType::Discard) {
+    int32 Idx = Parent.Transcript.size() - 1;
+    while (Parent.Transcript[Idx].Type == TranscriptEventType::CallDelayedExecution) {
+        --Idx;
+    }
+    if (Parent.Transcript[Idx].Type != TranscriptEventType::Discard) {
         return {};
     }
-    return Event.Tiles;
+    return Parent.Transcript[Idx];
 }
 
 bool MahjongCall::HasInHand(int32 Player, std::vector<FTile> AdditionalTiles,

@@ -14,29 +14,29 @@ bool ExposureCall::CheckCall(int32 Player, const FHand& SortedHand) const {
     if (Parent.GameInfo.PlayerStates[Player].bRiichi) {
         return false;
     }
-    const auto Tiles = GetTilesToCall();
-    if (Tiles.empty() || Parent.Transcript.back().Player == Player) {
+    const auto Event = GetEventToCall();
+    if (!Event || Event->Player == Player) {
         return false;
     }
-    return !FindCalls(SortedHand, Tiles.back(), GetExposureType(), Parent.AllTiles()).empty();
+    return !FindCalls(SortedHand, Event->Tiles.back(), GetExposureType(), Parent.AllTiles()).empty();
 }
 
 AllowedEvents ExposureCall::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
     if (Parent.GameInfo.PlayerStates[Player].bRiichi) {
         return {};
     }
-    const auto Tiles = GetTilesToCall();
-    if (Tiles.empty() || Parent.Transcript.back().Player == Player) {
+    const auto Event = GetEventToCall();
+    if (!Event || Event->Player == Player) {
         return {};
     }
     return ToAllowedEvents(
         GetCallType(), Player,
-        FindCalls(SortedHand, Tiles.back(), GetExposureType(), Parent.AllTiles()), false);
+        FindCalls(SortedHand, Event->Tiles.back(), GetExposureType(), Parent.AllTiles()), false);
 }
 
 bool ExposureCall::ValidateCall(const FTranscriptEvent& Event) const {
     if (Event.Data.size() != 3 ||
-        !HasInHand(Event.Player, {GetTilesToCall().back()}, Event.Tiles)) {
+        !HasInHand(Event.Player, {GetEventToCall()->Tiles.back()}, Event.Tiles)) {
         return false;
     }
     const FTile FirstTile{
@@ -76,14 +76,15 @@ FExposure ExposureCall::GetExposure(const FTranscriptEvent& Event) const {
         .Rank = Event.Data[2],
     };
 
+    const auto LastEvent = GetEventToCall();
     FExposure Exposure{
         .Type = GetExposureType(),
         .Tiles = GetExpectedTiles(FirstTile),
         .OriginalTiles = Event.Tiles,
         .CalledTileIndex = static_cast<int32>(
-            std::find(Event.Tiles.begin(), Event.Tiles.end(), GetTilesToCall().back()) -
+            std::find(Event.Tiles.begin(), Event.Tiles.end(), LastEvent->Tiles.back()) -
             Event.Tiles.begin()),
-        .FromPlayer = Parent.Transcript.back().Player,
+        .FromPlayer = LastEvent->Player,
     };
     for (std::size_t i = 0; i < Event.Tiles.size(); ++i) {
         if (Event.Tiles[i].Rank == -1 || Event.Tiles[i].Suit == TileSuit::Wild) {
@@ -96,9 +97,10 @@ FExposure ExposureCall::GetExposure(const FTranscriptEvent& Event) const {
 }
 
 void ExposureCall::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
-    const auto CalledTile = GetTilesToCall().back();
+    const auto LastEvent = GetEventToCall();
+    const auto CalledTile = LastEvent->Tiles.back();
 
-    auto& Discards = Parent.GameInfo.PlayerStates[Parent.Transcript.back().Player].Discards;
+    auto& Discards = Parent.GameInfo.PlayerStates[LastEvent->Player].Discards;
     assert(Discards.Tiles.back() == CalledTile);
     Discards.TileOrientations.back() = TileOrientation::Taken;
 
@@ -117,9 +119,10 @@ void ExposureCall::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Even
 }
 
 void ExposureCall::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
-    const auto CalledTile = GetTilesToCall().back();
+    const auto LastEvent = GetEventToCall();
+    const auto CalledTile = LastEvent->Tiles.back();
 
-    auto& Discards = Parent.GameInfo.PlayerStates[Parent.Transcript.back().Player].Discards;
+    auto& Discards = Parent.GameInfo.PlayerStates[LastEvent->Player].Discards;
     assert(Discards.Tiles.back() == CalledTile);
     Discards.TileOrientations.back() = TileOrientation::Taken;
 

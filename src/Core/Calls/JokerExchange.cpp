@@ -16,6 +16,9 @@ AllowedEvents JokerExchange::GetAllowedEvents(int32 Player, const FHand& SortedH
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
     const auto& PlayerStates = Parent.GameInfo.PlayerStates;
     const bool bRiichi = PlayerStates[Player].bRiichi;
+    if (bRiichi) {
+        assert(LastPickedTiles.size() == 1);
+    }
 
     AllowedEvents Out{.bForceSelectLastPickedTile = bRiichi};
     for (int32 PlayerIdx = 0; PlayerIdx < static_cast<int32>(PlayerStates.size()); ++PlayerIdx) {
@@ -145,9 +148,9 @@ void JokerExchange::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Eve
 
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
     auto EventToSend = Event;
-    EventToSend.bIsLastPickedTile =
-        std::find(LastPickedTiles.begin(), LastPickedTiles.end(), Tile) != LastPickedTiles.end();
-    ApplyEvent(Game, EventToSend);
+    EventToSend.bIsLastPickedTile = std::find(LastPickedTiles.begin(), LastPickedTiles.end(),
+                                              Event.Tiles[0]) != LastPickedTiles.end();
+    ApplyEvent(Game, std::move(EventToSend));
 }
 
 void JokerExchange::SetExposureDead(int32 Player, int32 ExposureIdx) {

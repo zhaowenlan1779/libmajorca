@@ -79,6 +79,10 @@ bool Riichi::ValidateCall(const FTranscriptEvent& Event) const {
 }
 
 void Riichi::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
+    ApplyEvent(Game, Event);
+}
+
+void Riichi::ExecuteCallSecondPhase(CommonMahjong& Game, const FTranscriptEvent& Event) {
     auto& PlayerStates = Parent.GameInfo.PlayerStates;
     PlayerStates[Event.Player].bRiichi = true;
 
@@ -89,7 +93,7 @@ void Riichi::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
     ApplyEvent(Game, std::move(EventToSend), {}, true);
 }
 
-void Riichi::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
+void Riichi::OnEventSecondPhase(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
     auto& PlayerStates = Parent.GameInfo.PlayerStates;
     PlayerStates[Event.Player].bRiichi = true;
 }

@@ -64,9 +64,9 @@ public:
             PendingEvents.emplace(std::chrono::system_clock::now() + CallDelay, std::move(Event));
             break;
         }
-        case Command::ReadyForOyaOption: {
+        case Command::ReadyForGameEnd: {
             FTranscriptEvent Event{
-                .Type = TranscriptEventType::OyaOption,
+                .Type = TranscriptEventType::GameEndOk,
                 .Player = System.SelfPlayerIdx,
                 .Data = {1},
             };

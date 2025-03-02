@@ -62,6 +62,10 @@ CommonMahjongMatch::OyaRepeat CommonMahjongMatch::CheckOyaRepeat(
     }
 
     const auto CurOyaRepeatRequirement = Options.OyaRepeat[Game->GameInfo.CommonData.SetIndex - 1];
+    if (CurOyaRepeatRequirement == CommonMahjongOptions::OyaRepeatOption::NoRepeat) {
+        return OyaRepeat::Never;
+    }
+
     if (Winners.empty()) {
         const bool bIsTenPai =
             std::find(Game->TenPaiDeclarations.begin(), Game->TenPaiDeclarations.end(),
@@ -76,14 +80,16 @@ CommonMahjongMatch::OyaRepeat CommonMahjongMatch::CheckOyaRepeat(
             return Options.bIncrementRepeatOnNoTen ? OyaRepeat::Never_IncrementRepeat
                                                    : OyaRepeat::Never;
         }
-        if (Options.OyaEndGameOnLastTenPai == CommonMahjongOptions::OyaOption::AlwaysIfTop &&
-            bIsTop) {
-            return OyaRepeat::Never;
-        }
-        if (Options.OyaEndGameOnLastTenPai == CommonMahjongOptions::OyaOption::Optional ||
-            (Options.OyaEndGameOnLastTenPai == CommonMahjongOptions::OyaOption::OptionalIfTop &&
-             bIsTop)) {
-            return OyaRepeat::Optional;
+        if (IsAllLast()) {
+            if (Options.OyaEndGameOnLastTenPai == CommonMahjongOptions::OyaOption::AlwaysIfTop &&
+                bIsTop) {
+                return OyaRepeat::Never;
+            }
+            if (Options.OyaEndGameOnLastTenPai == CommonMahjongOptions::OyaOption::Optional ||
+                (Options.OyaEndGameOnLastTenPai == CommonMahjongOptions::OyaOption::OptionalIfTop &&
+                 bIsTop)) {
+                return OyaRepeat::Optional;
+            }
         }
         return OyaRepeat;
     }
@@ -103,12 +109,15 @@ CommonMahjongMatch::OyaRepeat CommonMahjongMatch::CheckOyaRepeat(
         return OyaRepeat::Never;
     }
 
-    if (Options.OyaEndGameOnLastWin == CommonMahjongOptions::OyaOption::AlwaysIfTop && bIsTop) {
-        return OyaRepeat::Never;
-    }
-    if (Options.OyaEndGameOnLastWin == CommonMahjongOptions::OyaOption::Optional ||
-        (Options.OyaEndGameOnLastWin == CommonMahjongOptions::OyaOption::OptionalIfTop && bIsTop)) {
-        return OyaRepeat::Optional;
+    if (IsAllLast()) {
+        if (Options.OyaEndGameOnLastWin == CommonMahjongOptions::OyaOption::AlwaysIfTop && bIsTop) {
+            return OyaRepeat::Never;
+        }
+        if (Options.OyaEndGameOnLastWin == CommonMahjongOptions::OyaOption::Optional ||
+            (Options.OyaEndGameOnLastWin == CommonMahjongOptions::OyaOption::OptionalIfTop &&
+             bIsTop)) {
+            return OyaRepeat::Optional;
+        }
     }
     return OyaRepeat;
 }
@@ -150,16 +159,16 @@ void CommonMahjongMatch::OnGameEnd(FTranscriptEvent Event) {
     }
     Game->RecordEventAndScore(std::move(Event));
 
-    if (Repeat == OyaRepeat::Optional) {
-        bWaitingForOyaOption = true;
-        return;
-    }
-    ProcessGameEnd(Repeat);
+    bWaitingForGameEndOk = true;
+    RepeatType = Repeat;
 }
 
 void CommonMahjongMatch::EndMatch() {}
 
 void CommonMahjongMatch::ProcessGameEnd(OyaRepeat Repeat) {
+    bWaitingForGameEndOk = false;
+    GameEndOkPlayers.clear();
+
     const auto MatchEnd = ShouldMatchEnd();
     if (MatchEnd == MatchEnd::Always ||
         (MatchEnd == MatchEnd::IfNoRepeat &&
@@ -266,29 +275,32 @@ bool CommonMahjongMatch::ProcessInput(int32 Player, const FTranscriptEvent& Even
         return false;
     }
 
-    if (bWaitingForOyaOption) {
-        if (Event.Type != TranscriptEventType::OyaOption) {
+    if (bWaitingForGameEndOk) {
+        if (Event.Type != TranscriptEventType::GameEndOk) {
             return false;
         }
-        return HandleOyaOption(Event);
+        return HandleGameEndOk(Event);
     }
 
     return Game->ProcessInput(Player, Event);
 }
 
-bool CommonMahjongMatch::HandleOyaOption(const FTranscriptEvent& Event) {
-    if (Game->GameInfo.CommonData.PlayerSeats[Event.Player] != 0) {
+bool CommonMahjongMatch::HandleGameEndOk(const FTranscriptEvent& Event) {
+    if (GameEndOkPlayers.count(Event.Player)) {
         return false;
     }
 
-    if (Event.Data.size() != 1) {
-        return false;
+    if (Game->GameInfo.CommonData.PlayerSeats[Event.Player] == 0 &&
+        RepeatType == OyaRepeat::Optional) {
+        if (Event.Data.size() != 1) {
+            return false;
+        }
+        RepeatType = Event.Data[0] == 1 ? OyaRepeat::Always : OyaRepeat::Never;
     }
+    GameEndOkPlayers.emplace(Event.Player);
 
-    if (Event.Data[0] == 1) {
-        ProcessGameEnd(OyaRepeat::Always);
-    } else {
-        ProcessGameEnd(OyaRepeat::Never);
+    if (GameEndOkPlayers.size() == Game->GameInfo.PlayerStates.size()) {
+        ProcessGameEnd(RepeatType);
     }
     return true;
 }

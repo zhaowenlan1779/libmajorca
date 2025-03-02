@@ -107,7 +107,10 @@ bool RiichiMahjongCommon::ValidateOrientations(int32 Player,
         })) {
         return false;
     }
-    if (GameInfo.PlayerStates[Player].bRiichi) {
+    const auto& Event = Transcript.back();
+    const bool bWasJustRiichi = Event.Type == TranscriptEventType::Call && Event.Player == Player &&
+                                Event.Data[0] == static_cast<int32>(CallType::Riichi);
+    if (bWasJustRiichi || GameInfo.PlayerStates[Player].bRiichi) {
         const auto& TileOrientations = GameInfo.PlayerStates[Player].Discards.TileOrientations;
         const bool bHasSideway =
             std::any_of(TileOrientations.begin(), TileOrientations.end(),
@@ -135,18 +138,15 @@ Penalty RiichiMahjongCommon::ValidateDiscards(int32 Player, const std::vector<FT
         return PenaltyType::Disallowed;
     }
 
-    const auto& Event = Transcript.back();
-
     // Require discard after riichi
-    const bool bWasJustRiichi = Event.Type == TranscriptEventType::Call && Event.Player == Player &&
-                                Event.Data[0] == static_cast<int32>(CallType::Riichi);
-    if (!bWasJustRiichi && GameInfo.PlayerStates[Player].bRiichi) {
+    if (GameInfo.PlayerStates[Player].bRiichi) {
         if (!bIsLastPickedTile) {
             return PenaltyType::Disallowed;
         }
     }
 
     // Special case for discards after a riichi call / exposure call
+    const auto& Event = Transcript.back();
     if (Event.Type != TranscriptEventType::Call) {
         return PenaltyType::Allowed;
     }

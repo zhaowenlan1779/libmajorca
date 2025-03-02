@@ -22,6 +22,8 @@ public:
     virtual void ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) override;
 
 private:
+    bool CheckBasic(int32 Player) const;
+
     WinMatcher& WinMatch;
     TsumoOptions Options;
 };

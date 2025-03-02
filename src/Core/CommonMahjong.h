@@ -78,6 +78,9 @@ protected:
     std::vector<AllowedCalls> PendingCalls;
     std::vector<std::vector<FTranscriptEvent>> PendingCallEvents;
 
+    std::optional<FTranscriptEvent> PendingDelayedCall;
+    bool bPendingDelayedCallCancelIfRon = false;
+
     std::vector<FTranscriptEvent> PendingWins;
     std::vector<int32> TenPaiDeclarations;
     int32 WallGameDeclarationStartingPlayer = -1;

@@ -62,7 +62,7 @@ bool ConcealedKong::CheckBasic(int32 Player) const {
     }
 
     if (!Options.bAllowKongAfterCall &&
-        (Parent.Transcript.empty() || Parent.Transcript.back().Type == TranscriptEventType::Call)) {
+        Parent.Transcript.back().Type == TranscriptEventType::Call) {
         // Do not allow kong after a call
         return false;
     }
@@ -178,7 +178,8 @@ void ConcealedKong::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Eve
 
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
     auto EventToSend = Event;
-    EventToSend.bIsLastPickedTile = std::find(Event.Tiles.begin(), Event.Tiles.end(),
+    EventToSend.bIsLastPickedTile =
+        !LastPickedTiles.empty() && std::find(Event.Tiles.begin(), Event.Tiles.end(),
                                               LastPickedTiles.back()) != Event.Tiles.end();
 
     bool bIsImmediate = false;

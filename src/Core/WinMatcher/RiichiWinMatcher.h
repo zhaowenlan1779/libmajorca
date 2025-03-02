@@ -135,6 +135,8 @@ struct RiichiWinOptions {
     // all cardinals strong and all greens.
     std::vector<int32> YakumanResponsibility{};
 
+    bool bFourKongResponsibilitySemiOpenKong = false;
+
     bool bResponsibilityForFullValue = false;
 
     // This is very complicated because the "Japan Professional Mahjong League" for some reason

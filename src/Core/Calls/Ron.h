@@ -22,6 +22,10 @@ public:
     virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
     virtual void ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) override;
 
+    virtual bool HasPriorityOverDelayExecution() const override {
+        return true;
+    }
+
 private:
     WinMatcher& WinMatch;
     RonOptions Options;

@@ -147,6 +147,19 @@ FTile Flower::GetAssignedTile(const FTranscriptEvent& Event) const {
 }
 
 void Flower::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
+    auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
+    EraseSingle(Hand.PureHand, Event.Tiles[0]);
+
+    const auto& LastPickedTiles = Parent.GetLastPickedTiles();
+    auto EventToSend = Event;
+    EventToSend.bIsLastPickedTile = std::find(LastPickedTiles.begin(), LastPickedTiles.end(),
+                                              Event.Tiles[0]) != LastPickedTiles.end();
+
+    ApplyEvent(Game, std::move(EventToSend));
+    Parent.NextDiscardPlayer = -1;
+}
+
+void Flower::ExecuteCallSecondPhase(CommonMahjong& Game, const FTranscriptEvent& Event) {
     auto& PlayerStates = Parent.GameInfo.PlayerStates;
     auto& Hand = PlayerStates[Event.Player].Hand;
 
@@ -160,13 +173,17 @@ void Flower::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
 
     ExposureIt->Tiles.emplace_back(GetAssignedTile(Event));
     ExposureIt->OriginalTiles.emplace_back(Event.Tiles[0]);
-    EraseSingle(Hand.PureHand, Event.Tiles[0]);
 
     ApplyEvent(Game, Event);
     SetNextPick(Event.Player, 1, true);
 }
 
 void Flower::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
+    Parent.RemoveTileFromUnknownPureHand(SelfPlayerIdx, Event.Player, Event.Tiles[0]);
+    Parent.NextDiscardPlayer = -1;
+}
+
+void Flower::OnEventSecondPhase(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
     auto& PlayerStates = Parent.GameInfo.PlayerStates;
     auto& Hand = PlayerStates[Event.Player].Hand;
 
@@ -180,6 +197,5 @@ void Flower::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
     ExposureIt->Tiles.emplace_back(GetAssignedTile(Event));
     ExposureIt->OriginalTiles.emplace_back(Event.Tiles[0]);
 
-    Parent.RemoveTileFromUnknownPureHand(SelfPlayerIdx, Event.Player, Event.Tiles[0]);
     SetNextPick(Event.Player, 1, true);
 }

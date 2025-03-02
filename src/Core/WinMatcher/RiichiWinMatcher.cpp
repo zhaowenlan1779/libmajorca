@@ -439,6 +439,11 @@ std::pair<int32, int32> RiichiWinMatcher::ComputeResponsibility(
             if (Exposure.FromPlayer == -1) {
                 break;
             }
+            if (Pattern.PatternId == ToPatternID(RiichiPatterns::FourKongs) &&
+                !RiichiOptions.bFourKongResponsibilitySemiOpenKong &&
+                Exposure.Type == ExposureType::SemiOpenKong) {
+                break;
+            }
 
             ResponsibilityBearer = Exposure.FromPlayer;
             ResponsibilityScore += RiichiOptions.YakumanBaseScore * Pattern.BaseScore / 1000;

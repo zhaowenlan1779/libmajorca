@@ -281,21 +281,25 @@ enum class TranscriptEventType : uint8 {
     Discard,
     Call,
     WallGameDeclaration,
-    OyaOption,
     CharlestonDiscard,
     CharlestonOption,
 
-    // Action only
+    // Action only (not on transcript)
     Pass,
+    GameEndOk,
 
     // Event only
     Pick,
+    CallDelayedExecution,
     Win,
     Chonbo,
     GameStart,
     WallGame,
     GameEnd,
     CharlestonPick,
+
+    // Event only (not on transcript)
+    RevealPureHand,
 };
 
 struct FTranscriptEvent {
@@ -341,7 +345,7 @@ public:
         ReadyForDiscard,
         ReadyForCall,
         ReadyForWallGameDeclaration,
-        ReadyForOyaOption,
+        ReadyForGameEnd,
         CancelReady,
     };
     virtual void ProcessCommand(Command Command) = 0;

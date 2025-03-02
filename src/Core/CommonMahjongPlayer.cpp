@@ -35,7 +35,8 @@ void CommonMahjongPlayer::ProcessEvent(const FTranscriptEvent& Event) {
         HandleDiscard(Event);
         break;
     }
-    case TranscriptEventType::Call: {
+    case TranscriptEventType::Call:
+    case TranscriptEventType::CallDelayedExecution: {
         HandleCall(Event);
         break;
     }
@@ -123,6 +124,7 @@ void CommonMahjongPlayer::HandleGameStart(const FTranscriptEvent& Event) {
     NextPickPlayer = GetStartingPlayer();
     bNextPickFromBack = false;
     CurrentAllowedCalls.clear();
+    bHasPendingDelayedCall = false;
 }
 
 void CommonMahjongPlayer::HandleDiscard(const FTranscriptEvent& Event) {
@@ -170,7 +172,18 @@ void CommonMahjongPlayer::HandlePick(const FTranscriptEvent& Event) {
 void CommonMahjongPlayer::HandleCall(const FTranscriptEvent& Event) {
     for (auto& [Type, _, Call] : Calls) {
         if (Type == static_cast<CallType>(Event.Data[0])) {
-            Call->OnEvent(System.SelfPlayerIdx, Event);
+            if (Event.Type == TranscriptEventType::CallDelayedExecution) {
+                bHasPendingDelayedCall = false;
+                Call->OnEventSecondPhase(System.SelfPlayerIdx, Event);
+            } else {
+                if (Call->ShouldDelayExecution()) {
+                    bHasPendingDelayedCall = true;
+                    bPendingDelayedCallCancelIfRon = Call->IsCancelIfRon();
+                } else if (bHasPendingDelayedCall && bPendingDelayedCallCancelIfRon) {
+                    bHasPendingDelayedCall = false;
+                }
+                Call->OnEvent(System.SelfPlayerIdx, Event);
+            }
             return;
         }
     }
@@ -219,10 +232,10 @@ void CommonMahjongPlayer::HandleGameEnd(const FTranscriptEvent& Event) {
         .CommonData = GameInfo.CommonData,
         .Transcript = std::move(Transcript),
     });
-    // Oya options
-    if (GameInfo.CommonData.PlayerSeats[System.SelfPlayerIdx] == 0 && Event.Data[1] != 0) {
-        System.Frontend->ProcessCommand(MahjongFrontend::Command::ReadyForOyaOption);
-    }
+    System.Frontend->ProcessCommand(MahjongFrontend::Command::ReadyForGameEnd);
+    // if (GameInfo.CommonData.PlayerSeats[System.SelfPlayerIdx] == 0 && Event.Data[1] != 0) {
+
+    // }
 }
 
 static bool IsCallPermitted(const MahjongGameView& GameView, CallOrdering Ordering,
@@ -237,11 +250,19 @@ static bool IsCallPermitted(const MahjongGameView& GameView, CallOrdering Orderi
 }
 
 void CommonMahjongPlayer::UpdateAllowedCalls() {
+    if (bHasPendingDelayedCall && NextDiscardPlayer != -1) {
+        CurrentAllowedCalls.clear();
+        return;
+    }
+
     auto SortedHand = GameInfo.PlayerStates[System.SelfPlayerIdx].Hand;
     SortHand(SortedHand);
 
     CurrentAllowedCalls.clear();
     for (const auto& [Type, Ordering, Call] : Calls) {
+        if (bHasPendingDelayedCall && !Call->HasPriorityOverDelayExecution()) {
+            continue;
+        }
         if (IsCallPermitted(*this, Ordering, System.SelfPlayerIdx)) {
             if (auto Events = Call->GetAllowedEvents(System.SelfPlayerIdx, SortedHand);
                 !Events.Calls.empty()) {

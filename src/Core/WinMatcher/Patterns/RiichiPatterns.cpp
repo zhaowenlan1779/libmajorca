@@ -342,7 +342,9 @@ END_DEFINE_PATTERN()
 BEGIN_DEFINE_PATTERN(StealKong, 1, RP_None, {})
 
 const auto& LastEvent = Transcript().back();
-return LastEvent.Type == TranscriptEventType::Call && LastEvent.Player != Player;
+return LastEvent.Type == TranscriptEventType::Call && LastEvent.Player != Player &&
+       (Options.FlowerCountsAsStealKong ||
+        LastEvent.Data[0] != static_cast<int32>(CallType::Flower));
 
 END_DEFINE_PATTERN()
 

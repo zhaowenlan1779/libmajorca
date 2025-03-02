@@ -39,6 +39,9 @@ AllowedEvents SemiOpenKong::GetAllowedEvents(int32 Player, const FHand& SortedHa
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
     const auto& PlayerStates = Parent.GameInfo.PlayerStates;
     const bool bRiichi = PlayerStates[Player].bRiichi;
+    if (bRiichi) {
+        assert(LastPickedTiles.size() == 1);
+    }
 
     AllowedEvents Out{.bForceSelectLastPickedTile = bRiichi};
 
@@ -119,6 +122,18 @@ bool SemiOpenKong::ValidateCall(const FTranscriptEvent& Event) const {
 }
 
 void SemiOpenKong::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
+    auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
+    EraseSingle(Hand.PureHand, Event.Tiles[0]);
+
+    auto EventToSend = Event;
+    const auto& LastPickedTiles = Parent.GetLastPickedTiles();
+    EventToSend.bIsLastPickedTile = std::find(LastPickedTiles.begin(), LastPickedTiles.end(),
+                                              Event.Tiles[0]) != LastPickedTiles.end();
+    ApplyEvent(Game, std::move(EventToSend));
+    Parent.NextDiscardPlayer = -1;
+}
+
+void SemiOpenKong::ExecuteCallSecondPhase(CommonMahjong& Game, const FTranscriptEvent& Event) {
     const int32 ExposureIdx = Event.Data[1];
     auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
     auto& Exposure = Hand.Exposures[ExposureIdx];
@@ -134,13 +149,11 @@ void SemiOpenKong::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Even
     Exposure.Type = ExposureType::SemiOpenKong;
     Exposure.Tiles.emplace_back(AssignedTile);
     Exposure.OriginalTiles.emplace_back(Tile);
-    EraseSingle(Hand.PureHand, Tile);
 
     auto& PlayerStates = Parent.GameInfo.PlayerPersistentStates;
 
     auto EventToSend = Event;
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
-    EventToSend.bIsLastPickedTile = LastPickedTiles.back() == Event.Tiles[0];
     if (!Options.bScoreOnlyIfImmediate || std::find(LastPickedTiles.begin(), LastPickedTiles.end(),
                                                     Event.Tiles[0]) != LastPickedTiles.end()) {
         EventToSend.ScoreChanges = GetScoreChange(Event.Player, Event);
@@ -155,6 +168,11 @@ void SemiOpenKong::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Even
 }
 
 void SemiOpenKong::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
+    Parent.RemoveTileFromUnknownPureHand(SelfPlayerIdx, Event.Player, Event.Tiles[0]);
+    Parent.NextDiscardPlayer = -1;
+}
+
+void SemiOpenKong::OnEventSecondPhase(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
     const int32 ExposureIdx = Event.Data[1];
     auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
     auto& Exposure = Hand.Exposures[ExposureIdx];
@@ -170,7 +188,6 @@ void SemiOpenKong::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
     Exposure.Type = ExposureType::SemiOpenKong;
     Exposure.Tiles.emplace_back(AssignedTile);
     Exposure.OriginalTiles.emplace_back(Tile);
-    Parent.RemoveTileFromUnknownPureHand(SelfPlayerIdx, Event.Player, Tile);
 
     SetNextPick(Event.Player, 1, true);
 }
@@ -178,19 +195,4 @@ void SemiOpenKong::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
 std::vector<int32> SemiOpenKong::GetScoreChange(int32 Player, const FTranscriptEvent& Event) const {
     std::vector<int32> ScoreChanges(Parent.GameInfo.PlayerStates.size());
     return ScoreChanges;
-}
-
-void SemiOpenKong::TryCancelLastKong() {
-    const auto& Event = Parent.Transcript.back();
-    if (Event.Type != TranscriptEventType::Call ||
-        static_cast<CallType>(Event.Data[0]) != CallType::SemiOpenKong) {
-        return;
-    }
-
-    const int32 ExposureIdx = Event.Data[1];
-    auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
-    auto& Exposure = Hand.Exposures[ExposureIdx];
-    Exposure.Type = ExposureType::Pung;
-    Exposure.Tiles.pop_back();
-    Exposure.OriginalTiles.pop_back();
 }

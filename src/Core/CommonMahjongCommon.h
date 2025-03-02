@@ -29,15 +29,21 @@ struct MahjongGameView {
         return GameInfo.GetNumRemainingTiles();
     }
 
-    std::vector<FTile> GetLastPickedTiles() const {
+    std::vector<FTile> GetLastPickedTiles(CallType SkipCallType = CallType::None) const {
         if (Transcript.empty()) {
             return {};
         }
-        const auto& Event = Transcript.back();
-        if (Event.Type != TranscriptEventType::Pick) {
-            return {};
+        int32 Index = Transcript.size() - 1;
+        while (Index > 0) {
+            if (Transcript[Index].Type == TranscriptEventType::Pick ||
+                (Transcript[Index].Type == TranscriptEventType::Call &&
+                 Transcript[Index].Data[0] != static_cast<int32>(SkipCallType))) {
+
+                break;
+            }
+            --Index;
         }
-        return Event.Tiles;
+        return Transcript[Index].Tiles;
     }
 
     void RemoveTileFromUnknownPureHand(int32 SelfIdx, int32 Player, const FTile& Tile);

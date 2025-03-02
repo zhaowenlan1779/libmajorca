@@ -172,7 +172,7 @@ private:
     friend class EventSelectionManager;
 };
 
-class ScrollableMenu : public CursesWindow, public Dialog {
+class ScrollableMenu final : public CursesWindow, public Dialog {
 public:
     explicit ScrollableMenu(const CursesRect& Rect, std::vector<std::vector<chtype>> Items,
                             std::function<void(int32)> OnItemSelected,

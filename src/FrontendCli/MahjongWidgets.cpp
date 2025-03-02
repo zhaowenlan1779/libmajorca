@@ -818,8 +818,8 @@ static std::string GetGameStateText(const FGameInfo& GameInfo, const CenterSquar
 }
 
 static void DrawPlayerScore(WINDOW* Window, const CursesRect& Dimensions, int32 DisplayPosition,
-                            int32 Seat, int32 Score, const CenterSquareOptions& Options,
-                            bool bIsActive) {
+                            int32 Seat, int32 Score, bool bRiichi,
+                            const CenterSquareOptions& Options, bool bIsActive) {
     std::vector<chtype> Out;
     if (bIsActive) {
         if (DisplayPosition == 0) {
@@ -847,6 +847,11 @@ static void DrawPlayerScore(WINDOW* Window, const CursesRect& Dimensions, int32 
     Out.emplace_back(' ');
     const auto ScoreStr = std::to_string(Score / Options.ScoreResolution);
     Out.insert(Out.end(), ScoreStr.begin(), ScoreStr.end());
+
+    if (bRiichi) {
+        Out.emplace_back(' ');
+        Out.emplace_back(ACS_BULLET | ColorPairs::RED_WHITE);
+    }
 
     if (DisplayPosition == 0 || DisplayPosition == 2) {
         const int X = (Dimensions.width - Out.size()) / 2;
@@ -915,7 +920,8 @@ void CenterSquare::Update(const FGameInfo& GameInfo, int32 NextDiscardPlayer) {
         const int32 DisplayPosition = Parent.PlayerDisplayPositions[i];
         if (DisplayPosition != -1) {
             DrawPlayerScore(Window, Dimensions, DisplayPosition, GameInfo.CommonData.PlayerSeats[i],
-                            GameInfo.PlayerPersistentStates[i].Score, Options,
+                            GameInfo.PlayerPersistentStates[i].Score,
+                            GameInfo.PlayerStates[i].bRiichi, Options,
                             NextDiscardPlayer == static_cast<int32>(i));
         }
     }
@@ -1155,11 +1161,7 @@ void GameScreen::StartDiscard() {
     const auto& Hand = GetHand();
 
     const auto& LastEvent = GameView.Transcript.back();
-    const bool bWasJustRiichi = LastEvent.Type == TranscriptEventType::Call &&
-                                LastEvent.Player == System.SelfPlayerIdx &&
-                                LastEvent.Data[0] == static_cast<int32>(CallType::Riichi);
-    const bool bRiichi =
-        GameView.GameInfo.PlayerStates[System.SelfPlayerIdx].bRiichi && !bWasJustRiichi;
+    const bool bRiichi = GameView.GameInfo.PlayerStates[System.SelfPlayerIdx].bRiichi;
     AllowedEvents Discards{.bForceSelectLastPickedTile = bRiichi};
     auto& Player = dynamic_cast<CommonMahjongPlayer&>(*System.Player);
     const auto HandleTile = [this, &Player, &Discards](const FTile& Tile, bool bIsLastPicked) {
@@ -1253,6 +1255,10 @@ void GameScreen::ProcessCommand(Command Cmd) {
     }
     case Command::ReadyForDiscard: {
         StartCall(true);
+        break;
+    }
+    case Command::ReadyForGameEnd: {
+        // TODO: Show winning
         break;
     }
     case Command::CancelReady: {
