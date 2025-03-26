@@ -3,13 +3,14 @@
 
 #pragma once
 
-#include "Core/WinMatcher/WinMatcher.h"
 #include "Core/SearchCombination.h"
+#include "Core/WinMatcher/WinMatcher.h"
+
 
 struct CombinationWinOptions {
     std::vector<CombinationPattern> Combinations;
     bool DisallowIdenticalPairs = false;
-    int32 LimitNumAssignedTiles = 4;
+    int32 LimitNumAssignedTiles = -1;
 };
 
 class PatternMatcher;
@@ -22,9 +23,9 @@ public:
 
 protected:
     virtual bool IsWinningInForm(const FHand& SortedHand) const override;
-    virtual std::optional<WinningCombination> ScoreWin(int32 Player, const FHand& SortedHand,
-                                                       const std::optional<FTile>& LastTile,
-                                                       bool ExitEarly) const override;
+    virtual std::optional<WinningCombination> ScoreWin(
+        int32 Player, const FHand& SortedHand, const std::optional<FTile>& LastTile, bool ExitEarly,
+        const std::pair<FGameInfo, std::size_t>* WinSnapshot) const override;
 
     virtual std::optional<CombinationSearchResult> ValidateSpecial(
         const FHand& SortedHand, const std::optional<FTile>& LastTile) const {

@@ -29,8 +29,11 @@ bool CombinationWinMatcher::IsWinningInForm(const FHand& SortedHand) const {
 }
 
 std::optional<WinningCombination> CombinationWinMatcher::ScoreWin(
-    int32 Player, const FHand& SortedHand, const std::optional<FTile>& LastTile,
-    bool ExitEarly) const {
+    int32 Player, const FHand& SortedHand, const std::optional<FTile>& LastTile, bool ExitEarly,
+    const std::pair<FGameInfo, std::size_t>* InWinSnapshot) const {
+
+    WinSnapshot = InWinSnapshot;
+    SCOPE_EXIT({ WinSnapshot = nullptr; });
 
     const auto& mAllTiles = AllTiles();
 

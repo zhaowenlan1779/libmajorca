@@ -52,6 +52,6 @@ bool Ron::ValidateCall(const FTranscriptEvent& Event) const {
     return true;
 }
 
-void Ron::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
-    AddPendingWin(Game, Event);
+void Ron::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
+    AddPendingWin(Game, std::move(Event));
 }

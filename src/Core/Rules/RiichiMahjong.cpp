@@ -108,7 +108,8 @@ bool RiichiMahjongCommon::ValidateOrientations(int32 Player,
         return false;
     }
     const auto& Event = Transcript.back();
-    const bool bWasJustRiichi = Event.Type == TranscriptEventType::Call && Event.Player == Player &&
+    const bool bWasJustRiichi = Event.Type == TranscriptEventType::CallFirstPhase &&
+                                Event.Player == Player &&
                                 Event.Data[0] == static_cast<int32>(CallType::Riichi);
     if (bWasJustRiichi || GameInfo.PlayerStates[Player].bRiichi) {
         const auto& TileOrientations = GameInfo.PlayerStates[Player].Discards.TileOrientations;
@@ -147,7 +148,8 @@ Penalty RiichiMahjongCommon::ValidateDiscards(int32 Player, const std::vector<FT
 
     // Special case for discards after a riichi call / exposure call
     const auto& Event = Transcript.back();
-    if (Event.Type != TranscriptEventType::Call) {
+    if (Event.Type != TranscriptEventType::Call &&
+        Event.Type != TranscriptEventType::CallFirstPhase) {
         return PenaltyType::Allowed;
     }
     assert(Event.Player == Player);
@@ -169,6 +171,89 @@ RiichiMahjong::RiichiMahjong(const RiichiMahjongOptions& Options, CommonMahjongM
       RiichiMahjongCommon(Options) {}
 
 RiichiMahjong::~RiichiMahjong() = default;
+
+void RiichiMahjong::AddDoras(int32 NumDoras, int32 NumUraDoras) {
+    const int32 NumDorasToAdd = std::min(
+        RiichiOptions.NumMaxDoras - static_cast<int32>(GameInfo.DoraIndicators.size()), NumDoras);
+    const int32 NumUrasToAdd = std::min(RiichiOptions.NumMaxUraDoras -
+                                            static_cast<int32>(GameInfo.UraDoraIndicators.size()),
+                                        NumUraDoras);
+    if (NumDorasToAdd > 0) {
+        std::vector<FTile> NewDoraIndicators;
+        for (int32 i = 0; i < NumDorasToAdd; ++i) {
+            const int32 IndexFromBack =
+                RiichiOptions.FirstDoraLocationFromBack + 2 * GameInfo.DoraIndicators.size();
+
+            const auto& Tile = WallData[WallData.size() - 1 - IndexFromBack];
+            GameInfo.DoraIndicators.emplace_back(Tile);
+            NewDoraIndicators.emplace_back(Tile);
+        }
+
+        ApplyEvent({
+            .Type = TranscriptEventType::RevealDora,
+            .Tiles = std::move(NewDoraIndicators),
+            .Data = {std::min(NumUrasToAdd, 0)},
+        });
+    }
+    if (NumUrasToAdd > 0) {
+        for (int32 i = 0; i < NumUrasToAdd; ++i) {
+            const int32 IndexFromBack =
+                RiichiOptions.FirstDoraLocationFromBack + 2 * GameInfo.UraDoraIndicators.size() - 1;
+            const auto& Tile = WallData[WallData.size() - 1 - IndexFromBack];
+            GameInfo.UraDoraIndicators.emplace_back(Tile);
+        }
+    }
+}
+
+void RiichiMahjong::OnCharlestonEnd() {
+    CommonMahjong::OnCharlestonEnd();
+    AddDoras(RiichiOptions.NumDorasToStart, RiichiOptions.NumUraDorasToStart);
+}
+
+bool RiichiMahjong::HandleDiscard(int32 Player, FTranscriptEvent Event) {
+    const bool Result = CommonMahjong::HandleDiscard(Player, std::move(Event));
+    if (Result) {
+        if (NumDorasPending > 0 || NumUrasPending > 0) {
+            AddDoras(NumDorasPending, NumUrasPending);
+            NumDorasPending = NumUrasPending = 0;
+        }
+    }
+    return Result;
+}
+
+void RiichiMahjong::ExecuteCall(FTranscriptEvent Event, bool bIsSecondPhase) {
+    bool bShouldAddDora = false;
+    bool bShouldAddImmediately = false;
+    if (bIsSecondPhase) {
+        if (Event.Data[0] == static_cast<int32>(CallType::Flower)) {
+            ++NumFlowers;
+            bShouldAddDora = std::find(RiichiOptions.NumFlowersToAddDora.begin(),
+                                       RiichiOptions.NumFlowersToAddDora.end(),
+                                       NumFlowers) != RiichiOptions.NumFlowersToAddDora.end();
+            bShouldAddImmediately = RiichiOptions.bAddDoraImmediatelyForFlower;
+        } else if (Event.Data[0] == static_cast<int32>(CallType::SemiOpenKong)) {
+            bShouldAddDora = true;
+            bShouldAddImmediately = RiichiOptions.bAddDoraImmediatelyForSemiOpenKong;
+        }
+    } else {
+        if (Event.Data[0] == static_cast<int32>(CallType::ConcealedKong)) {
+            bShouldAddDora = true;
+            bShouldAddImmediately = RiichiOptions.bAddDoraImmediatelyForConcealedKong;
+        } else if (Event.Data[0] == static_cast<int32>(CallType::OpenKong)) {
+            bShouldAddDora = true;
+            bShouldAddImmediately = RiichiOptions.bAddDoraImmediatelyForOpenKong;
+        }
+    }
+    CommonMahjong::ExecuteCall(std::move(Event), bIsSecondPhase);
+    if (bShouldAddDora) {
+        if (bShouldAddImmediately) {
+            AddDoras(RiichiOptions.NumDorasToAddPerKong, RiichiOptions.NumUraDorasToAddPerKong);
+        } else {
+            NumDorasPending += RiichiOptions.NumDorasToAddPerKong;
+            NumUrasPending += RiichiOptions.NumUraDorasToAddPerKong;
+        }
+    }
+}
 
 RiichiMahjongPlayer::RiichiMahjongPlayer(const RiichiMahjongOptions& Options,
                                          MahjongClientSystem& System)

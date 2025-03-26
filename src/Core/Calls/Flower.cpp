@@ -78,7 +78,7 @@ bool Flower::CheckBasic(int32 Player) const {
     }
 
     if (!Options.bAllowFlowerAfterCall &&
-        (Parent.Transcript.empty() || Parent.Transcript.back().Type == TranscriptEventType::Call)) {
+        Parent.Transcript.back().Type == TranscriptEventType::Call) {
         // Do not allow kong after a call
         return false;
     }
@@ -146,20 +146,19 @@ FTile Flower::GetAssignedTile(const FTranscriptEvent& Event) const {
     return AssignedTile;
 }
 
-void Flower::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
+void Flower::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
     auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
     EraseSingle(Hand.PureHand, Event.Tiles[0]);
 
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
-    auto EventToSend = Event;
-    EventToSend.bIsLastPickedTile = std::find(LastPickedTiles.begin(), LastPickedTiles.end(),
+    Event.bIsLastPickedTile = std::find(LastPickedTiles.begin(), LastPickedTiles.end(),
                                               Event.Tiles[0]) != LastPickedTiles.end();
 
-    ApplyEvent(Game, std::move(EventToSend));
+    ApplyEvent(Game, std::move(Event));
     Parent.NextDiscardPlayer = -1;
 }
 
-void Flower::ExecuteCallSecondPhase(CommonMahjong& Game, const FTranscriptEvent& Event) {
+void Flower::ExecuteCallSecondPhase(CommonMahjong& Game, FTranscriptEvent Event) {
     auto& PlayerStates = Parent.GameInfo.PlayerStates;
     auto& Hand = PlayerStates[Event.Player].Hand;
 
@@ -174,7 +173,7 @@ void Flower::ExecuteCallSecondPhase(CommonMahjong& Game, const FTranscriptEvent&
     ExposureIt->Tiles.emplace_back(GetAssignedTile(Event));
     ExposureIt->OriginalTiles.emplace_back(Event.Tiles[0]);
 
-    ApplyEvent(Game, Event);
+    ApplyEvent(Game, std::move(Event));
     SetNextPick(Event.Player, 1, true);
 }
 

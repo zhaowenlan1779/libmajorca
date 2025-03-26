@@ -8,14 +8,23 @@ std::optional<FTranscriptEvent> MahjongCall::GetEventToCall() const {
     if (Parent.Transcript.empty()) {
         return {};
     }
-    int32 Idx = Parent.Transcript.size() - 1;
-    while (Parent.Transcript[Idx].Type == TranscriptEventType::CallDelayedExecution) {
-        --Idx;
+    const auto& LastEvent = Parent.Transcript.back();
+    if (LastEvent.Type == TranscriptEventType::Call) {
+        // This works if the call is the result of a delayed call made before a discard
+        if (Parent.Transcript.size() < 3) {
+            return {};
+        }
+        const auto& SecondLastEvent = Parent.Transcript[Parent.Transcript.size() - 2];
+        const auto& ThirdLastEvent = Parent.Transcript[Parent.Transcript.size() - 3];
+        if (SecondLastEvent.Type == TranscriptEventType::Discard &&
+            ThirdLastEvent.Type == TranscriptEventType::CallFirstPhase) {
+            return SecondLastEvent;
+        }
     }
-    if (Parent.Transcript[Idx].Type != TranscriptEventType::Discard) {
-        return {};
+    if (LastEvent.Type == TranscriptEventType::Discard) {
+        return LastEvent;
     }
-    return Parent.Transcript[Idx];
+    return {};
 }
 
 bool MahjongCall::HasInHand(int32 Player, std::vector<FTile> AdditionalTiles,

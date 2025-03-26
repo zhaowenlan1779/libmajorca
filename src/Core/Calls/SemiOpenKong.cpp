@@ -23,7 +23,7 @@ bool SemiOpenKong::CheckBasic(int32 Player) const {
     }
 
     if (!Options.bAllowKongAfterCall &&
-        (Parent.Transcript.empty() || Parent.Transcript.back().Type == TranscriptEventType::Call)) {
+        Parent.Transcript.back().Type == TranscriptEventType::Call) {
         // Do not allow kong after a call
         return false;
     }
@@ -121,19 +121,18 @@ bool SemiOpenKong::ValidateCall(const FTranscriptEvent& Event) const {
     }
 }
 
-void SemiOpenKong::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
+void SemiOpenKong::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
     auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
     EraseSingle(Hand.PureHand, Event.Tiles[0]);
 
-    auto EventToSend = Event;
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
-    EventToSend.bIsLastPickedTile = std::find(LastPickedTiles.begin(), LastPickedTiles.end(),
-                                              Event.Tiles[0]) != LastPickedTiles.end();
-    ApplyEvent(Game, std::move(EventToSend));
+    Event.bIsLastPickedTile = std::find(LastPickedTiles.begin(), LastPickedTiles.end(),
+                                        Event.Tiles[0]) != LastPickedTiles.end();
+    ApplyEvent(Game, std::move(Event));
     Parent.NextDiscardPlayer = -1;
 }
 
-void SemiOpenKong::ExecuteCallSecondPhase(CommonMahjong& Game, const FTranscriptEvent& Event) {
+void SemiOpenKong::ExecuteCallSecondPhase(CommonMahjong& Game, FTranscriptEvent Event) {
     const int32 ExposureIdx = Event.Data[1];
     auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
     auto& Exposure = Hand.Exposures[ExposureIdx];
@@ -152,16 +151,15 @@ void SemiOpenKong::ExecuteCallSecondPhase(CommonMahjong& Game, const FTranscript
 
     auto& PlayerStates = Parent.GameInfo.PlayerPersistentStates;
 
-    auto EventToSend = Event;
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
     if (!Options.bScoreOnlyIfImmediate || std::find(LastPickedTiles.begin(), LastPickedTiles.end(),
                                                     Event.Tiles[0]) != LastPickedTiles.end()) {
-        EventToSend.ScoreChanges = GetScoreChange(Event.Player, Event);
+        Event.ScoreChanges = GetScoreChange(Event.Player, Event);
     } else {
-        EventToSend.ScoreChanges.clear();
-        EventToSend.ScoreChanges.resize(PlayerStates.size());
+        Event.ScoreChanges.clear();
+        Event.ScoreChanges.resize(PlayerStates.size());
     }
-    ApplyEvent(Game, std::move(EventToSend), {}, true);
+    ApplyEvent(Game, std::move(Event), {}, true);
 
     // It is possible to "steal" the semi open kong
     SetNextPick(Event.Player, 1, true);

@@ -25,9 +25,8 @@ public:
 
     virtual AllowedEvents GetAllowedEvents(int32 Player, const FHand& SortedHand) const override;
     virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
-    virtual void ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) override;
-    virtual void ExecuteCallSecondPhase(CommonMahjong& Game,
-                                        const FTranscriptEvent& Event) override;
+    virtual void ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) override;
+    virtual void ExecuteCallSecondPhase(CommonMahjong& Game, FTranscriptEvent Event) override;
     virtual void OnEventSecondPhase(int32 SelfPlayerIdx, const FTranscriptEvent& Event) override;
 
     virtual bool ShouldDelayExecution() const override {

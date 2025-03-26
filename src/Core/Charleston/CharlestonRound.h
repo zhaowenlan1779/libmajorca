@@ -14,7 +14,7 @@ public:
     explicit CharlestonRound(CommonMahjong& Parent, const CharlestonRoundOptions& Options);
     virtual ~CharlestonRound();
 
-    virtual bool ProcessInput(const FTranscriptEvent& Event);
+    virtual bool ProcessInput(FTranscriptEvent Event);
 
 protected:
     CommonMahjong& Parent;

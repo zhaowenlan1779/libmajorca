@@ -78,19 +78,18 @@ bool Riichi::ValidateCall(const FTranscriptEvent& Event) const {
     return bExistsValidDiscard;
 }
 
-void Riichi::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
-    ApplyEvent(Game, Event);
+void Riichi::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
+    ApplyEvent(Game, std::move(Event));
 }
 
-void Riichi::ExecuteCallSecondPhase(CommonMahjong& Game, const FTranscriptEvent& Event) {
+void Riichi::ExecuteCallSecondPhase(CommonMahjong& Game, FTranscriptEvent Event) {
     auto& PlayerStates = Parent.GameInfo.PlayerStates;
     PlayerStates[Event.Player].bRiichi = true;
 
-    auto EventToSend = Event;
-    EventToSend.ScoreChanges.clear();
-    EventToSend.ScoreChanges.resize(PlayerStates.size());
-    EventToSend.ScoreChanges[Event.Player] = -Options.Price;
-    ApplyEvent(Game, std::move(EventToSend), {}, true);
+    Event.ScoreChanges.clear();
+    Event.ScoreChanges.resize(PlayerStates.size());
+    Event.ScoreChanges[Event.Player] = -Options.Price;
+    ApplyEvent(Game, std::move(Event), {}, true);
 }
 
 void Riichi::OnEventSecondPhase(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {

@@ -47,7 +47,7 @@ CommonMahjongMatch::OyaRepeat CommonMahjongMatch::CheckOyaRepeat(
         }
     }
 
-    if (Event.Data[0] == static_cast<int32>(NewGameReason::Chonbo)) {
+    if (Event.Data[0] == static_cast<int32>(GameEndReason::Chonbo)) {
         if (std::find(Chonbos.begin(), Chonbos.end(), OyaPlayer) == Chonbos.end()) {
             return Options.bOyaRepeatsOnOtherChonbo ? OyaRepeat : OyaRepeat::Never;
         } else {
@@ -55,8 +55,8 @@ CommonMahjongMatch::OyaRepeat CommonMahjongMatch::CheckOyaRepeat(
         }
     }
 
-    if (Event.Data[0] != static_cast<int32>(NewGameReason::Normal) &&
-        Event.Data[0] != static_cast<int32>(NewGameReason::WallGame)) {
+    if (Event.Data[0] != static_cast<int32>(GameEndReason::Normal) &&
+        Event.Data[0] != static_cast<int32>(GameEndReason::WallGame)) {
 
         return Options.bOyaRepeatsOnSpecialNoGame ? OyaRepeat : OyaRepeat::Never;
     }
@@ -151,6 +151,8 @@ bool CommonMahjongMatch::IsAllLast() const {
 }
 
 void CommonMahjongMatch::OnGameEnd(FTranscriptEvent Event) {
+    Game->RevealWinSnapshots();
+
     const auto Repeat = CheckOyaRepeat(Event);
     Event.Data.emplace_back(static_cast<int32>(Repeat == OyaRepeat::Optional));
 
@@ -270,7 +272,7 @@ void CommonMahjongMatch::RotatePlayerSeats(std::vector<int32>& Seats) const {
     }
 }
 
-bool CommonMahjongMatch::ProcessInput(int32 Player, const FTranscriptEvent& Event) {
+bool CommonMahjongMatch::ProcessInput(int32 Player, FTranscriptEvent Event) {
     if (Event.Player != Player) {
         return false;
     }
@@ -282,7 +284,7 @@ bool CommonMahjongMatch::ProcessInput(int32 Player, const FTranscriptEvent& Even
         return HandleGameEndOk(Event);
     }
 
-    return Game->ProcessInput(Player, Event);
+    return Game->ProcessInput(Player, std::move(Event));
 }
 
 bool CommonMahjongMatch::HandleGameEndOk(const FTranscriptEvent& Event) {

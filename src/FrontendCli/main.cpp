@@ -148,7 +148,7 @@ int main() {
     ClientSystem.SelfPlayerIdx = 2;
 
     auto& Player = static_cast<CommonMahjongPlayer&>(*ClientSystem.Player);
-    ClientSystem.Frontend = std::make_unique<GameScreen>(App, ClientSystem, Player, 4);
+    ClientSystem.Frontend = std::make_unique<GameScreen>(App, ClientSystem, Player, Player.GetWinMatcher(), 4);
 
     static_cast<DummyServer&>(*ServerSystem.Server)
         .SetClient(2, static_cast<DummyClient*>(ClientSystem.Client.get()));

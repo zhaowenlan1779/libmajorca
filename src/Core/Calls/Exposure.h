@@ -17,7 +17,7 @@ public:
     virtual bool CheckCall(int32 Player, const FHand& SortedHand) const override;
     virtual AllowedEvents GetAllowedEvents(int32 Player, const FHand& SortedHand) const override;
     virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
-    virtual void ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) override;
+    virtual void ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) override;
     virtual void OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) override;
 
 private:

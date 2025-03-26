@@ -35,6 +35,7 @@ enum class TileType : uint8 {
     WildAssignedAka,
     WildAssignedTransparent,
     WildAssignedAkaTransparent,
+    Virtual,
 };
 
 constexpr bool IsTransparent(TileType Type) {
@@ -237,6 +238,7 @@ struct FGameInfo {
     int32 WallIndex = 0;
     int32 WallIndexBack = 0;
     std::vector<FTile> DoraIndicators;
+    std::vector<FTile> UraDoraIndicators;
     std::vector<FPlayerPersistentState> PlayerPersistentStates;
     std::vector<FPlayerInfo> PlayerStates;
 
@@ -264,7 +266,7 @@ enum class CallType : uint8 {
     DeadHand,
 };
 
-enum class NewGameReason : uint8 {
+enum class GameEndReason : uint8 {
     Normal,
     WallGame,
     NineNine,
@@ -290,16 +292,18 @@ enum class TranscriptEventType : uint8 {
 
     // Event only
     Pick,
-    CallDelayedExecution,
+    CallFirstPhase,
     Win,
     Chonbo,
     GameStart,
     WallGame,
     GameEnd,
     CharlestonPick,
+    RevealDora,
 
     // Event only (not on transcript)
-    RevealPureHand,
+    RevealUraDora,
+    RevealWinSnapshot,
 };
 
 struct FTranscriptEvent {
@@ -314,6 +318,7 @@ struct FTranscriptEvent {
 struct FGameTranscript {
     FGameCommonData CommonData;
     std::vector<FTranscriptEvent> Transcript;
+    std::vector<FTranscriptEvent> FullTranscript;
 };
 
 class MahjongBackend {
@@ -324,14 +329,14 @@ public:
 
     // Processes a player's action, represented as an event (sometimes with incomplete fields).
     // Returns true if successful, false otherwise.
-    virtual bool ProcessInput(int32 Player, const FTranscriptEvent& Event) = 0;
+    virtual bool ProcessInput(int32 Player, FTranscriptEvent Event) = 0;
 };
 
 class MahjongPlayer {
 public:
     virtual ~MahjongPlayer() {}
 
-    virtual void ProcessEvent(const FTranscriptEvent& Event) = 0;
+    virtual void ProcessEvent(FTranscriptEvent Event) = 0;
 };
 
 class MahjongFrontend {

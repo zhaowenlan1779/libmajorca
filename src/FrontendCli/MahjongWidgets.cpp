@@ -3,9 +3,12 @@
 
 #include <array>
 #include <unordered_map>
+#include <spdlog/fmt/fmt.h>
 #include <spdlog/spdlog.h>
 #include "Core/Calls/Exposure.h"
 #include "Core/CommonMahjongPlayer.h"
+#include "Core/WinMatcher/Patterns/RiichiPatterns.h"
+#include "Core/WinMatcher/WinMatcher.h"
 #include "FrontendCli/MahjongWidgets.h"
 
 namespace {
@@ -927,9 +930,326 @@ void CenterSquare::Update(const FGameInfo& GameInfo, int32 NextDiscardPlayer) {
     }
 }
 
+WinDialog::WinDialog(const GameScreen& InParent, const WinDialogOptions& InOptions,
+                     std::vector<Page> InPages,
+                     std::function<void()> InOnComplete)
+    : CursesWindow(ComputeCenterRect(InParent.Dimensions, InOptions.Height, InOptions.Width)),
+      Parent(InParent), Options(InOptions), Pages(std::move(InPages)),
+      OnComplete(std::move(InOnComplete)) {
+    NextPage();
+}
+
+WinDialog::~WinDialog() = default;
+
+static std::vector<chtype> GetGameInfoStateText(const FGameInfo& GameInfo,
+                                                const WinDialogOptions& Options) {
+    const auto GameInfoStr = GetGameInfoText(GameInfo.CommonData);
+    std::vector<chtype> Out{GameInfoStr.begin(), GameInfoStr.end()};
+
+    if (Options.bShowRiichiAmount) {
+        Out.emplace_back(' ');
+        Out.emplace_back(ColorPairs::RED_WHITE | ACS_BULLET);
+        Out.emplace_back(' ');
+        const auto ScoreStr =
+            std::to_string(GameInfo.CommonData.RiichiAmount / Options.RiichiAmountResolution);
+        Out.insert(Out.end(), ScoreStr.begin(), ScoreStr.end());
+    }
+    return Out;
+}
+
+constexpr int ScoreBoxHeight = 2;
+constexpr int ScoreBoxWidth = 20;
+
+static void DrawScoreBox(WINDOW* Window, int Y, int X, int32 Seat, int32 InitScore, int32 Change) {
+    if (Seat == 0) {
+        mvwaddch(Window, Y, X + 1, 'E');
+    } else if (Seat == 1) {
+        mvwaddch(Window, Y, X + 1, 'S');
+    } else if (Seat == 2) {
+        mvwaddch(Window, Y, X + 1, 'W');
+    } else if (Seat == 3) {
+        mvwaddch(Window, Y, X + 1, 'N');
+    }
+
+    const auto FirstLine = Change == 0 ? std::to_string(InitScore)
+                                       : (Change > 0 ? fmt::format("{}+{}", InitScore, Change)
+                                                     : fmt::format("{}-{}", InitScore, -Change));
+    mvwaddnstr(Window, Y, X + ScoreBoxWidth - 1 - FirstLine.size(), FirstLine.c_str(),
+               FirstLine.size());
+
+    if (Change != 0) {
+        const auto SecondLine = fmt::format("={}", InitScore + Change);
+        mvwaddnstr(Window, Y + 1, X + ScoreBoxWidth - 1 - SecondLine.size(), SecondLine.c_str(),
+                   SecondLine.size());
+    }
+}
+
+void WinDialog::UpdateCommon(const FGameInfo& GameInfo, const FTranscriptEvent& ScoreEvent) {
+    StartTime = std::chrono::system_clock::now();
+    box(Window, 0, 0);
+
+    // Draw game info state
+    const auto GameInfoState = GetGameInfoStateText(GameInfo, Options);
+    mvwaddchnstr(Window, 4, Dimensions.width - 3 - GameInfoState.size(), GameInfoState.data(),
+                 GameInfoState.size());
+
+    // Draw score changes
+    const int ScoreBottomY = Dimensions.height - 2;
+    for (std::size_t i = 0; i < Parent.PlayerDisplayPositions.size(); ++i) {
+        const int32 DisplayPosition = Parent.PlayerDisplayPositions[i];
+
+        int X = 0;
+        if (DisplayPosition == 0 || DisplayPosition == 2) {
+            X = Dimensions.width / 2 - ScoreBoxWidth / 2;
+        } else if (DisplayPosition == 1) {
+            X = Dimensions.width / 2 + ScoreBoxWidth / 2;
+        } else {
+            X = Dimensions.width / 2 - ScoreBoxWidth * 3 / 2;
+        }
+
+        int Y = 0;
+        if (DisplayPosition == 1 || DisplayPosition == 3) {
+            Y = ScoreBottomY - 2 * ScoreBoxHeight;
+        } else if (DisplayPosition == 0) {
+            Y = ScoreBottomY - ScoreBoxHeight;
+        } else {
+            Y = ScoreBottomY - 3 * ScoreBoxHeight;
+        }
+        DrawScoreBox(Window, Y, X, GameInfo.CommonData.PlayerSeats[i], GameInfo.PlayerPersistentStates[i].Score,
+                     ScoreEvent.ScoreChanges.empty() ? 0 : ScoreEvent.ScoreChanges[i]);
+    }
+}
+
+void WinDialog::UpdateWin(const FGameInfo& GameInfo, const WinningCombination& Win, const FTranscriptEvent& CallEvent,
+                          const FTranscriptEvent& WinEvent) {
+
+    UpdateCommon(GameInfo, WinEvent);
+
+    // Draw dora indicators
+    {
+        std::vector<TileDrawInfo> Tiles;
+        const auto DrawDoras = [this, &Tiles](const std::vector<FTile>& DoraIndicators, int Y) {
+            int X = 2;
+            for (std::size_t i = 0; i < DoraIndicators.size(); ++i) {
+                Tiles.emplace_back(Y, X, DoraIndicators[i], std::nullopt, TileOrientation::Normal,
+                                   HighlightType::Normal);
+                X += GetWidth(TileOrientation::Normal) - 1;
+            }
+
+            for (std::size_t i = DoraIndicators.size();
+                 i < static_cast<std::size_t>(Options.NumDoraIndicators); ++i) {
+                Tiles.emplace_back(Y, X, FTile{}, std::nullopt, TileOrientation::Concealed,
+                                   HighlightType::Normal);
+                X += GetWidth(TileOrientation::Normal) - 1;
+            }
+        };
+        DrawDoras(GameInfo.DoraIndicators, 4);
+
+        const bool bShowUraDora = GameInfo.PlayerStates[CallEvent.Player].bRiichi
+                                      ? Options.bShowUraDoraIfRiichi
+                                      : Options.bShowUraDoraIfNoRiichi;
+        if (bShowUraDora) {
+            DrawDoras(GameInfo.UraDoraIndicators, 4 + GetHeight(TileOrientation::Normal) - 1);
+        }
+
+        DrawAndHighlightTiles(Window, Tiles);
+    }
+
+    // Draw title
+    const int32 DisplayPosition = Parent.PlayerDisplayPositions[CallEvent.Player];
+
+    std::vector<chtype> Title;
+    if (DisplayPosition == 0) {
+        Title.emplace_back(ACS_DARROW);
+    } else if (DisplayPosition == 1) {
+        Title.emplace_back(ACS_RARROW);
+    } else if (DisplayPosition == 2) {
+        Title.emplace_back(ACS_UARROW);
+    } else {
+        Title.emplace_back(ACS_LARROW);
+    }
+
+    const int32 Seat = GameInfo.CommonData.PlayerSeats[CallEvent.Player];
+    std::string WinnerSeat;
+    if (Seat == 0) {
+        WinnerSeat = "East";
+    } else if (Seat == 1) {
+        WinnerSeat = "South";
+    } else if (Seat == 2) {
+        WinnerSeat = "West";
+    } else {
+        WinnerSeat = "North";
+    }
+    Title.emplace_back(' ');
+    Title.insert(Title.end(), WinnerSeat.begin(), WinnerSeat.end());
+    Title.emplace_back(' ');
+
+    if (CallEvent.Data[0] == static_cast<int32>(CallType::Ron)) {
+        static constexpr std::string_view Ron = "Ron";
+        Title.insert(Title.end(), Ron.begin(), Ron.end());
+    } else {
+        static constexpr std::string_view Tsumo = "Tsumo";
+        Title.insert(Title.end(), Tsumo.begin(), Tsumo.end());
+    }
+    if (Pages.size() != 1) {
+        const auto PageStr = fmt::format(" ({}/{})", CurPage + 1, Pages.size());
+        Title.insert(Title.end(), PageStr.begin(), PageStr.end());
+    }
+    mvwaddchnstr(Window, 2, Dimensions.width / 2 - Title.size() / 2, Title.data(), Title.size());
+
+    // Draw patterns
+    static const std::unordered_map<int32, std::string> PatternNames{
+        {ToPatternID(RiichiPatterns::FourteenCardinals), "Fourteen Cardinals"},
+        {ToPatternID(RiichiPatterns::FourteenCardinalsPure), "Fourteen Cardinals Thirteen Waits"},
+        {ToPatternID(RiichiPatterns::FourConcealedPungs), "Four Concealed Pungs"},
+        {ToPatternID(RiichiPatterns::FourConcealedPungsFinalPair),
+         "Four Concealed Pungs Complete In Hand"},
+        {ToPatternID(RiichiPatterns::MajorDragons), "Major Three Dragons"},
+        {ToPatternID(RiichiPatterns::MinorWinds), "Minor Four Winds"},
+        {ToPatternID(RiichiPatterns::MajorWinds), "Major Four Winds"},
+        {ToPatternID(RiichiPatterns::AllSymbols), "All Symbols"},
+        {ToPatternID(RiichiPatterns::AllGreen), "All Green"},
+        {ToPatternID(RiichiPatterns::AllCardinalsStrong), "All One-Nine Tiles"},
+        {ToPatternID(RiichiPatterns::ChuRen), "Chu-Ren"},
+        {ToPatternID(RiichiPatterns::ChuRenPure), "Pure Chu-Ren"},
+        {ToPatternID(RiichiPatterns::FourKongs), "Four Kongs"},
+        {ToPatternID(RiichiPatterns::HeavenWin), "Heaven Win"},
+        {ToPatternID(RiichiPatterns::EarthWin), "Earth Win"},
+        {ToPatternID(RiichiPatterns::HumanWin), "Human Win"},
+        {ToPatternID(RiichiPatterns::Riichi), "Riichi"},
+        {ToPatternID(RiichiPatterns::YiPaTsu), "Immediate"},
+        {ToPatternID(RiichiPatterns::Tsumo), "Tsumo"},
+        {ToPatternID(RiichiPatterns::PinHu), "PinHu (All Chows)"},
+        {ToPatternID(RiichiPatterns::DanYao), "DanYao (No Cardinals)"},
+        {ToPatternID(RiichiPatterns::YiPeiKo), "YiPeiKo (Pair of Chows)"},
+        {ToPatternID(RiichiPatterns::YakuP), "White Dragon"},
+        {ToPatternID(RiichiPatterns::YakuF), "Green Dragon"},
+        {ToPatternID(RiichiPatterns::YakuC), "Red Dragon"},
+        {ToPatternID(RiichiPatterns::YakuRoundWind), "Round Wind"},
+        {ToPatternID(RiichiPatterns::YakuSelfWind), "Own Wind"},
+        {ToPatternID(RiichiPatterns::YakuHaiGeneral), "Yaku Pung"},
+        {ToPatternID(RiichiPatterns::KongTsumo), "Tsumo from Kong"},
+        {ToPatternID(RiichiPatterns::StealKong), "Steal Kong"},
+        {ToPatternID(RiichiPatterns::LastTsumo), "Final Tsumo"},
+        {ToPatternID(RiichiPatterns::LastRon), "Final Ron"},
+        {ToPatternID(RiichiPatterns::ThreeSuitChows), "Three Suits Same Chows"},
+        {ToPatternID(RiichiPatterns::OneSuitStraight), "One Suit Straight"},
+        {ToPatternID(RiichiPatterns::ContainsCardinalsWeak), "All Contains Cardinals"},
+        {ToPatternID(RiichiPatterns::SevenPairs), "Seven Pairs"},
+        {ToPatternID(RiichiPatterns::AllPungKong), "All Pungs/Kongs"},
+        {ToPatternID(RiichiPatterns::ThreeConcealedPung), "Three Concealed Pungs"},
+        {ToPatternID(RiichiPatterns::ThreeKongs), "Three Kongs"},
+        {ToPatternID(RiichiPatterns::ThreeSuitPungs), "Three Suits Same Pungs"},
+        {ToPatternID(RiichiPatterns::AllCardinalsWeak), "All Cardinals"},
+        {ToPatternID(RiichiPatterns::MinorDragons), "Minor Three Dragons"},
+        {ToPatternID(RiichiPatterns::DoubleRiichi), "Double Riichi"},
+        {ToPatternID(RiichiPatterns::OneSuitWeak), "One Suit"},
+        {ToPatternID(RiichiPatterns::ContainsCardinalsStrong), "All Contains One-Nine"},
+        {ToPatternID(RiichiPatterns::TwoPeiKo), "Two Pairs of Chows"},
+        {ToPatternID(RiichiPatterns::OneSuitStrong), "Pure One Suit"},
+        {ToPatternID(RiichiPatterns::StealRiichi), "Steal Riichi"},
+        {ToPatternID(RiichiPatterns::AllBorrow), "All From Others"},
+        {ToPatternID(RiichiPatterns::Dora), "Dora"},
+        {ToPatternID(RiichiPatterns::UraDora), "Ura Dora"},
+        {ToPatternID(RiichiPatterns::AkaDora), "Aka Dora"},
+        {ToPatternID(RiichiPatterns::AllAkaBonus), "All Aka Doras"},
+    };
+
+    const bool bHasYakuman = Win.Han >= 1000;
+    if (bHasYakuman) {
+        int Y = 10;
+        for (const auto& Pattern : Win.Patterns) {
+            const auto& PatternName = PatternNames.at(Pattern.PatternId);
+            mvwaddnstr(Window, Y, Dimensions.width / 2 - PatternName.size() / 2,
+                       PatternName.c_str(), PatternName.size());
+            ++Y;
+        }
+    } else {
+        // Two column layout
+        const int StartY = 10;
+        const int WidthPerColumn = (Dimensions.width - 10) / 2;
+        const int LeftX = 3;
+        const int RightX = Dimensions.width - 4 - WidthPerColumn;
+
+        for (std::size_t i = 0; i < Win.Patterns.size(); ++i) {
+            const bool bOnLeft = i < (Win.Patterns.size() + 1) / 2;
+            const int X = bOnLeft ? LeftX : RightX;
+            const int Y = bOnLeft ? StartY + i : StartY + (i - (Win.Patterns.size() + 1) / 2);
+            const auto& Pattern = Win.Patterns[i];
+            const auto& PatternName = PatternNames.at(Pattern.PatternId);
+            mvwaddnstr(Window, Y, X, PatternName.c_str(), PatternName.size());
+
+            const auto BaseScoreStr = std::to_string(Pattern.BaseScore);
+            mvwaddnstr(Window, Y, X + WidthPerColumn - BaseScoreStr.size(), BaseScoreStr.data(),
+                       BaseScoreStr.size());
+        }
+    }
+
+    const std::string FuText = Win.Fu == 0 ? "" : fmt::format("{} Fu ", Win.Fu);
+    const std::string HanText =
+        bHasYakuman ? (Win.Han == 1000 ? "Yakuman" : fmt::format("{}x Yakuman", Win.Han / 1000))
+                    : fmt::format("{} Han", Win.Han);
+    const auto ScoreText = fmt::format("{}{}", FuText, HanText);
+    mvwaddnstr(Window, Dimensions.height - 4 - 3 * ScoreBoxHeight,
+               Dimensions.width / 2 - ScoreText.size() / 2, ScoreText.c_str(), ScoreText.size());
+}
+
+void WinDialog::UpdateNoGame(const FGameInfo& GameInfo, const FTranscriptEvent& NoGameEvent) {
+    UpdateCommon(GameInfo, NoGameEvent);
+
+    // Draw title
+    static const std::unordered_map<GameEndReason, std::string> GameEndReasonText{
+        {GameEndReason::NineNine, "Nine Kinds of Cardinals"},
+        {GameEndReason::FourWinds, "Four Identical Wind Discards"},
+        {GameEndReason::FourKongs, "Four Kongs"},
+        {GameEndReason::FourRiichi, "Four Riichi"},
+        {GameEndReason::MultiRon, "Multiple Ron"},
+        {GameEndReason::WallGame, "Wall Game"},
+    };
+    assert(NoGameEvent.Type == TranscriptEventType::GameEnd);
+
+    const auto& Title = GameEndReasonText.at(static_cast<GameEndReason>(NoGameEvent.Data[0]));
+    mvwaddnstr(Window, 2, Dimensions.width / 2 - Title.size() / 2, Title.data(), Title.size());
+}
+
+void WinDialog::NextPage() {
+    if (CurPage == static_cast<int32>(Pages.size()) - 1) {
+        OnComplete();
+    } else {
+        ++CurPage;
+        const auto& [Page, GameInfo] = Pages[CurPage];
+        if (const auto* Win = std::get_if<WinPage>(&Page)) {
+            const auto& [WinComb, CallEvent, WinEvent] = *Win;
+            UpdateWin(GameInfo, WinComb, CallEvent, WinEvent);
+        } else if (const auto* NoGame = std::get_if<NoGamePage>(&Page)) {
+            UpdateNoGame(GameInfo, *NoGame);
+        }
+    }
+}
+
+void WinDialog::ProcessEvents() {
+    if (std::chrono::system_clock::now() >= StartTime + Options.AutoConfirmTime) {
+        StartTime = std::chrono::system_clock::time_point::max();
+        NextPage();
+        return;
+    }
+    int c;
+    while ((c = getch()) != ERR) {
+        switch (c) {
+        case KEY_ENTER:
+        case '\n':
+        case 27: {
+            NextPage();
+            return;
+        }
+        }
+    }
+}
+
 GameScreen::GameScreen(CursesApplication& InApp, MahjongClientSystem& InSystem,
-                       MahjongGameView& InGameView, std::size_t NumPlayers)
-    : App(InApp), System(InSystem), GameView(InGameView) {
+                       MahjongGameView& InGameView, 
+                       const WinMatcher& InWinMatch, std::size_t NumPlayers)
+    : App(InApp), System(InSystem), GameView(InGameView), WinMatch(InWinMatch) {
     Dimensions = {LINES, COLS, 0, 0};
     Square = std::make_shared<CenterSquare>(*this, CenterSquareOptions{
                                                        .Height = 13,
@@ -1005,7 +1325,7 @@ void GameScreen::Update() {
                 if (LastEvent.Type == TranscriptEventType::Pick) {
                     bWasLastPick = true;
                 }
-                if (LastEvent.Type == TranscriptEventType::Call &&
+                if (LastEvent.Type == TranscriptEventType::CallFirstPhase &&
                     LastEvent.Data[0] == static_cast<int32>(CallType::Riichi)) {
                     bWasLastPick = true;
                 }
@@ -1042,7 +1362,8 @@ static CursesRect GetMenuRect(int Y, int X, const std::vector<std::vector<chtype
 }
 
 std::vector<chtype> GameScreen::GetCallEventName(const FTranscriptEvent& Event) const {
-    assert(Event.Type == TranscriptEventType::Call);
+    assert(Event.Type == TranscriptEventType::Call ||
+           Event.Type == TranscriptEventType::CallFirstPhase);
     const auto& Hand = GetHand();
     const auto Type = static_cast<CallType>(Event.Data[0]);
     switch (Type) {
@@ -1212,9 +1533,46 @@ void GameScreen::StartDiscard() {
     }
 }
 
+void GameScreen::StartWinDialog() {
+    const auto& LastEvent = GameView.Transcript.back();
+    assert(LastEvent.Type == TranscriptEventType::GameEnd);
+
+    std::vector<WinDialog::Page> Pages;
+    if (LastEvent.Data[0] != static_cast<int32>(GameEndReason::Normal)) {
+        const auto& [LastGameInfo, _] = GameView.WinSnapshot.back();
+        Pages.emplace_back(WinDialog::NoGamePage{LastEvent}, LastGameInfo);
+    }
+    for (std::size_t i = 0; i < GameView.WinSnapshot.size() - 1; ++i) {
+        const auto& [WinGameInfo, EventIdx] = GameView.WinSnapshot[i];
+        const auto& WinEvent = GameView.Transcript[EventIdx];
+        assert(WinEvent.Type == TranscriptEventType::Win);
+        
+        auto Win = WinMatch.ScoreWin(WinEvent.Player, &GameView.WinSnapshot[i]);
+        assert(Win);
+
+        int32 j = static_cast<int32>(EventIdx) - 1;
+        while (j >= 0 && (GameView.Transcript[j].Type != TranscriptEventType::Call || GameView.Transcript[j].Player != WinEvent.Player)) {
+            --j;
+        }
+        assert(j >= 0);
+
+        Pages.emplace_back(WinDialog::WinPage{*Win, GameView.Transcript[j], WinEvent}, WinGameInfo);
+    }
+    WinnerDialog = std::make_shared<WinDialog>(*this, WinDialogOptions{}, std::move(Pages), [this] {
+        System.Client->SendInput({
+            .Type = TranscriptEventType::GameEndOk,
+            .Player = System.SelfPlayerIdx,
+        });
+        WinnerDialog.reset();
+    });
+    App.AddChild(WinnerDialog);
+    App.AddDialog(WinnerDialog);
+}
+
 void GameScreen::CancelInteractive() {
     Menu.reset();
     EventSelector.reset();
+    WinnerDialog.reset();
 }
 
 void GameScreen::ProcessEvent(const FTranscriptEvent& Event) {
@@ -1224,7 +1582,8 @@ void GameScreen::ProcessEvent(const FTranscriptEvent& Event) {
         bLastDiscardWasPicked = Event.bIsLastPickedTile;
         break;
     }
-    case TranscriptEventType::Call: {
+    case TranscriptEventType::Call:
+    case TranscriptEventType::CallFirstPhase: {
         PlayerLastCalls[Event.Player] = {
             static_cast<CallType>(Event.Data[0]),
             std::chrono::system_clock::now(),
@@ -1258,7 +1617,7 @@ void GameScreen::ProcessCommand(Command Cmd) {
         break;
     }
     case Command::ReadyForGameEnd: {
-        // TODO: Show winning
+        StartWinDialog();
         break;
     }
     case Command::CancelReady: {

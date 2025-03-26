@@ -192,8 +192,6 @@ if (!GameInfo().PlayerStates[Player].bRiichi) {
 
 const auto& mTranscript = Transcript();
 bool bHasDiscard = false;
-// Skip the latest event; it is allowed to steal a kong on ipa-tsu because the kong is not completed
-// yet
 for (int32 i = mTranscript.size() - 2; i >= 0; --i) {
     if (mTranscript[i].Type == TranscriptEventType::Call && mTranscript[i].Player == Player &&
         mTranscript[i].Data[0] == static_cast<int32>(CallType::Riichi)) {
@@ -203,10 +201,7 @@ for (int32 i = mTranscript.size() - 2; i >= 0; --i) {
         return false;
     }
     if (mTranscript[i].Type == TranscriptEventType::Discard && mTranscript[i].Player == Player) {
-        if (bHasDiscard) {
-            return false;
-        }
-        bHasDiscard = true;
+        return false;
     }
 }
 assert(false);
@@ -342,7 +337,7 @@ END_DEFINE_PATTERN()
 BEGIN_DEFINE_PATTERN(StealKong, 1, RP_None, {})
 
 const auto& LastEvent = Transcript().back();
-return LastEvent.Type == TranscriptEventType::Call && LastEvent.Player != Player &&
+return LastEvent.Type == TranscriptEventType::CallFirstPhase && LastEvent.Player != Player &&
        (Options.FlowerCountsAsStealKong ||
         LastEvent.Data[0] != static_cast<int32>(CallType::Flower));
 
@@ -904,7 +899,7 @@ if (mTranscript.size() < 2) {
 const auto& LastEvent = mTranscript.back();
 const auto& SecondLastEvent = mTranscript[mTranscript.size() - 2];
 return LastEvent.Type == TranscriptEventType::Discard &&
-       SecondLastEvent.Type == TranscriptEventType::Call &&
+       SecondLastEvent.Type == TranscriptEventType::CallFirstPhase &&
        SecondLastEvent.Data[0] == static_cast<int32>(CallType::Riichi);
 
 END_DEFINE_PATTERN()

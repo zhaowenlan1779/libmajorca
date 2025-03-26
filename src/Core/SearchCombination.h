@@ -43,10 +43,7 @@ struct CombinationSearchResult {
     std::vector<Combination> Combinations;
     int32 LastTileIndexInCombination = -1;
 };
-// The limits apply to wild assigned tiles plus real tiles, BUT only applies if there is any
-// wild assigned tiles among them (i.e. if there are in fact 5 tiles in hand, it is okay)
-// This is because waiting forms allow for a virtual fifth tile so long as they are not all in
-// the pure hand
+// The limits apply to wild assigned tiles plus real tiles, but not tiles with type Virtual
 std::vector<CombinationSearchResult> SearchCombinations(
     const FHand& SortedHand, const CombinationPattern& Pattern, const std::vector<FTile>& AllTiles,
     const std::optional<FTile>& LastTile = {}, bool EarlyReturn = false,

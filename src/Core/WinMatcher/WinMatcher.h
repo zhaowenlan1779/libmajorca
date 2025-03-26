@@ -11,6 +11,7 @@
 struct WinMatcherOptions {
     // -1 for no limit
     int32 LimitNumRealTilesInPureHand = 4;
+    bool bWaitingInFormUsesVirtualTiles = true;
 };
 
 struct Combination;
@@ -35,9 +36,13 @@ public:
 
     virtual bool IsWinningInForm(const FHand& SortedHand) const = 0;
 
-    virtual std::optional<WinningCombination> ScoreWin(int32 Player, const FHand& SortedHand,
-                                                       const std::optional<FTile>& LastTile,
-                                                       bool ExitEarly = false) const = 0;
+    virtual std::optional<WinningCombination> ScoreWin(
+        int32 Player, const FHand& SortedHand, const std::optional<FTile>& LastTile,
+        bool ExitEarly = false,
+        const std::pair<FGameInfo, std::size_t>* WinSnapshot = nullptr) const = 0;
+
+    virtual std::optional<WinningCombination> ScoreWin(
+        int32 Player, const std::pair<FGameInfo, std::size_t>* WinSnapshot = nullptr) const;
 
     virtual std::vector<FTile> GetWaitingTilesInForm(const FHand& Hand) const;
 
@@ -86,6 +91,7 @@ public:
 
 protected:
     const std::vector<FTile>& AllTiles() const;
+    const std::vector<FTile>& WallTiles() const;
     const FGameInfo& GameInfo() const;
     std::span<const FTranscriptEvent> Transcript() const;
     bool IsHandConcealed(int32 Player) const;
@@ -93,6 +99,8 @@ protected:
     bool IsCombinationConcealed(const Combination& Combination) const;
     int32 GetNumRemainingTiles() const;
     int32 GetLastEventIndex() const;
+
+    mutable const std::pair<FGameInfo, std::size_t>* WinSnapshot = nullptr;
 
 private:
     MahjongGameView& Parent;

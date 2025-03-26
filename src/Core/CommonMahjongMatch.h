@@ -42,6 +42,8 @@ struct CommonMahjongOptions {
 
     int32 MaxScore = std::numeric_limits<int32>::max();
 
+    bool bAbortGameForMinMaxScore = false;
+
     int32 NumGamesPerSet = 4;
     enum class GameSeatChange {
         Rotation,
@@ -115,7 +117,7 @@ public:
 
 protected:
     virtual void StartMatch() override;
-    virtual bool ProcessInput(int32 Player, const FTranscriptEvent& Event) override;
+    virtual bool ProcessInput(int32 Player, FTranscriptEvent Event) override;
 
     virtual bool HandleGameEndOk(const FTranscriptEvent& Event);
 

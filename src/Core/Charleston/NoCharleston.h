@@ -13,7 +13,7 @@ public:
     virtual ~NoCharleston() override;
 
     virtual void StartCharleston() override;
-    virtual bool ProcessInput(const FTranscriptEvent& Event) override;
+    virtual bool ProcessInput(FTranscriptEvent Event) override;
 
 private:
     CommonMahjong& Parent;

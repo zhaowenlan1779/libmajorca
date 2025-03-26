@@ -96,7 +96,7 @@ FExposure ExposureCall::GetExposure(const FTranscriptEvent& Event) const {
     return Exposure;
 }
 
-void ExposureCall::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
+void ExposureCall::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
     const auto LastEvent = GetEventToCall();
     const auto CalledTile = LastEvent->Tiles.back();
 
@@ -112,7 +112,7 @@ void ExposureCall::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Even
             EraseSingle(Hand.PureHand, Tile);
         }
     }
-    ApplyEvent(Game, Event);
+    ApplyEvent(Game, std::move(Event));
 
     Parent.NextPickPlayer = -1;
     Parent.NextDiscardPlayer = Event.Player;

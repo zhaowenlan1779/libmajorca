@@ -12,7 +12,11 @@
 
 struct MahjongGameView {
     FGameInfo GameInfo;
+    // Transcript that contains only Pick, Discard, Call events
     std::vector<FTranscriptEvent> Transcript;
+    // Transcript that contains everything
+    std::vector<FTranscriptEvent> FullTranscript;
+    std::vector<std::pair<FGameInfo, std::size_t>> WinSnapshot;
     int32 NextPickPlayer = -1;
     int32 NextDiscardPlayer = -1;
     int32 NextPickNumTiles = -1;
@@ -24,6 +28,7 @@ struct MahjongGameView {
     virtual int32 GetNextPlayer(int32 Player) const;
 
     virtual const std::vector<FTile>& AllTiles() const = 0;
+    virtual const std::vector<FTile>& WallTiles() const = 0;
 
     int32 GetNumRemainingTiles() const {
         return GameInfo.GetNumRemainingTiles();
@@ -43,10 +48,15 @@ struct MahjongGameView {
             }
             --Index;
         }
+        if (Transcript[Index].Type != TranscriptEventType::Pick) {
+            return {};
+        }
         return Transcript[Index].Tiles;
     }
 
     void RemoveTileFromUnknownPureHand(int32 SelfIdx, int32 Player, const FTile& Tile);
+    bool ShouldEventBeInTranscript(const FTranscriptEvent& Event) const;
+    bool ShouldEventBeInFullTranscript(const FTranscriptEvent& Event) const;
     void RecordEventAndScore(FTranscriptEvent Event);
 };
 
@@ -83,8 +93,13 @@ public:
         }
     }
 
+    const WinMatcher& GetWinMatcher() const {
+        return *WinMatch;
+    }
+
 protected:
     virtual const std::vector<FTile>& AllTiles() const override;
+    virtual const std::vector<FTile>& WallTiles() const override;
 
     CommonMahjongOptions Options;
 

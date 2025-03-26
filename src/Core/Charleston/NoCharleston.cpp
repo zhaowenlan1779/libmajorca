@@ -12,6 +12,6 @@ void NoCharleston::StartCharleston() {
     Parent.OnCharlestonEnd();
 }
 
-bool NoCharleston::ProcessInput(const FTranscriptEvent& Event) {
+bool NoCharleston::ProcessInput(FTranscriptEvent Event) {
     return false;
 }

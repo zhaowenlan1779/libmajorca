@@ -7,6 +7,19 @@
 
 MahjongGameView::~MahjongGameView() = default;
 
+bool MahjongGameView::ShouldEventBeInTranscript(const FTranscriptEvent& Event) const {
+    return Event.Type == TranscriptEventType::Pick || Event.Type == TranscriptEventType::Discard ||
+           Event.Type == TranscriptEventType::Call ||
+           Event.Type == TranscriptEventType::CallFirstPhase ||
+           Event.Type == TranscriptEventType::GameEnd || Event.Type == TranscriptEventType::Win ||
+           Event.Type == TranscriptEventType::Chonbo;
+}
+
+bool MahjongGameView::ShouldEventBeInFullTranscript(const FTranscriptEvent& Event) const {
+    return Event.Type != TranscriptEventType::RevealUraDora &&
+           Event.Type != TranscriptEventType::RevealWinSnapshot;
+}
+
 void MahjongGameView::RecordEventAndScore(FTranscriptEvent ActualEvent) {
     int32 TotalScore = 0;
 
@@ -17,7 +30,13 @@ void MahjongGameView::RecordEventAndScore(FTranscriptEvent ActualEvent) {
         }
     }
 
-    Transcript.emplace_back(std::move(ActualEvent));
+    if (ShouldEventBeInTranscript(ActualEvent)) {
+        Transcript.emplace_back(ActualEvent);
+    }
+    if (ShouldEventBeInFullTranscript(ActualEvent)) {
+        FullTranscript.emplace_back(std::move(ActualEvent));
+    }
+
     GameInfo.CommonData.RiichiAmount -= TotalScore;
 }
 
@@ -74,4 +93,8 @@ CommonMahjongCommon::~CommonMahjongCommon() = default;
 
 const std::vector<FTile>& CommonMahjongCommon::AllTiles() const {
     return Options.AllTiles;
+}
+
+const std::vector<FTile>& CommonMahjongCommon::WallTiles() const {
+    return Options.WallTiles;
 }

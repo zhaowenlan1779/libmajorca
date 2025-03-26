@@ -26,8 +26,12 @@ const std::vector<FTile>& WinMatcher::AllTiles() const {
     return Parent.AllTiles();
 }
 
+const std::vector<FTile>& WinMatcher::WallTiles() const {
+    return Parent.WallTiles();
+}
+
 const FGameInfo& WinMatcher::GameInfo() const {
-    return Parent.GameInfo;
+    return WinSnapshot ? WinSnapshot->first : Parent.GameInfo;
 }
 
 std::span<const FTranscriptEvent> WinMatcher::Transcript() const {
@@ -73,7 +77,13 @@ std::vector<FTile> WinMatcher::GetWaitingTilesInForm(const FHand& Hand) const {
             continue;
         }
         auto NewHand = Hand;
-        NewHand.PureHand.emplace_back(Tile);
+
+        auto TileToAdd = Tile;
+        if (Options.bWaitingInFormUsesVirtualTiles) {
+            TileToAdd.Type = TileType::Virtual;
+        }
+        NewHand.PureHand.emplace_back(TileToAdd);
+
         SortHand(NewHand);
         if (IsWinningInForm(NewHand)) {
             Out.emplace_back(Tile);
@@ -84,7 +94,7 @@ std::vector<FTile> WinMatcher::GetWaitingTilesInForm(const FHand& Hand) const {
 
 int32 WinMatcher::GetLastEventIndex() const {
     const auto& mTranscript = Parent.Transcript;
-    int32 Idx = mTranscript.size() - 1;
+    int32 Idx = WinSnapshot ? WinSnapshot->second - 1 : mTranscript.size() - 1;
     while (Idx >= 0 && mTranscript[Idx].Type == TranscriptEventType::Call &&
            (mTranscript[Idx].Data[0] == static_cast<int32>(CallType::Ron) ||
             mTranscript[Idx].Data[0] == static_cast<int32>(CallType::Tsumo))) {
@@ -97,4 +107,20 @@ std::vector<int32> WinMatcher::GetWallGameScoreChanges(
     std::vector<int32> TenPaiDeclarations) const {
 
     return std::vector<int32>(Parent.GameInfo.PlayerStates.size(), 0);
+}
+
+std::optional<WinningCombination> WinMatcher::ScoreWin(
+    int32 Player, const std::pair<FGameInfo, std::size_t>* InWinSnapshot) const {
+
+    WinSnapshot = InWinSnapshot;
+    SCOPE_EXIT({ WinSnapshot = nullptr; });
+
+    auto Hand = GameInfo().PlayerStates[Player].Hand;
+    const auto Tile = Transcript().back().Tiles.back();
+    if (!IsTsumo()) {
+        Hand.PureHand.emplace_back(Tile);
+    }
+    SortHand(Hand);
+
+    return ScoreWin(Player, Hand, Tile, false, InWinSnapshot);
 }

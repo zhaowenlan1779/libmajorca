@@ -104,8 +104,12 @@ struct RiichiWinOptions {
     bool bCountDoubleWindPairs = true;
     bool bPinHuTsumoFix20 = true;
 
+    bool bUraDoraForRiichi = true;
+    bool bUraDoraForNonRiichi = false;
     int32 TotalNumAkas = 3;
     int32 AllAkaBonus = 0;
+    bool bAllowWildDora = true;
+    bool bAllowWildUraDora = true;
 
     // Some places round them both up to 1000, so a Tsumo is worth slightly more with repeat
     int32 RepeatFeeTsumo = 100;
@@ -156,7 +160,18 @@ struct RiichiWinOptions {
     int32 ChonboBaseScore = 2000;
     bool bChonboScoreForSkippedPlayers = true;
 
-    // WallGameTenPai
+    // Wall Game
+    bool bHuriTenCountsAsTenPai = true;
+    bool bInsufficientCountsAsTenPai = true;
+    bool bNoRemainingTileCountsAsTenPai = true;
+
+    std::vector<std::vector<int32>> WallGameScoreChanges{
+        {0, 0, 0, 0},
+        {3000, -1000, -1000, -1000},
+        {1500, 1500, -1500, -1500},
+        {1000, 1000, 1000, -3000},
+        {0, 0, 0, 0},
+    };
 };
 
 class RiichiWinMatcher final : public CombinationWinMatcher {
@@ -165,8 +180,6 @@ public:
                               const RiichiPatternOptions& RiichiPatternOptions,
                               const RiichiWinOptions& RiichiOptions);
     virtual ~RiichiWinMatcher() override;
-
-    void SetDora(std::vector<FTile> Dora, std::vector<FTile> UraDora) const;
 
 private:
     virtual bool DoesConcealedKongChangeForm(int32 Player, const FHand& Hand,
@@ -184,12 +197,15 @@ private:
     virtual bool IsRonAllowed(int32 Player) const override;
     bool HasPureFourteenCardinalsWait(const FHand& SortedHand,
                                       const std::vector<FTile>& WaitingTiles) const;
-    bool IsHuriTen(int32 Player, bool bIsTsumo) const;
+    bool IsHuriTen(int32 Player, bool bIsTsumo, const FTile& LastTile) const;
     virtual bool IsRonAutomaticChonbo(int32 Player) const override;
     virtual bool IsTsumoAutomaticChonbo(int32 Player) const override;
 
     virtual bool CheckHuriTenForRiichi(int32 Player, const FHand& SortedHand,
                                        const std::vector<FTile>& WaitingTiles) const override;
+
+    bool IsTileExhausted(const FTile& Tile, int32 Player) const;
+    virtual bool IsTenPaiAtWallGame(int32 Player) const override;
 
     // Winning condition related
     std::optional<FPattern> FindPattern(int32 Player, const FHand& SortedHand,
@@ -217,9 +233,13 @@ private:
     int32 ComputeBase(int32 Player, const CombinationSearchResult& Combinations) const;
     WinningCombination ScorePatterns(int32 Player, const CombinationSearchResult& Combinations,
                                      const std::vector<FPattern>& Patterns) const;
-    virtual std::optional<WinningCombination> ScoreWin(int32 Player, const FHand& SortedHand,
-                                                       const std::optional<FTile>& LastTile,
-                                                       bool ExitEarly) const override;
+
+    std::vector<FTile> GetDoras(const std::vector<FTile>& DoraIndicators, bool bAllowWild,
+                                const CombinationSearchResult& Combinations) const;
+
+    virtual std::optional<WinningCombination> ScoreWin(
+        int32 Player, const FHand& SortedHand, const std::optional<FTile>& LastTile, bool ExitEarly,
+        const std::pair<FGameInfo, std::size_t>* WinSnapshot) const override;
 
     // Point value related
     std::pair<int32, int32> ComputeResponsibility(int32 Player,
@@ -227,10 +247,10 @@ private:
     virtual std::vector<int32> CalculateScoreChanges(const FTranscriptEvent& Event,
                                                      const WinningCombination& Win) const override;
     virtual std::vector<int32> GetChonboScoreChanges(int32 Player) const override;
+    virtual std::vector<int32> GetWallGameScoreChanges(
+        std::vector<int32> TenPaiDeclarations) const override;
 
     std::vector<std::tuple<int32, std::unique_ptr<PatternMatcher>, std::vector<int32>>> Patterns;
 
     RiichiWinOptions RiichiOptions;
-    mutable std::vector<FTile> Dora;
-    mutable std::vector<FTile> UraDora;
 };

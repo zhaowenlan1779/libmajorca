@@ -37,7 +37,7 @@ public:
     virtual bool ValidateCall(const FTranscriptEvent& Event) const = 0;
 
     // Called on the server
-    virtual void ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) = 0;
+    virtual void ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) = 0;
 
     // Called on the client
     virtual void OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {}
@@ -54,7 +54,7 @@ public:
         return false;
     }
 
-    virtual void ExecuteCallSecondPhase(CommonMahjong& Game, const FTranscriptEvent& Event) {}
+    virtual void ExecuteCallSecondPhase(CommonMahjong& Game, FTranscriptEvent Event) {}
     virtual void OnEventSecondPhase(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {}
 
 protected:

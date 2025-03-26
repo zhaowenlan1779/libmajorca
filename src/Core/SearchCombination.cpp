@@ -434,33 +434,29 @@ std::vector<CombinationState> FindSuccessorStates(
 
         std::set<FTile> ExistingPairs;
         std::map<FTile, int32> TileNum;
-        std::set<FTile> TilesWithWildAssigned;
         for (const auto& Combination : NxtState.Combinations) {
             for (const auto& Tile : Combination.Tiles) {
-                FTile It{.Suit = Tile.Suit, .Rank = Tile.Rank};
-                ++TileNum[It];
-                if (IsWildAssigned(Tile.Type)) {
-                    TilesWithWildAssigned.emplace(It);
+                if (Tile.Type == TileType::Virtual) {
+                    continue;
                 }
+                const FTile It{.Suit = Tile.Suit, .Rank = Tile.Rank};
+                ++TileNum[It];
             }
-            if (Combination.Type != CombinationType::Pair) {
-                continue;
+            if (Combination.Type == CombinationType::Pair) {
+                const FTile Tile{
+                    .Suit = Combination.Tiles[0].Suit,
+                    .Rank = Combination.Tiles[0].Rank,
+                };
+                if (ExistingPairs.count(Tile)) {
+                    HasDuplicatePairs = true;
+                }
+                ExistingPairs.emplace(Tile);
             }
-            const FTile Tile{
-                .Suit = Combination.Tiles[0].Suit,
-                .Rank = Combination.Tiles[0].Rank,
-            };
-            if (ExistingPairs.count(Tile)) {
-                HasDuplicatePairs = true;
-                break;
-            }
-            ExistingPairs.emplace(Tile);
         }
 
         bool ExceedsTileLimit = false;
         for (const auto& [Tile, Num] : TileNum) {
-            if (LimitNumSameTiles != -1 && Num > LimitNumSameTiles &&
-                TilesWithWildAssigned.count(Tile)) {
+            if (LimitNumSameTiles != -1 && Num > LimitNumSameTiles) {
                 ExceedsTileLimit = true;
                 break;
             }

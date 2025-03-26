@@ -26,6 +26,18 @@ struct SemiOpenKongOptions;
 struct ConcealedKongOptions;
 
 struct RiichiMahjongGeneralOptions {
+    int32 NumDorasToStart = 1;
+    int32 NumUraDorasToStart = 1;
+    int32 NumDorasToAddPerKong = 1;
+    int32 NumUraDorasToAddPerKong = 1;
+    bool bAddDoraImmediatelyForFlower = true;
+    bool bAddDoraImmediatelyForOpenKong = true;
+    bool bAddDoraImmediatelyForSemiOpenKong = true;
+    bool bAddDoraImmediatelyForConcealedKong = true;
+    int32 NumMaxDoras = 5;
+    int32 NumMaxUraDoras = 5;
+    int32 FirstDoraLocationFromBack = 5;
+    std::vector<int32> NumFlowersToAddDora{};
     PenaltyType NoTenRiichi = PenaltyType::Disallowed;
     PenaltyType HuriTenRiichi = PenaltyType::Allowed;
     PenaltyType DiscardSameTileAsExposure = PenaltyType::Disallowed;
@@ -67,6 +79,17 @@ public:
     explicit RiichiMahjong(const RiichiMahjongOptions& Options, CommonMahjongMatch& Parent,
                            FGameInfo InitGameInfo);
     virtual ~RiichiMahjong() override;
+
+    void AddDoras(int32 NumDoras, int32 NumUraDoras);
+
+private:
+    void OnCharlestonEnd() override;
+    bool HandleDiscard(int32 Player, FTranscriptEvent Event) override;
+    void ExecuteCall(FTranscriptEvent Event, bool bIsSecondPhase) override;
+
+    int32 NumFlowers = 0;
+    int32 NumDorasPending = 0;
+    int32 NumUrasPending = 0;
 };
 
 class RiichiMahjongPlayer final : public CommonMahjongPlayer, public RiichiMahjongCommon {

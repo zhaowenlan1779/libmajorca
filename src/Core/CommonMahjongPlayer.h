@@ -26,7 +26,7 @@ protected:
         return 1;
     }
 
-    virtual void ProcessEvent(const FTranscriptEvent& Event) override;
+    virtual void ProcessEvent(FTranscriptEvent Event) override;
 
     virtual void HandleGameStart(const FTranscriptEvent& Event);
     virtual void HandlePick(const FTranscriptEvent& Event);
@@ -37,6 +37,9 @@ protected:
     virtual void HandleWallGame(const FTranscriptEvent& Event);
     virtual void HandleWallGameDeclaration(const FTranscriptEvent& Event);
     virtual void HandleGameEnd(const FTranscriptEvent& Event);
+    virtual void HandleRevealDora(const FTranscriptEvent& Event);
+    virtual void HandleRevealUraDora(const FTranscriptEvent& Event);
+    virtual void HandleRevealWinSnapshot(const FTranscriptEvent& Event);
 
     virtual void OnCharlestonEnd();
     virtual bool NeedWallGameDeclaration() const;
@@ -48,6 +51,7 @@ protected:
         Charleston,
         Playing,
         WallGameDeclarations,
+        GameEnd,
     };
     GameState State = GameState::InitialDeal;
 

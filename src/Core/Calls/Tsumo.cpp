@@ -52,6 +52,6 @@ bool Tsumo::ValidateCall(const FTranscriptEvent& Event) const {
     }
 }
 
-void Tsumo::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
-    AddPendingWin(Game, Event);
+void Tsumo::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
+    AddPendingWin(Game, std::move(Event));
 }

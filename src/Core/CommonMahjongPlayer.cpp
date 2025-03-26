@@ -16,7 +16,7 @@ CommonMahjongPlayer::CommonMahjongPlayer(MahjongClientSystem& InSystem,
 
 CommonMahjongPlayer::~CommonMahjongPlayer() = default;
 
-void CommonMahjongPlayer::ProcessEvent(const FTranscriptEvent& Event) {
+void CommonMahjongPlayer::ProcessEvent(FTranscriptEvent Event) {
     SPDLOG_INFO("Player {} processing event type={}", System.SelfPlayerIdx,
                 static_cast<int32>(Event.Type));
     if (Event.Type == TranscriptEventType::GameStart) {
@@ -35,8 +35,8 @@ void CommonMahjongPlayer::ProcessEvent(const FTranscriptEvent& Event) {
         HandleDiscard(Event);
         break;
     }
-    case TranscriptEventType::Call:
-    case TranscriptEventType::CallDelayedExecution: {
+    case TranscriptEventType::CallFirstPhase:
+    case TranscriptEventType::Call: {
         HandleCall(Event);
         break;
     }
@@ -60,14 +60,26 @@ void CommonMahjongPlayer::ProcessEvent(const FTranscriptEvent& Event) {
         HandleWallGameDeclaration(Event);
         break;
     }
+    case TranscriptEventType::RevealDora: {
+        HandleRevealDora(Event);
+        break;
+    }
+    case TranscriptEventType::RevealUraDora: {
+        HandleRevealUraDora(Event);
+        break;
+    }
+    case TranscriptEventType::RevealWinSnapshot: {
+        HandleRevealWinSnapshot(Event);
+        break;
+    }
     default: {
         assert(false);
         break;
     }
     }
 
-    RecordEventAndScore(Event);
-    System.Frontend->ProcessEvent(Event);
+    RecordEventAndScore(std::move(Event));
+    System.Frontend->ProcessEvent(FullTranscript.back());
 
     if (State == GameState::InitialDeal) {
         if (NextDiscardPlayer != -1 && GetNextPlayer(NextDiscardPlayer) == GetStartingPlayer()) {
@@ -80,6 +92,10 @@ void CommonMahjongPlayer::ProcessEvent(const FTranscriptEvent& Event) {
         if (NextPickPlayer == System.SelfPlayerIdx && NeedWallGameDeclaration()) {
             System.Frontend->ProcessCommand(MahjongFrontend::Command::ReadyForWallGameDeclaration);
         }
+        return;
+    }
+    if (State == GameState::GameEnd) {
+        System.Frontend->ProcessCommand(MahjongFrontend::Command::ReadyForGameEnd);
         return;
     }
 
@@ -120,6 +136,9 @@ void CommonMahjongPlayer::HandleGameStart(const FTranscriptEvent& Event) {
     GameInfo.CommonData.PlayerSeats.assign(Event.Data.begin() + 3, Event.Data.end());
 
     State = GameState::InitialDeal;
+    Transcript.clear();
+    FullTranscript.clear();
+    WinSnapshot.clear();
     NextDiscardPlayer = -1;
     NextPickPlayer = GetStartingPlayer();
     bNextPickFromBack = false;
@@ -172,24 +191,32 @@ void CommonMahjongPlayer::HandlePick(const FTranscriptEvent& Event) {
 void CommonMahjongPlayer::HandleCall(const FTranscriptEvent& Event) {
     for (auto& [Type, _, Call] : Calls) {
         if (Type == static_cast<CallType>(Event.Data[0])) {
-            if (Event.Type == TranscriptEventType::CallDelayedExecution) {
-                bHasPendingDelayedCall = false;
-                Call->OnEventSecondPhase(System.SelfPlayerIdx, Event);
-            } else {
-                if (Call->ShouldDelayExecution()) {
+            if (Call->ShouldDelayExecution()) {
+                // Two-phase call
+                if (Event.Type == TranscriptEventType::Call) {
+                    // Second phase
+                    bHasPendingDelayedCall = false;
+                    Call->OnEventSecondPhase(System.SelfPlayerIdx, Event);
+                } else {
+                    // First phase
                     bHasPendingDelayedCall = true;
                     bPendingDelayedCallCancelIfRon = Call->IsCancelIfRon();
-                } else if (bHasPendingDelayedCall && bPendingDelayedCallCancelIfRon) {
-                    bHasPendingDelayedCall = false;
+                    Call->OnEvent(System.SelfPlayerIdx, Event);
                 }
-                Call->OnEvent(System.SelfPlayerIdx, Event);
+                return;
             }
+            // One-phase call
+            if (bHasPendingDelayedCall && bPendingDelayedCallCancelIfRon) {
+                bHasPendingDelayedCall = false;
+            }
+            Call->OnEvent(System.SelfPlayerIdx, Event);
             return;
         }
     }
 }
 
 void CommonMahjongPlayer::HandleWin(const FTranscriptEvent& Event) {
+    WinSnapshot.emplace_back(GameInfo, Transcript.size());
     if (Options.bSkipWinners) {
         GameInfo.PlayerStates[Event.Player].bSkipped = true;
     }
@@ -228,14 +255,39 @@ bool CommonMahjongPlayer::NeedWallGameDeclaration() const {
 }
 
 void CommonMahjongPlayer::HandleGameEnd(const FTranscriptEvent& Event) {
+    // For simplicity of handling in frontend, a snapshot is added for game end
+    WinSnapshot.emplace_back(GameInfo, Transcript.size());
     MatchTranscript.emplace_back(FGameTranscript{
         .CommonData = GameInfo.CommonData,
-        .Transcript = std::move(Transcript),
+        .Transcript = Transcript,
+        .FullTranscript = FullTranscript,
     });
-    System.Frontend->ProcessCommand(MahjongFrontend::Command::ReadyForGameEnd);
+    State = GameState::GameEnd;
     // if (GameInfo.CommonData.PlayerSeats[System.SelfPlayerIdx] == 0 && Event.Data[1] != 0) {
 
     // }
+}
+
+void CommonMahjongPlayer::HandleRevealDora(const FTranscriptEvent& Event) {
+    GameInfo.DoraIndicators.insert(GameInfo.DoraIndicators.end(), Event.Tiles.begin(),
+                                   Event.Tiles.end());
+    for (int32 i = 0; i < Event.Data[0]; ++i) {
+        GameInfo.UraDoraIndicators.emplace_back();
+    }
+}
+
+void CommonMahjongPlayer::HandleRevealUraDora(const FTranscriptEvent& Event) {
+    GameInfo.UraDoraIndicators = Event.Tiles;
+    for (auto& [SnapshotGameInfo, _] : WinSnapshot) {
+        SnapshotGameInfo.UraDoraIndicators.assign(
+            Event.Tiles.begin(), Event.Tiles.begin() + SnapshotGameInfo.UraDoraIndicators.size());
+    }
+}
+
+void CommonMahjongPlayer::HandleRevealWinSnapshot(const FTranscriptEvent& Event) {
+    const int32 WinSnapshotIdx = Event.Data[0];
+    auto& Snapshot = WinSnapshot[WinSnapshotIdx].first;
+    Snapshot.PlayerStates[Event.Player].Hand.PureHand = Event.Tiles;
 }
 
 static bool IsCallPermitted(const MahjongGameView& GameView, CallOrdering Ordering,

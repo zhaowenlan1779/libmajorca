@@ -122,14 +122,56 @@ private:
     CenterSquareOptions Options;
 };
 
+struct WinDialogOptions {
+    int Height = 30;
+    int Width = 75;
+    int NumDoraIndicators = 5;
+    bool bShowUraDoraIfRiichi = true;
+    bool bShowUraDoraIfNoRiichi = false;
+    bool bShowRiichiAmount = true;
+    int32 RiichiAmountResolution = 1000;
+    std::chrono::seconds AutoConfirmTime = std::chrono::seconds{5};
+};
+
+class WinDialog final : public CursesWindow, public Dialog {
+public:
+    // (Win/NoGame, InitialScore)
+    using WinPage = std::tuple<WinningCombination, FTranscriptEvent, FTranscriptEvent>;
+    using NoGamePage = FTranscriptEvent;
+    using Page = std::pair<std::variant<WinPage, NoGamePage>, FGameInfo>;
+
+    explicit WinDialog(const GameScreen& Parent, const WinDialogOptions& Options,
+                       std::vector<Page> Pages,
+                       std::function<void()> OnComplete);
+    virtual ~WinDialog() override;
+
+    virtual void ProcessEvents() override;
+
+private:
+    void NextPage();
+    void UpdateCommon(const FGameInfo& GameInfo, const FTranscriptEvent& ScoreEvent);
+    void UpdateWin(const FGameInfo& GameInfo,  const WinningCombination& Win,
+                   const FTranscriptEvent& CallEvent, const FTranscriptEvent& WinEvent);
+    void UpdateNoGame(const FGameInfo& GameInfo, const FTranscriptEvent& NoGameEvent);
+
+    const GameScreen& Parent;
+    WinDialogOptions Options;
+    std::vector<Page> Pages;
+    std::function<void()> OnComplete;
+    int32 CurPage = -1;
+
+    std::chrono::system_clock::time_point StartTime;
+};
+
 struct MahjongGameView;
+class WinMatcher;
 class ScrollableMenu;
 class EventSelectionManager;
 
 class GameScreen : public MahjongFrontend {
 public:
     explicit GameScreen(CursesApplication& App, MahjongClientSystem& System,
-                        MahjongGameView& GameView, size_t NumPlayers);
+                        MahjongGameView& GameView, const WinMatcher& WinMatch, std::size_t NumPlayers);
     virtual ~GameScreen() override;
 
     const CursesRect& GetCenterSquareDimensions() const;
@@ -145,6 +187,7 @@ protected:
     virtual void ProcessCommand(Command Command) override;
     virtual void StartDiscard();
     virtual void StartCall(bool bStartDiscardIfCancelled = false);
+    virtual void StartWinDialog();
     virtual void CancelInteractive();
     virtual std::vector<chtype> GetCallEventName(const FTranscriptEvent& Event) const;
 
@@ -154,6 +197,7 @@ private:
     CursesApplication& App;
     MahjongClientSystem& System;
     MahjongGameView& GameView;
+    const WinMatcher& WinMatch;
     std::shared_ptr<CenterSquare> Square;
     std::vector<std::shared_ptr<DiscardsWindow>> Discards;
     std::vector<std::shared_ptr<HandWindow>> Hands;
@@ -162,6 +206,7 @@ private:
     std::vector<std::pair<CallType, AllowedEvents>> AllowedCalls;
     std::shared_ptr<ScrollableMenu> Menu;
     std::shared_ptr<EventSelectionManager> EventSelector;
+    std::shared_ptr<WinDialog> WinnerDialog;
 
     int32 LastDiscardPlayer = -1;
     bool bLastDiscardWasPicked = false;

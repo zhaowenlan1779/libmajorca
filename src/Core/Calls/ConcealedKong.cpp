@@ -168,7 +168,7 @@ FExposure ConcealedKong::GetExposure(const FTranscriptEvent& Event) const {
     return Exposure;
 }
 
-void ConcealedKong::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
+void ConcealedKong::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
     auto& PlayerStates = Parent.GameInfo.PlayerStates;
     auto& Hand = PlayerStates[Event.Player].Hand;
     Hand.Exposures.emplace_back(GetExposure(Event));
@@ -177,8 +177,7 @@ void ConcealedKong::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Eve
     }
 
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
-    auto EventToSend = Event;
-    EventToSend.bIsLastPickedTile =
+    Event.bIsLastPickedTile =
         !LastPickedTiles.empty() && std::find(Event.Tiles.begin(), Event.Tiles.end(),
                                               LastPickedTiles.back()) != Event.Tiles.end();
 
@@ -191,13 +190,13 @@ void ConcealedKong::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Eve
         }
     }
     if (!Options.bScoreOnlyIfImmediate || bIsImmediate) {
-        EventToSend.ScoreChanges = GetScoreChange(Event.Player, Event);
+        Event.ScoreChanges = GetScoreChange(Event.Player, Event);
     } else {
-        EventToSend.ScoreChanges.clear();
-        EventToSend.ScoreChanges.resize(PlayerStates.size());
+        Event.ScoreChanges.clear();
+        Event.ScoreChanges.resize(PlayerStates.size());
     }
 
-    auto FilteredEvent = EventToSend;
+    auto FilteredEvent = Event;
     if (Options.bTilesHidden) {
         FilteredEvent.Data[1] = static_cast<int32>(TileSuit::Flower);
         FilteredEvent.Data[2] = static_cast<int32>(0);
@@ -207,7 +206,7 @@ void ConcealedKong::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Eve
             }
         }
     }
-    ApplyEvent(Game, std::move(EventToSend), std::move(FilteredEvent), true);
+    ApplyEvent(Game, std::move(Event), std::move(FilteredEvent), true);
 
     SetNextPick(Event.Player, 1, true);
 }

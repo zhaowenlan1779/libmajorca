@@ -3,12 +3,12 @@
 
 #pragma once
 
-struct FTranscriptEvent;
+#include "Core/MahjongRule.h"
 
 class Charleston {
 public:
     virtual ~Charleston() {}
 
     virtual void StartCharleston() = 0;
-    virtual bool ProcessInput(const FTranscriptEvent& Event) = 0;
+    virtual bool ProcessInput(FTranscriptEvent Event) = 0;
 };

@@ -8,6 +8,6 @@ CharlestonRound::CharlestonRound(CommonMahjong& InParent, const CharlestonRoundO
 
 CharlestonRound::~CharlestonRound() = default;
 
-bool CharlestonRound::ProcessInput(const FTranscriptEvent& Event) {
+bool CharlestonRound::ProcessInput(FTranscriptEvent Event) {
     return false;
 }

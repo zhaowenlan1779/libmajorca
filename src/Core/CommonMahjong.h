@@ -29,7 +29,7 @@ public:
     virtual void OnCharlestonEnd();
 
 protected:
-    virtual bool ProcessInput(int32 Player, const FTranscriptEvent& Event);
+    virtual bool ProcessInput(int32 Player, FTranscriptEvent Event);
 
     virtual int32 GetStartingHandSize(int32 Player) const;
 
@@ -38,8 +38,8 @@ protected:
     }
     virtual void PlayerPick();
 
-    virtual bool HandleDiscard(int32 Player, const FTranscriptEvent& Event);
-    virtual bool HandleCall(int32 Player, const FTranscriptEvent& Event);
+    virtual bool HandleDiscard(int32 Player, FTranscriptEvent Event);
+    virtual bool HandleCall(int32 Player, FTranscriptEvent Event);
     virtual void HandlePass(int32 Player);
 
     struct AllowedCalls {
@@ -48,16 +48,17 @@ protected:
     };
     virtual std::vector<AllowedCalls> GetAllowedCalls() const;
     virtual bool ValidateCall(const FTranscriptEvent& Event) const;
-    virtual void ExecuteCall(const FTranscriptEvent& Event);
+    virtual void ExecuteCall(FTranscriptEvent Event, bool bIsSecondPhase);
     virtual void ResetPendingCalls();
 
     virtual void OnWallGame();
     virtual void CheckWallGameAutoDeclaration();
-    virtual bool HandleWallGameDeclaration(int32 Player, const FTranscriptEvent& Event);
+    virtual bool HandleWallGameDeclaration(int32 Player, FTranscriptEvent Event);
 
-    virtual void AddPendingWin(const FTranscriptEvent& Event);
+    virtual void AddPendingWin(FTranscriptEvent Event);
     virtual void PlayerChonbo(int32 Player, ChonboReason Reason);
     virtual void ProcessPendingWins();
+    virtual void RevealWinSnapshots();
     virtual bool CheckGameEnd();
 
     void ApplyEvent(FTranscriptEvent ActualEvent,

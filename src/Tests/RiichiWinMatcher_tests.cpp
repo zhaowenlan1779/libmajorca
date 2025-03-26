@@ -11,6 +11,10 @@ struct TestGameView final : MahjongGameView {
     virtual const std::vector<FTile>& AllTiles() const override {
         return mAllTiles;
     }
+
+    virtual const std::vector<FTile>& WallTiles() const override {
+        return mAllTiles;
+    }
 };
 TestGameView GameView;
 std::unique_ptr<WinMatcher> WinMatcher;

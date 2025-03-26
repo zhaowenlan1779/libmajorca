@@ -133,7 +133,7 @@ bool JokerExchange::ValidateCall(const FTranscriptEvent& Event) const {
     return true;
 }
 
-void JokerExchange::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Event) {
+void JokerExchange::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
     const int32 PlayerIdx = Event.Data[1];
     const int32 ExposureIdx = Event.Data[2];
     const int32 TileIdx = Event.Data[3];
@@ -147,10 +147,9 @@ void JokerExchange::ExecuteCall(CommonMahjong& Game, const FTranscriptEvent& Eve
     Hand.PureHand.emplace_back(Tile);
 
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
-    auto EventToSend = Event;
-    EventToSend.bIsLastPickedTile = std::find(LastPickedTiles.begin(), LastPickedTiles.end(),
+    Event.bIsLastPickedTile = std::find(LastPickedTiles.begin(), LastPickedTiles.end(),
                                               Event.Tiles[0]) != LastPickedTiles.end();
-    ApplyEvent(Game, std::move(EventToSend));
+    ApplyEvent(Game, std::move(Event));
 }
 
 void JokerExchange::SetExposureDead(int32 Player, int32 ExposureIdx) {
