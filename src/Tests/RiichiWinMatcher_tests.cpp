@@ -7,13 +7,14 @@
 
 struct TestGameView final : MahjongGameView {
     std::vector<FTile> mAllTiles;
+    std::vector<FTile> mWallTiles;
 
     virtual const std::vector<FTile>& AllTiles() const override {
         return mAllTiles;
     }
 
     virtual const std::vector<FTile>& WallTiles() const override {
-        return mAllTiles;
+        return mWallTiles;
     }
 };
 TestGameView GameView;
@@ -107,6 +108,11 @@ void PrepareTranscriptForHuriTenCheck(int32 Player, bool IsTsumo, FTile LastTile
                 .Type = TranscriptEventType::Discard, .Player = -1, .Tiles = {Tile}});
         } else {
             GameView.Transcript.emplace_back(
+                FTranscriptEvent{.Type = TranscriptEventType::CallFirstPhase,
+                                 .Player = -1,
+                                 .Tiles = {Tile},
+                                 .Data = {static_cast<int32>(LastRoundDiscardEvent)}});
+            GameView.Transcript.emplace_back(
                 FTranscriptEvent{.Type = TranscriptEventType::Call,
                                  .Player = -1,
                                  .Tiles = {Tile},
@@ -134,7 +140,7 @@ void PrepareTranscriptForHuriTenCheck(int32 Player, bool IsTsumo, FTile LastTile
                 .Type = TranscriptEventType::Discard, .Player = -1, .Tiles = {LastTile}});
         } else {
             GameView.Transcript.emplace_back(
-                FTranscriptEvent{.Type = TranscriptEventType::Call,
+                FTranscriptEvent{.Type = TranscriptEventType::CallFirstPhase,
                                  .Player = -1,
                                  .Tiles = {LastTile},
                                  .Data = {static_cast<int32>(WinEvent)}});
@@ -225,6 +231,13 @@ void Initialize() {
         AllTiles.emplace_back(FTile{.Suit = TileSuit::Symbols, .Rank = Rank});
     }
     GameView.mAllTiles = std::move(AllTiles);
+    GameView.mWallTiles.clear();
+    GameView.mWallTiles.reserve(GameView.mAllTiles.size() * 4);
+    for (const auto& Tile : GameView.mAllTiles) {
+        for (std::size_t i = 0; i < 4; ++i) {
+            GameView.mWallTiles.emplace_back(Tile);
+        }
+    }
 }
 
 TEST_CASE("GetWaitingTilesInForm", "[RiichiWinMatcher]") {
@@ -266,12 +279,17 @@ TEST_CASE("ScoreWin", "[RiichiWinMatcher]") {
         GameView.Transcript.emplace_back(
             FTranscriptEvent{.Type = TranscriptEventType::Pick, .Player = 1});
         GameView.Transcript.emplace_back(FTranscriptEvent{
-            .Type = TranscriptEventType::Call,
+            .Type = TranscriptEventType::CallFirstPhase,
             .Player = 1,
             .Data = {static_cast<int32>(CallType::Riichi)},
         });
         GameView.Transcript.emplace_back(
             FTranscriptEvent{.Type = TranscriptEventType::Discard, .Player = 1});
+        GameView.Transcript.emplace_back(FTranscriptEvent{
+            .Type = TranscriptEventType::Call,
+            .Player = 1,
+            .Data = {static_cast<int32>(CallType::Riichi)},
+        });
 
         GameView.Transcript.emplace_back(
             FTranscriptEvent{.Type = TranscriptEventType::Pick, .Player = 0});
@@ -364,6 +382,41 @@ TEST_CASE("ScoreWin", "[RiichiWinMatcher]") {
         auto Result = WinMatcher->ScoreWin(1, FHand{.PureHand = ParseTilesSpec("1133557799m3333s")},
                                            FTile{.Suit = TileSuit::Bamboos, .Rank = 3});
         CHECK(!Result.has_value());
+    }
+
+    WinMatcher = std::make_unique<RiichiWinMatcher>(GameView,
+                                                    RiichiPatternOptions{
+                                                        .AllowExposedDanyao = false,
+                                                        .AllowPinHuTsumo = false,
+                                                    },
+                                                    RiichiWinOptions{
+                                                        .bPinHuTsumoFix20 = false,
+                                                    });
+
+    SECTION("should correctly handle exposed danyao") {
+        PrepareTranscript(1, false);
+        TestScoreWin(
+            1, FHand{.PureHand = ParseTilesSpec("678m234s56788p"), .Exposures = {Pung("222m")}},
+            FTile{.Suit = TileSuit::Dots, .Rank = 8}, 0, 0, 0, {});
+
+        PrepareTranscript(1, false);
+        TestScoreWin(1,
+                     FHand{.PureHand = ParseTilesSpec("678m234s56788p"),
+                           .Exposures = {ConcealedKong("2222m")}},
+                     FTile{.Suit = TileSuit::Dots, .Rank = 8}, 400, 50, 1,
+                     {RiichiPatterns::DanYao});
+    }
+
+    SECTION("should correctly handle PinHu Tsumo") {
+        PrepareTranscript(1, false);
+        TestScoreWin(1, FHand{.PureHand = ParseTilesSpec("123678m234s56711p")},
+                     FTile{.Suit = TileSuit::Characters, .Rank = 8}, 240, 30, 1,
+                     {RiichiPatterns::PinHu});
+
+        PrepareTranscript(1, true);
+        TestScoreWin(1, FHand{.PureHand = ParseTilesSpec("123678m234s56711p")},
+                     FTile{.Suit = TileSuit::Characters, .Rank = 8}, 240, 30, 1,
+                     {RiichiPatterns::Tsumo});
     }
 }
 
@@ -491,6 +544,25 @@ TEST_CASE("GetChonboScoreChanges", "[RiichiWinMatcher]") {
 
     std::vector<int32> ExpectedScore3{4000, -6000, 0, 2000};
     CHECK(WinMatcher->GetChonboScoreChanges(1) == ExpectedScore3);
+}
+
+TEST_CASE("GetWallGameScoreChanges", "[RiichiWinMatcher]") {
+    Initialize();
+
+    auto Result = WinMatcher->GetWallGameScoreChanges({});
+    CHECK(Result == (std::vector{0, 0, 0, 0}));
+
+    Result = WinMatcher->GetWallGameScoreChanges({2});
+    CHECK(Result == (std::vector{-1000, -1000, 3000, -1000}));
+
+    Result = WinMatcher->GetWallGameScoreChanges({3, 2});
+    CHECK(Result == (std::vector{-1500, -1500, 1500, 1500}));
+
+    Result = WinMatcher->GetWallGameScoreChanges({3, 1, 2});
+    CHECK(Result == (std::vector{-3000, 1000, 1000, 1000}));
+
+    Result = WinMatcher->GetWallGameScoreChanges({3, 1, 2, 0});
+    CHECK(Result == (std::vector{0, 0, 0, 0}));
 }
 
 TEST_CASE("DoesConcealedKongChangeForm", "[RiichiWinMatcher]") {
@@ -857,5 +929,78 @@ TEST_CASE("AtoTsuke", "[RiichiWinMatcher]") {
         TestScoreWin(1, FHand{.PureHand = ParseTilesSpec("123789p12378999s")},
                      FTile{.Suit = TileSuit::Bamboos, .Rank = 9}, 240, 30, 1,
                      {RiichiPatterns::PinHu});
+    }
+}
+
+TEST_CASE("WallGameTenPai", "[RiichiWinMatcher]") {
+    Initialize();
+
+    SECTION("should handle regular tenpai") {
+        WinMatcher = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
+                                                        RiichiWinOptions{});
+        PrepareTranscript(1, false);
+
+        GameView.GameInfo.PlayerStates[1].Hand =
+            FHand{.PureHand = ParseTilesSpec("123789p7899s"), .Exposures = {Chow("123s")}};
+        CHECK(WinMatcher->IsTenPaiAtWallGame(1));
+
+        GameView.GameInfo.PlayerStates[1].Hand =
+            FHand{.PureHand = ParseTilesSpec("123789p899s1z"), .Exposures = {Chow("123s")}};
+        CHECK(!WinMatcher->IsTenPaiAtWallGame(1));
+    }
+
+    SECTION("should handle require yaku tenpai") {
+        WinMatcher = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
+                                                        RiichiWinOptions{
+                                                            .bInsufficientCountsAsTenPai = false,
+                                                        });
+        PrepareTranscript(1, false);
+
+        // Only 9s has yaku
+        GameView.GameInfo.PlayerStates[1].Hand =
+            FHand{.PureHand = ParseTilesSpec("123789p7899s"), .Exposures = {Chow("123s")}};
+        CHECK(WinMatcher->IsTenPaiAtWallGame(1));
+
+        GameView.GameInfo.PlayerStates[1].Hand =
+            FHand{.PureHand = ParseTilesSpec("123789p6899s"), .Exposures = {Chow("123s")}};
+        CHECK(!WinMatcher->IsTenPaiAtWallGame(1));
+    }
+
+    SECTION("should handle huriten ban") {
+        WinMatcher = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
+                                                        RiichiWinOptions{
+                                                            .bHuriTenCountsAsTenPai = false,
+                                                        });
+        PrepareTranscript(1, false);
+
+        GameView.GameInfo.PlayerStates[1].Discards =
+            FDiscards{.Tiles = ParseTilesSpec("1234567z6s")};
+        GameView.GameInfo.PlayerStates[1].Hand =
+            FHand{.PureHand = ParseTilesSpec("123789p7899s"), .Exposures = {Chow("123s")}};
+        CHECK(!WinMatcher->IsTenPaiAtWallGame(1));
+    }
+
+    SECTION("should handle require tenpai tiles remain") {
+        WinMatcher = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
+                                                        RiichiWinOptions{
+                                                            .bNoRemainingTileCountsAsTenPai = false,
+                                                        });
+        PrepareTranscript(1, false);
+
+        // 6s is "openly" exhausted, but 9s is not openly exhausted
+        GameView.GameInfo.PlayerStates[0].Discards = FDiscards{.Tiles = ParseTilesSpec("9s")};
+        GameView.GameInfo.PlayerStates[0].Hand =
+            FHand{.PureHand = ParseTilesSpec("9s"), .Exposures = {Chow("666s")}};
+        GameView.GameInfo.PlayerStates[1].Hand =
+            FHand{.PureHand = ParseTilesSpec("123789p7899s"), .Exposures = {Chow("456s")}};
+        CHECK(WinMatcher->IsTenPaiAtWallGame(1));
+
+        // Both 6s and 9s are openly exhausted
+        GameView.GameInfo.PlayerStates[0].Discards = FDiscards{.Tiles = ParseTilesSpec("9s")};
+        GameView.GameInfo.PlayerStates[0].Hand =
+            FHand{.PureHand = ParseTilesSpec("1s"), .Exposures = {Chow("666s"), Chow("789s")}};
+        GameView.GameInfo.PlayerStates[1].Hand =
+            FHand{.PureHand = ParseTilesSpec("123789p7899s"), .Exposures = {Chow("456s")}};
+        CHECK(!WinMatcher->IsTenPaiAtWallGame(1));
     }
 }
