@@ -6,11 +6,15 @@
 #include "Core/CommonMahjong.h"
 #include "Core/SearchCombination.h"
 
-ExposureCall::ExposureCall(MahjongGameView& Parent) : MahjongCall(Parent) {}
+ExposureCall::ExposureCall(MahjongGameView& Parent, bool InAllowCallOnLastTile)
+    : MahjongCall(Parent), bAllowCallOnLastTile(InAllowCallOnLastTile) {}
 
 ExposureCall::~ExposureCall() = default;
 
 bool ExposureCall::CheckCall(int32 Player, const FHand& SortedHand) const {
+    if (!bAllowCallOnLastTile && Parent.GameInfo.GetNumRemainingTiles() == 0) {
+        return false;
+    }
     if (Parent.GameInfo.PlayerStates[Player].bRiichi) {
         return false;
     }
@@ -18,10 +22,14 @@ bool ExposureCall::CheckCall(int32 Player, const FHand& SortedHand) const {
     if (!Event || Event->Player == Player) {
         return false;
     }
-    return !FindCalls(SortedHand, Event->Tiles.back(), GetExposureType(), Parent.AllTiles()).empty();
+    return !FindCalls(SortedHand, Event->Tiles.back(), GetExposureType(), Parent.AllTiles())
+                .empty();
 }
 
 AllowedEvents ExposureCall::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
+    if (!bAllowCallOnLastTile && Parent.GameInfo.GetNumRemainingTiles() == 0) {
+        return {};
+    }
     if (Parent.GameInfo.PlayerStates[Player].bRiichi) {
         return {};
     }

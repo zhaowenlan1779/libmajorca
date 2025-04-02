@@ -1,3 +1,6 @@
+// Copyright 2025 Pengfei Zhu
+// Refer to LICENSE file included.
+
 #include <catch2/catch_test_macros.hpp>
 #include "Core/SearchCombination.h"
 

@@ -81,3 +81,5 @@ std::vector<FTile> ParseTilesSpec(std::string_view Spec) {
     }
     return Out;
 }
+
+bool FTranscriptEvent::operator==(const FTranscriptEvent& other) const = default;

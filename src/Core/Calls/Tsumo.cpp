@@ -37,6 +37,9 @@ bool Tsumo::ValidateCall(const FTranscriptEvent& Event) const {
     if (PlayerState.bDisqualified || !WinMatch.IsTsumoAllowed(Event.Player)) {
         return false;
     }
+    if (!Options.bAllowImmediateChonbo && WinMatch.IsTsumoAutomaticChonbo(Event.Player)) {
+        return false;
+    }
 
     auto Hand = PlayerState.Hand;
     SortHand(Hand);

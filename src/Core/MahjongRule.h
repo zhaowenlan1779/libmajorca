@@ -313,6 +313,8 @@ struct FTranscriptEvent {
     std::vector<int32> Data;
     std::vector<int32> ScoreChanges;
     bool bIsLastPickedTile = false;
+
+    bool operator==(const FTranscriptEvent& other) const;
 };
 
 struct FGameTranscript {

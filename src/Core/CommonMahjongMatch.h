@@ -113,6 +113,10 @@ public:
     explicit CommonMahjongMatch(MahjongServerSystem& System, CommonMahjongOptions Options);
     virtual ~CommonMahjongMatch() override;
 
+    const CommonMahjongOptions& GetOptions() const {
+        return Options;
+    }
+
     virtual void OnGameEnd(FTranscriptEvent Event);
 
 protected:

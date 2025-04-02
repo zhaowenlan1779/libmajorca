@@ -9,10 +9,12 @@ RiichiMahjongCommon::RiichiMahjongCommon(const RiichiMahjongOptions& Options)
         std::make_unique<RiichiWinMatcher>(*this, Options.PatternOptions, Options.WinOptions);
     Calls.emplace_back(CallType::Ron, CallOrdering::AllowSimultaneous,
                        std::make_unique<Ron>(*this, *WinMatch, Options.Ron));
-    Calls.emplace_back(CallType::Pung, CallOrdering::NoOrdering, std::make_unique<Pung>(*this));
+    Calls.emplace_back(CallType::Pung, CallOrdering::NoOrdering,
+                       std::make_unique<Pung>(*this, false));
     Calls.emplace_back(CallType::OpenKong, CallOrdering::NoOrdering,
-                       std::make_unique<OpenKong>(*this));
-    Calls.emplace_back(CallType::Chow, CallOrdering::NextSeatOnly, std::make_unique<Chow>(*this));
+                       std::make_unique<OpenKong>(*this, false));
+    Calls.emplace_back(CallType::Chow, CallOrdering::NextSeatOnly,
+                       std::make_unique<Chow>(*this, false));
     Calls.emplace_back(CallType::Tsumo, CallOrdering::BeforeDiscard,
                        std::make_unique<Tsumo>(*this, *WinMatch, Options.Tsumo));
     Calls.emplace_back(CallType::Riichi, CallOrdering::BeforeDiscard,

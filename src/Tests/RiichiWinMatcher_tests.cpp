@@ -1,9 +1,14 @@
+// Copyright 2025 Pengfei Zhu
+// Refer to LICENSE file included.
+
 #include <memory>
 #include <set>
 #include <catch2/catch_test_macros.hpp>
 #include "Core/CommonMahjongCommon.h"
 #include "Core/WinMatcher/Patterns/RiichiPatterns.h"
 #include "Core/WinMatcher/RiichiWinMatcher.h"
+
+namespace {
 
 struct TestGameView final : MahjongGameView {
     std::vector<FTile> mAllTiles;
@@ -18,11 +23,11 @@ struct TestGameView final : MahjongGameView {
     }
 };
 TestGameView GameView;
-std::unique_ptr<WinMatcher> WinMatcher;
+std::unique_ptr<WinMatcher> WinMatch;
 
 void TestWaitingTilesInForm(std::string_view HandSpec, std::string_view Expected) {
     FHand Hand{.PureHand = ParseTilesSpec(HandSpec)};
-    auto WaitTiles = WinMatcher->GetWaitingTilesInForm(Hand);
+    auto WaitTiles = WinMatch->GetWaitingTilesInForm(Hand);
     std::sort(WaitTiles.begin(), WaitTiles.end());
 
     auto ExpectedWaitTiles = ParseTilesSpec(Expected);
@@ -31,7 +36,6 @@ void TestWaitingTilesInForm(std::string_view HandSpec, std::string_view Expected
 }
 
 FTranscriptEvent PrepareTranscript(int32 Player, bool IsTsumo) {
-
     GameView.GameInfo.CommonData =
         FGameCommonData{.SetIndex = 1, .GameIndex = 1, .PlayerSeats = {0, 1, 2, 3}};
     GameView.GameInfo.PlayerStates.clear();
@@ -153,7 +157,7 @@ void TestScoreWin(int32 Player, FHand Hand, const std::optional<FTile>& LastTile
                   std::vector<RiichiPatterns> ExpectedPatterns) {
     SortHand(Hand);
     GameView.GameInfo.PlayerStates[Player].Hand = Hand;
-    auto Result = WinMatcher->ScoreWin(Player, Hand, LastTile);
+    auto Result = WinMatch->ScoreWin(Player, Hand, LastTile);
     if (ExpectedBaseScore == 0) {
         CHECK(!Result.has_value());
         return;
@@ -188,7 +192,7 @@ void TestScoreChanges(int32 Player, const FTranscriptEvent& WinEvent, FHand Hand
         .BaseScore = BaseScore,
         .Patterns = std::move(Patterns),
     };
-    auto ScoreChanges = WinMatcher->CalculateScoreChanges(WinEvent, Win);
+    auto ScoreChanges = WinMatch->CalculateScoreChanges(WinEvent, Win);
     CHECK(ScoreChanges == ExpectedScoreChanges);
 }
 
@@ -197,23 +201,23 @@ void TestAtoTsuke(int32 Player, FHand Hand, const std::optional<FTile>& LastTile
     SortHand(Hand);
     GameView.GameInfo.PlayerStates[Player].Hand = Hand;
 
-    auto Result = WinMatcher->ScoreWin(Player, Hand, LastTile);
+    auto Result = WinMatch->ScoreWin(Player, Hand, LastTile);
     CHECK(Result.has_value() == ExpectedResult);
 }
 
-static FExposure Chow(std::string_view Tiles) {
+FExposure Chow(std::string_view Tiles) {
     return FExposure{.Type = ExposureType::Chow,
                      .Tiles = ParseTilesSpec(Tiles),
                      .OriginalTiles = ParseTilesSpec(Tiles)};
 }
 
-static FExposure ConcealedKong(std::string_view Tiles) {
+FExposure ConcealedKong(std::string_view Tiles) {
     return FExposure{.Type = ExposureType::ConcealedKong,
                      .Tiles = ParseTilesSpec(Tiles),
                      .OriginalTiles = ParseTilesSpec(Tiles)};
 }
 
-static FExposure Pung(std::string_view Tiles, int32 From = -1) {
+FExposure Pung(std::string_view Tiles, int32 From = -1) {
     return FExposure{.Type = ExposureType::Pung,
                      .Tiles = ParseTilesSpec(Tiles),
                      .OriginalTiles = ParseTilesSpec(Tiles),
@@ -240,9 +244,11 @@ void Initialize() {
     }
 }
 
+} // namespace
+
 TEST_CASE("GetWaitingTilesInForm", "[RiichiWinMatcher]") {
     Initialize();
-    WinMatcher =
+    WinMatch =
         std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{}, RiichiWinOptions{});
     SECTION("should parse simple waiting forms") {
         TestWaitingTilesInForm("123456789m3499p", "25p");
@@ -268,7 +274,7 @@ TEST_CASE("GetWaitingTilesInForm", "[RiichiWinMatcher]") {
 
 TEST_CASE("ScoreWin", "[RiichiWinMatcher]") {
     Initialize();
-    WinMatcher =
+    WinMatch =
         std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{}, RiichiWinOptions{});
 
     SECTION("should score normal Riichi pattern") {
@@ -379,19 +385,19 @@ TEST_CASE("ScoreWin", "[RiichiWinMatcher]") {
 
     SECTION("should disallow same pairs in seven pairs") {
         PrepareTranscript(1, false);
-        auto Result = WinMatcher->ScoreWin(1, FHand{.PureHand = ParseTilesSpec("1133557799m3333s")},
-                                           FTile{.Suit = TileSuit::Bamboos, .Rank = 3});
+        auto Result = WinMatch->ScoreWin(1, FHand{.PureHand = ParseTilesSpec("1133557799m3333s")},
+                                         FTile{.Suit = TileSuit::Bamboos, .Rank = 3});
         CHECK(!Result.has_value());
     }
 
-    WinMatcher = std::make_unique<RiichiWinMatcher>(GameView,
-                                                    RiichiPatternOptions{
-                                                        .AllowExposedDanyao = false,
-                                                        .AllowPinHuTsumo = false,
-                                                    },
-                                                    RiichiWinOptions{
-                                                        .bPinHuTsumoFix20 = false,
-                                                    });
+    WinMatch = std::make_unique<RiichiWinMatcher>(GameView,
+                                                  RiichiPatternOptions{
+                                                      .AllowExposedDanyao = false,
+                                                      .AllowPinHuTsumo = false,
+                                                  },
+                                                  RiichiWinOptions{
+                                                      .bPinHuTsumoFix20 = false,
+                                                  });
 
     SECTION("should correctly handle exposed danyao") {
         PrepareTranscript(1, false);
@@ -424,8 +430,8 @@ TEST_CASE("CalculateScoreChanges", "[RiichiWinMatcher]") {
     Initialize();
 
     SECTION("should handle simple cases") {
-        WinMatcher = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
-                                                        RiichiWinOptions{});
+        WinMatch = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
+                                                      RiichiWinOptions{});
 
         const auto Event = PrepareTranscript(1, true);
         GameView.GameInfo.CommonData.RiichiAmount = 1000;
@@ -444,10 +450,10 @@ TEST_CASE("CalculateScoreChanges", "[RiichiWinMatcher]") {
         const auto TestCalculation = [](RiichiWinOptions::TsumoOptions Option,
                                         std::vector<int32> ExpectedCalculations1,
                                         std::vector<int32> ExpectedCalculations2) {
-            WinMatcher = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
-                                                            RiichiWinOptions{
-                                                                .TsumoCalculation = Option,
-                                                            });
+            WinMatch = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
+                                                          RiichiWinOptions{
+                                                              .TsumoCalculation = Option,
+                                                          });
 
             const auto Event = PrepareTranscript(1, true);
             GameView.GameInfo.CommonData.RiichiAmount = 1000;
@@ -478,7 +484,7 @@ TEST_CASE("CalculateScoreChanges", "[RiichiWinMatcher]") {
     }
 
     SECTION("should handle responsibility payments") {
-        WinMatcher = std::make_unique<RiichiWinMatcher>(
+        WinMatch = std::make_unique<RiichiWinMatcher>(
             GameView, RiichiPatternOptions{},
             RiichiWinOptions{.YakumanResponsibility = {ToPatternID(RiichiPatterns::MajorWinds),
                                                        ToPatternID(RiichiPatterns::MajorDragons)}});
@@ -506,7 +512,7 @@ TEST_CASE("CalculateScoreChanges", "[RiichiWinMatcher]") {
                           {ToPatternID(RiichiPatterns::AllSymbols), 1000}},
                          {0, 65600, -16000, -48600});
 
-        WinMatcher = std::make_unique<RiichiWinMatcher>(
+        WinMatch = std::make_unique<RiichiWinMatcher>(
             GameView, RiichiPatternOptions{},
             RiichiWinOptions{.YakumanResponsibility = {ToPatternID(RiichiPatterns::MajorWinds),
                                                        ToPatternID(RiichiPatterns::MajorDragons),
@@ -528,46 +534,46 @@ TEST_CASE("CalculateScoreChanges", "[RiichiWinMatcher]") {
 TEST_CASE("GetChonboScoreChanges", "[RiichiWinMatcher]") {
     Initialize();
 
-    WinMatcher = std::make_unique<RiichiWinMatcher>(
+    WinMatch = std::make_unique<RiichiWinMatcher>(
         GameView, RiichiPatternOptions{}, RiichiWinOptions{.bChonboScoreForSkippedPlayers = false});
 
     PrepareTranscript(1, true);
     std::vector<int32> ExpectedScore0{-12000, 4000, 4000, 4000};
-    CHECK(WinMatcher->GetChonboScoreChanges(0) == ExpectedScore0);
+    CHECK(WinMatch->GetChonboScoreChanges(0) == ExpectedScore0);
 
     std::vector<int32> ExpectedScore1{4000, -8000, 2000, 2000};
-    CHECK(WinMatcher->GetChonboScoreChanges(1) == ExpectedScore1);
+    CHECK(WinMatch->GetChonboScoreChanges(1) == ExpectedScore1);
 
     GameView.GameInfo.PlayerStates[2].bSkipped = true;
     std::vector<int32> ExpectedScore2{-8000, 4000, 0, 4000};
-    CHECK(WinMatcher->GetChonboScoreChanges(0) == ExpectedScore2);
+    CHECK(WinMatch->GetChonboScoreChanges(0) == ExpectedScore2);
 
     std::vector<int32> ExpectedScore3{4000, -6000, 0, 2000};
-    CHECK(WinMatcher->GetChonboScoreChanges(1) == ExpectedScore3);
+    CHECK(WinMatch->GetChonboScoreChanges(1) == ExpectedScore3);
 }
 
 TEST_CASE("GetWallGameScoreChanges", "[RiichiWinMatcher]") {
     Initialize();
 
-    auto Result = WinMatcher->GetWallGameScoreChanges({});
+    auto Result = WinMatch->GetWallGameScoreChanges({});
     CHECK(Result == (std::vector{0, 0, 0, 0}));
 
-    Result = WinMatcher->GetWallGameScoreChanges({2});
+    Result = WinMatch->GetWallGameScoreChanges({2});
     CHECK(Result == (std::vector{-1000, -1000, 3000, -1000}));
 
-    Result = WinMatcher->GetWallGameScoreChanges({3, 2});
+    Result = WinMatch->GetWallGameScoreChanges({3, 2});
     CHECK(Result == (std::vector{-1500, -1500, 1500, 1500}));
 
-    Result = WinMatcher->GetWallGameScoreChanges({3, 1, 2});
+    Result = WinMatch->GetWallGameScoreChanges({3, 1, 2});
     CHECK(Result == (std::vector{-3000, 1000, 1000, 1000}));
 
-    Result = WinMatcher->GetWallGameScoreChanges({3, 1, 2, 0});
+    Result = WinMatch->GetWallGameScoreChanges({3, 1, 2, 0});
     CHECK(Result == (std::vector{0, 0, 0, 0}));
 }
 
 TEST_CASE("DoesConcealedKongChangeForm", "[RiichiWinMatcher]") {
     Initialize();
-    WinMatcher =
+    WinMatch =
         std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{}, RiichiWinOptions{});
     SECTION("should pass Wikipedia examples") {
         // So long as it's concealed it's fine
@@ -575,37 +581,37 @@ TEST_CASE("DoesConcealedKongChangeForm", "[RiichiWinMatcher]") {
         GameView.GameInfo.PlayerStates[0].Hand =
             FHand{.PureHand = ParseTilesSpec("111999s5556677z")};
 
-        auto Result = WinMatcher->DoesConcealedKongChangeForm(
+        auto Result = WinMatch->DoesConcealedKongChangeForm(
             0, FHand{.PureHand = ParseTilesSpec("111999s5556677z")}, ParseTilesSpec("111s"),
             FTile{.Suit = TileSuit::Bamboos, .Rank = 1});
         CHECK(!Result);
 
-        Result = WinMatcher->DoesConcealedKongChangeForm(
+        Result = WinMatch->DoesConcealedKongChangeForm(
             0, FHand{.PureHand = ParseTilesSpec("4555m223344p678s")}, ParseTilesSpec("555m"),
             FTile{.Suit = TileSuit::Characters, .Rank = 5});
         CHECK(Result);
 
-        Result = WinMatcher->DoesConcealedKongChangeForm(
+        Result = WinMatch->DoesConcealedKongChangeForm(
             0, FHand{.PureHand = ParseTilesSpec("2224555m234p234s")}, ParseTilesSpec("222m"),
             FTile{.Suit = TileSuit::Characters, .Rank = 2});
         CHECK(Result);
 
-        Result = WinMatcher->DoesConcealedKongChangeForm(
+        Result = WinMatch->DoesConcealedKongChangeForm(
             0, FHand{.PureHand = ParseTilesSpec("11122333m888p66z")}, ParseTilesSpec("111m"),
             FTile{.Suit = TileSuit::Characters, .Rank = 1});
         CHECK(Result);
 
-        Result = WinMatcher->DoesConcealedKongChangeForm(
+        Result = WinMatch->DoesConcealedKongChangeForm(
             0, FHand{.PureHand = ParseTilesSpec("11122333m888p66z")}, ParseTilesSpec("888p"),
             FTile{.Suit = TileSuit::Dots, .Rank = 8});
         CHECK(!Result);
 
-        Result = WinMatcher->DoesConcealedKongChangeForm(
+        Result = WinMatch->DoesConcealedKongChangeForm(
             0, FHand{.PureHand = ParseTilesSpec("222333444p77m67s")}, ParseTilesSpec("222p"),
             FTile{.Suit = TileSuit::Dots, .Rank = 2});
         CHECK(Result);
 
-        Result = WinMatcher->DoesConcealedKongChangeForm(
+        Result = WinMatch->DoesConcealedKongChangeForm(
             0, FHand{.PureHand = ParseTilesSpec("222333444p77m67s")}, ParseTilesSpec("333p"),
             FTile{.Suit = TileSuit::Dots, .Rank = 3});
         CHECK(Result);
@@ -616,14 +622,14 @@ TEST_CASE("DoesConcealedKongChangeForm", "[RiichiWinMatcher]") {
         GameView.GameInfo.PlayerStates[0].Hand =
             FHand{.PureHand = ParseTilesSpec("1112455678999m")};
 
-        auto Result = WinMatcher->DoesConcealedKongChangeForm(
+        auto Result = WinMatch->DoesConcealedKongChangeForm(
             0, FHand{.PureHand = ParseTilesSpec("1112455678999m")}, ParseTilesSpec("111m"),
             FTile{.Suit = TileSuit::Characters, .Rank = 1});
         CHECK(!Result);
 
-        WinMatcher = std::make_unique<RiichiWinMatcher>(
-            GameView, RiichiPatternOptions{}, RiichiWinOptions{.bAllowChuRenKong = false});
-        Result = WinMatcher->DoesConcealedKongChangeForm(
+        WinMatch = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
+                                                      RiichiWinOptions{.bAllowChuRenKong = false});
+        Result = WinMatch->DoesConcealedKongChangeForm(
             0, FHand{.PureHand = ParseTilesSpec("1112455678999m")}, ParseTilesSpec("111m"),
             FTile{.Suit = TileSuit::Characters, .Rank = 1});
         CHECK(Result);
@@ -633,8 +639,8 @@ TEST_CASE("DoesConcealedKongChangeForm", "[RiichiWinMatcher]") {
 TEST_CASE("HuriTen", "[RiichiWinMatcher]") {
     Initialize();
     SECTION("should handle huriten by discards") {
-        WinMatcher = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
-                                                        RiichiWinOptions{});
+        WinMatch = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
+                                                      RiichiWinOptions{});
 
         PrepareTranscriptForHuriTenCheck(1, false,
                                          FTile{
@@ -643,12 +649,12 @@ TEST_CASE("HuriTen", "[RiichiWinMatcher]") {
                                          },
                                          ParseTilesSpec("6s"));
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("333m77788p45s777z")};
-        CHECK(WinMatcher->IsRonAllowed(1));
-        CHECK(WinMatcher->IsRonAutomaticChonbo(1));
-        CHECK(!WinMatcher->IsTsumoAutomaticChonbo(1));
+        CHECK(WinMatch->IsRonAllowed(1));
+        CHECK(WinMatch->IsRonAutomaticChonbo(1));
+        CHECK(!WinMatch->IsTsumoAutomaticChonbo(1));
 
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("333m77788p12s777z")};
-        CHECK(!WinMatcher->IsRonAutomaticChonbo(1));
+        CHECK(!WinMatch->IsRonAutomaticChonbo(1));
 
         PrepareTranscriptForHuriTenCheck(1, false,
                                          FTile{
@@ -657,14 +663,14 @@ TEST_CASE("HuriTen", "[RiichiWinMatcher]") {
                                          },
                                          ParseTilesSpec("9s"));
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("19m19s19p1234567z")};
-        CHECK(WinMatcher->IsRonAutomaticChonbo(1));
+        CHECK(WinMatch->IsRonAutomaticChonbo(1));
 
-        WinMatcher = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
-                                                        RiichiWinOptions{
-                                                            .bPartialHuriTen = true,
-                                                        });
+        WinMatch = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
+                                                      RiichiWinOptions{
+                                                          .bPartialHuriTen = true,
+                                                      });
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("333m77788p45s777z")};
-        CHECK(!WinMatcher->IsRonAutomaticChonbo(1));
+        CHECK(!WinMatch->IsRonAutomaticChonbo(1));
 
         PrepareTranscriptForHuriTenCheck(1, false,
                                          FTile{
@@ -673,9 +679,9 @@ TEST_CASE("HuriTen", "[RiichiWinMatcher]") {
                                          },
                                          ParseTilesSpec("6s"));
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("333m77788p45s777z")};
-        CHECK(WinMatcher->IsRonAutomaticChonbo(1));
+        CHECK(WinMatch->IsRonAutomaticChonbo(1));
 
-        WinMatcher =
+        WinMatch =
             std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
                                                RiichiWinOptions{
                                                    .bPartialHuriTenForPureFourteenCardinals = true,
@@ -687,12 +693,12 @@ TEST_CASE("HuriTen", "[RiichiWinMatcher]") {
                                          },
                                          ParseTilesSpec("9s"));
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("19m19s19p1234567z")};
-        CHECK(!WinMatcher->IsRonAutomaticChonbo(1));
+        CHECK(!WinMatch->IsRonAutomaticChonbo(1));
     }
 
     SECTION("should handle huriten by recent round") {
-        WinMatcher = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
-                                                        RiichiWinOptions{});
+        WinMatch = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
+                                                      RiichiWinOptions{});
 
         PrepareTranscriptForHuriTenCheck(1, false,
                                          FTile{
@@ -702,10 +708,10 @@ TEST_CASE("HuriTen", "[RiichiWinMatcher]") {
                                          ParseTilesSpec("12s"), CallType::None,
                                          ParseTilesSpec("6s"));
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("333m77788p45s777z")};
-        CHECK(WinMatcher->IsRonAutomaticChonbo(1));
+        CHECK(WinMatch->IsRonAutomaticChonbo(1));
 
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("333m77788p12s777z")};
-        CHECK(!WinMatcher->IsRonAutomaticChonbo(1));
+        CHECK(!WinMatch->IsRonAutomaticChonbo(1));
 
         PrepareTranscriptForHuriTenCheck(1, false,
                                          FTile{
@@ -715,7 +721,7 @@ TEST_CASE("HuriTen", "[RiichiWinMatcher]") {
                                          ParseTilesSpec("12s"), CallType::None,
                                          ParseTilesSpec("6s"), CallType::SemiOpenKong);
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("333m77788p45s777z")};
-        CHECK(WinMatcher->IsRonAutomaticChonbo(1));
+        CHECK(WinMatch->IsRonAutomaticChonbo(1));
 
         PrepareTranscriptForHuriTenCheck(1, false,
                                          FTile{
@@ -725,7 +731,7 @@ TEST_CASE("HuriTen", "[RiichiWinMatcher]") {
                                          ParseTilesSpec("12s"), CallType::None,
                                          ParseTilesSpec("6s"), CallType::None, CallType::Pung);
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("333m77788p45s777z")};
-        CHECK(WinMatcher->IsRonAutomaticChonbo(1));
+        CHECK(WinMatch->IsRonAutomaticChonbo(1));
 
         PrepareTranscriptForHuriTenCheck(1, false,
                                          FTile{
@@ -735,12 +741,12 @@ TEST_CASE("HuriTen", "[RiichiWinMatcher]") {
                                          ParseTilesSpec("12s"), CallType::None,
                                          ParseTilesSpec("6s"), CallType::ConcealedKong);
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("333m77788p45s777z")};
-        CHECK(!WinMatcher->IsRonAutomaticChonbo(1));
+        CHECK(!WinMatch->IsRonAutomaticChonbo(1));
     }
 
     SECTION("should handle huriten by riichi") {
-        WinMatcher = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
-                                                        RiichiWinOptions{});
+        WinMatch = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
+                                                      RiichiWinOptions{});
 
         PrepareTranscriptForHuriTenCheck(1, false,
                                          FTile{
@@ -751,14 +757,14 @@ TEST_CASE("HuriTen", "[RiichiWinMatcher]") {
                                          ParseTilesSpec("6s"), CallType::None, CallType::None,
                                          true);
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("333m77788p45s777z")};
-        CHECK(WinMatcher->IsRonAutomaticChonbo(1));
+        CHECK(WinMatch->IsRonAutomaticChonbo(1));
 
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("333m77788p12s777z")};
-        CHECK(!WinMatcher->IsRonAutomaticChonbo(1));
+        CHECK(!WinMatch->IsRonAutomaticChonbo(1));
     }
 
     SECTION("should correctly handle stealing kongs allowed") {
-        WinMatcher = std::make_unique<RiichiWinMatcher>(
+        WinMatch = std::make_unique<RiichiWinMatcher>(
             GameView, RiichiPatternOptions{},
             RiichiWinOptions{.bAllowStealConcealedKongFourteenCardinals = true});
         PrepareTranscriptForHuriTenCheck(1, false,
@@ -768,7 +774,7 @@ TEST_CASE("HuriTen", "[RiichiWinMatcher]") {
                                          },
                                          ParseTilesSpec("6s"), CallType::SemiOpenKong);
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("333m77788p23s777z")};
-        CHECK(WinMatcher->IsRonAllowed(1));
+        CHECK(WinMatch->IsRonAllowed(1));
 
         PrepareTranscriptForHuriTenCheck(1, false,
                                          FTile{
@@ -777,17 +783,17 @@ TEST_CASE("HuriTen", "[RiichiWinMatcher]") {
                                          },
                                          ParseTilesSpec("6s"), CallType::ConcealedKong);
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("333m77788p23s777z")};
-        CHECK(!WinMatcher->IsRonAllowed(1));
+        CHECK(!WinMatch->IsRonAllowed(1));
 
         GameView.GameInfo.PlayerStates[1].Hand = {.PureHand = ParseTilesSpec("19m9s19p12345677z")};
-        CHECK(WinMatcher->IsRonAllowed(1));
+        CHECK(WinMatch->IsRonAllowed(1));
     }
 }
 
 TEST_CASE("AtoTsuke", "[RiichiWinMatcher]") {
     Initialize();
     SECTION("should correctly require min han for all waits") {
-        WinMatcher = std::make_unique<RiichiWinMatcher>(
+        WinMatch = std::make_unique<RiichiWinMatcher>(
             GameView, RiichiPatternOptions{}, RiichiWinOptions{.bRequireMinHanForAllWaits = true});
         PrepareTranscript(1, false);
         TestAtoTsuke(1, FHand{.PureHand = ParseTilesSpec("123456m678s55566z")},
@@ -806,7 +812,7 @@ TEST_CASE("AtoTsuke", "[RiichiWinMatcher]") {
     }
 
     SECTION("should correct identify yaku-hai atotsuke") {
-        WinMatcher = std::make_unique<RiichiWinMatcher>(
+        WinMatch = std::make_unique<RiichiWinMatcher>(
             GameView, RiichiPatternOptions{},
             RiichiWinOptions{.bRequireNonAtoTsukeMinHan = true,
                              .bYakuHaiAtoTsukeUnlessInFirstExposure = true});
@@ -829,7 +835,7 @@ TEST_CASE("AtoTsuke", "[RiichiWinMatcher]") {
                            .Exposures = {Pung("555s"), Pung("666z"), Pung("555z")}},
                      FTile{.Suit = TileSuit::Symbols, .Rank = 7}, true);
 
-        WinMatcher = std::make_unique<RiichiWinMatcher>(
+        WinMatch = std::make_unique<RiichiWinMatcher>(
             GameView, RiichiPatternOptions{},
             RiichiWinOptions{.bRequireNonAtoTsukeMinHan = true,
                              .bYakuHaiAtoTsukeUnlessInFirstExposure = true,
@@ -840,7 +846,7 @@ TEST_CASE("AtoTsuke", "[RiichiWinMatcher]") {
     }
 
     SECTION("should correctly handle non-yaku hai ato-tsuke") {
-        WinMatcher = std::make_unique<RiichiWinMatcher>(
+        WinMatch = std::make_unique<RiichiWinMatcher>(
             GameView, RiichiPatternOptions{},
             RiichiWinOptions{.bRequireNonAtoTsukeMinHan = true,
                              .bYakuHaiAtoTsukeUnlessInFirstExposure = true,
@@ -865,7 +871,7 @@ TEST_CASE("AtoTsuke", "[RiichiWinMatcher]") {
                            .Exposures = {Chow("678s"), Pung("555z"), Pung("666z"), Pung("777z")}},
                      FTile{.Suit = TileSuit::Characters, .Rank = 1}, false);
 
-        WinMatcher = std::make_unique<RiichiWinMatcher>(
+        WinMatch = std::make_unique<RiichiWinMatcher>(
             GameView, RiichiPatternOptions{},
             RiichiWinOptions{.bRequireNonAtoTsukeMinHan = true,
                              .bYakuHaiAtoTsukeUnlessInFirstExposure = true,
@@ -880,7 +886,7 @@ TEST_CASE("AtoTsuke", "[RiichiWinMatcher]") {
     }
 
     SECTION("should correctly require common yaku") {
-        WinMatcher = std::make_unique<RiichiWinMatcher>(
+        WinMatch = std::make_unique<RiichiWinMatcher>(
             GameView, RiichiPatternOptions{},
             RiichiWinOptions{.bRequireCommonYakuForAllWaits = true});
         PrepareTranscript(1, false);
@@ -901,7 +907,7 @@ TEST_CASE("AtoTsuke", "[RiichiWinMatcher]") {
     }
 
     SECTION("should correctly score with ato-tsuke") {
-        WinMatcher = std::make_unique<RiichiWinMatcher>(
+        WinMatch = std::make_unique<RiichiWinMatcher>(
             GameView, RiichiPatternOptions{},
             RiichiWinOptions{.bRequireNonAtoTsukeMinHan = true,
                              .bYakuHaiAtoTsukeUnlessInFirstExposure = true,
@@ -921,7 +927,7 @@ TEST_CASE("AtoTsuke", "[RiichiWinMatcher]") {
     }
 
     SECTION("should correctly score with common han requirement") {
-        WinMatcher = std::make_unique<RiichiWinMatcher>(
+        WinMatch = std::make_unique<RiichiWinMatcher>(
             GameView, RiichiPatternOptions{},
             RiichiWinOptions{.bRequireCommonYakuForAllWaits = true,
                              .bIgnoreNonCommonYakuInScoring = true});
@@ -936,55 +942,55 @@ TEST_CASE("WallGameTenPai", "[RiichiWinMatcher]") {
     Initialize();
 
     SECTION("should handle regular tenpai") {
-        WinMatcher = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
-                                                        RiichiWinOptions{});
+        WinMatch = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
+                                                      RiichiWinOptions{});
         PrepareTranscript(1, false);
 
         GameView.GameInfo.PlayerStates[1].Hand =
             FHand{.PureHand = ParseTilesSpec("123789p7899s"), .Exposures = {Chow("123s")}};
-        CHECK(WinMatcher->IsTenPaiAtWallGame(1));
+        CHECK(WinMatch->IsTenPaiAtWallGame(1));
 
         GameView.GameInfo.PlayerStates[1].Hand =
             FHand{.PureHand = ParseTilesSpec("123789p899s1z"), .Exposures = {Chow("123s")}};
-        CHECK(!WinMatcher->IsTenPaiAtWallGame(1));
+        CHECK(!WinMatch->IsTenPaiAtWallGame(1));
     }
 
     SECTION("should handle require yaku tenpai") {
-        WinMatcher = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
-                                                        RiichiWinOptions{
-                                                            .bInsufficientCountsAsTenPai = false,
-                                                        });
+        WinMatch = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
+                                                      RiichiWinOptions{
+                                                          .bInsufficientCountsAsTenPai = false,
+                                                      });
         PrepareTranscript(1, false);
 
         // Only 9s has yaku
         GameView.GameInfo.PlayerStates[1].Hand =
             FHand{.PureHand = ParseTilesSpec("123789p7899s"), .Exposures = {Chow("123s")}};
-        CHECK(WinMatcher->IsTenPaiAtWallGame(1));
+        CHECK(WinMatch->IsTenPaiAtWallGame(1));
 
         GameView.GameInfo.PlayerStates[1].Hand =
             FHand{.PureHand = ParseTilesSpec("123789p6899s"), .Exposures = {Chow("123s")}};
-        CHECK(!WinMatcher->IsTenPaiAtWallGame(1));
+        CHECK(!WinMatch->IsTenPaiAtWallGame(1));
     }
 
     SECTION("should handle huriten ban") {
-        WinMatcher = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
-                                                        RiichiWinOptions{
-                                                            .bHuriTenCountsAsTenPai = false,
-                                                        });
+        WinMatch = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
+                                                      RiichiWinOptions{
+                                                          .bHuriTenCountsAsTenPai = false,
+                                                      });
         PrepareTranscript(1, false);
 
         GameView.GameInfo.PlayerStates[1].Discards =
             FDiscards{.Tiles = ParseTilesSpec("1234567z6s")};
         GameView.GameInfo.PlayerStates[1].Hand =
             FHand{.PureHand = ParseTilesSpec("123789p7899s"), .Exposures = {Chow("123s")}};
-        CHECK(!WinMatcher->IsTenPaiAtWallGame(1));
+        CHECK(!WinMatch->IsTenPaiAtWallGame(1));
     }
 
     SECTION("should handle require tenpai tiles remain") {
-        WinMatcher = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
-                                                        RiichiWinOptions{
-                                                            .bNoRemainingTileCountsAsTenPai = false,
-                                                        });
+        WinMatch = std::make_unique<RiichiWinMatcher>(GameView, RiichiPatternOptions{},
+                                                      RiichiWinOptions{
+                                                          .bNoRemainingTileCountsAsTenPai = false,
+                                                      });
         PrepareTranscript(1, false);
 
         // 6s is "openly" exhausted, but 9s is not openly exhausted
@@ -993,7 +999,7 @@ TEST_CASE("WallGameTenPai", "[RiichiWinMatcher]") {
             FHand{.PureHand = ParseTilesSpec("9s"), .Exposures = {Chow("666s")}};
         GameView.GameInfo.PlayerStates[1].Hand =
             FHand{.PureHand = ParseTilesSpec("123789p7899s"), .Exposures = {Chow("456s")}};
-        CHECK(WinMatcher->IsTenPaiAtWallGame(1));
+        CHECK(WinMatch->IsTenPaiAtWallGame(1));
 
         // Both 6s and 9s are openly exhausted
         GameView.GameInfo.PlayerStates[0].Discards = FDiscards{.Tiles = ParseTilesSpec("9s")};
@@ -1001,6 +1007,6 @@ TEST_CASE("WallGameTenPai", "[RiichiWinMatcher]") {
             FHand{.PureHand = ParseTilesSpec("1s"), .Exposures = {Chow("666s"), Chow("789s")}};
         GameView.GameInfo.PlayerStates[1].Hand =
             FHand{.PureHand = ParseTilesSpec("123789p7899s"), .Exposures = {Chow("456s")}};
-        CHECK(!WinMatcher->IsTenPaiAtWallGame(1));
+        CHECK(!WinMatch->IsTenPaiAtWallGame(1));
     }
 }

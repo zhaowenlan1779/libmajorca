@@ -7,7 +7,7 @@
 
 class ExposureCall : public MahjongCall {
 public:
-    explicit ExposureCall(MahjongGameView& Parent);
+    explicit ExposureCall(MahjongGameView& Parent, bool bAllowCallOnLastTile);
     virtual ~ExposureCall() override;
 
     virtual CallType GetCallType() const = 0;
@@ -22,6 +22,8 @@ public:
 
 private:
     FExposure GetExposure(const FTranscriptEvent& Event) const;
+
+    bool bAllowCallOnLastTile = false;
 };
 
 AllowedEvents ToAllowedEvents(CallType Type, int32 Player, std::vector<AllowedCall> AllowedCalls,

@@ -7,7 +7,7 @@
 
 class Chow final : public ExposureCall {
 public:
-    explicit Chow(MahjongGameView& Parent);
+    explicit Chow(MahjongGameView& Parent, bool bAllowCallOnLastTile);
     ~Chow() override;
 
     bool CheckCall(int32 Player, const FHand& SortedHand) const override;
@@ -19,7 +19,7 @@ public:
 
 class Pung final : public ExposureCall {
 public:
-    explicit Pung(MahjongGameView& Parent);
+    explicit Pung(MahjongGameView& Parent, bool bAllowCallOnLastTile);
     ~Pung() override;
 
     CallType GetCallType() const override;
@@ -29,7 +29,7 @@ public:
 
 class OpenKong final : public ExposureCall {
 public:
-    explicit OpenKong(MahjongGameView& Parent);
+    explicit OpenKong(MahjongGameView& Parent, bool bAllowCallOnLastTile);
     ~OpenKong() override;
 
     CallType GetCallType() const override;
@@ -39,7 +39,7 @@ public:
 
 class Quint final : public ExposureCall {
 public:
-    explicit Quint(MahjongGameView& Parent);
+    explicit Quint(MahjongGameView& Parent, bool bAllowCallOnLastTile);
     ~Quint() override;
 
     CallType GetCallType() const override;
@@ -49,7 +49,7 @@ public:
 
 class Sextet final : public ExposureCall {
 public:
-    explicit Sextet(MahjongGameView& Parent);
+    explicit Sextet(MahjongGameView& Parent, bool bAllowCallOnLastTile);
     ~Sextet() override;
 
     CallType GetCallType() const override;

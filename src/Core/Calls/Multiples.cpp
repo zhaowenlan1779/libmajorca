@@ -4,7 +4,8 @@
 #include "Core/Calls/Multiples.h"
 #include "Core/CommonMahjongCommon.h"
 
-Chow::Chow(MahjongGameView& Parent) : ExposureCall(Parent) {}
+Chow::Chow(MahjongGameView& Parent, bool bAllowCallOnLastTile)
+    : ExposureCall(Parent, bAllowCallOnLastTile) {}
 Chow::~Chow() = default;
 
 CallType Chow::GetCallType() const {
@@ -39,7 +40,8 @@ std::vector<FTile> Chow::GetExpectedTiles(const FTile& FirstTile) const {
     return Tiles;
 }
 
-Pung::Pung(MahjongGameView& Parent) : ExposureCall(Parent) {}
+Pung::Pung(MahjongGameView& Parent, bool bAllowCallOnLastTile)
+    : ExposureCall(Parent, bAllowCallOnLastTile) {}
 Pung::~Pung() = default;
 
 CallType Pung::GetCallType() const {
@@ -54,7 +56,8 @@ std::vector<FTile> Pung::GetExpectedTiles(const FTile& FirstTile) const {
     return {FirstTile, FirstTile, FirstTile};
 }
 
-OpenKong::OpenKong(MahjongGameView& Parent) : ExposureCall(Parent) {}
+OpenKong::OpenKong(MahjongGameView& Parent, bool bAllowCallOnLastTile)
+    : ExposureCall(Parent, bAllowCallOnLastTile) {}
 OpenKong::~OpenKong() = default;
 
 CallType OpenKong::GetCallType() const {
@@ -69,7 +72,8 @@ std::vector<FTile> OpenKong::GetExpectedTiles(const FTile& FirstTile) const {
     return {FirstTile, FirstTile, FirstTile, FirstTile};
 }
 
-Quint::Quint(MahjongGameView& Parent) : ExposureCall(Parent) {}
+Quint::Quint(MahjongGameView& Parent, bool bAllowCallOnLastTile)
+    : ExposureCall(Parent, bAllowCallOnLastTile) {}
 Quint::~Quint() = default;
 
 CallType Quint::GetCallType() const {
@@ -84,7 +88,8 @@ std::vector<FTile> Quint::GetExpectedTiles(const FTile& FirstTile) const {
     return {FirstTile, FirstTile, FirstTile, FirstTile, FirstTile};
 }
 
-Sextet::Sextet(MahjongGameView& Parent) : ExposureCall(Parent) {}
+Sextet::Sextet(MahjongGameView& Parent, bool bAllowCallOnLastTile)
+    : ExposureCall(Parent, bAllowCallOnLastTile) {}
 Sextet::~Sextet() = default;
 
 CallType Sextet::GetCallType() const {
