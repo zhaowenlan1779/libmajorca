@@ -5,7 +5,6 @@
 
 #include <memory>
 #include <optional>
-#include <tuple>
 #include <vector>
 #include "Core/CommonMahjongCommon.h"
 #include "Core/MahjongRule.h"
@@ -20,7 +19,7 @@ class CommonMahjongMatch;
 //
 // Main loop: Player picks a number of tiles - Player discards a number of tiles -
 // Some other player may call the tile - Player discards a number of tiles
-class CommonMahjong : public virtual CommonMahjongCommon {
+class CommonMahjong : public CommonMahjongCommon {
 public:
     explicit CommonMahjong(CommonMahjongMatch& Parent, FGameInfo InitGameInfo);
     virtual ~CommonMahjong() override;
@@ -29,6 +28,9 @@ public:
     virtual void OnCharlestonEnd();
 
 protected:
+    CommonMahjong(CommonMahjongMatch& Parent, FGameInfo InitGameInfo,
+                  const CommonMahjongOptions& Options);
+
     virtual bool ProcessInput(int32 Player, FTranscriptEvent Event);
 
     virtual int32 GetStartingHandSize(int32 Player) const;

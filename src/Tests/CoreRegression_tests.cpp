@@ -461,6 +461,33 @@ TEST_CASE("Strict riichi checks include the proposed discard", "[Core][Calls]") 
           Penalty{PenaltyType::Disallowed});
 }
 
+TEST_CASE("Riichi discard rules use each role's own game view", "[Core][Calls]") {
+    auto Options = MakeOptions(MultiRon::AllowAll);
+    Options.WinOptions.bAllowHuriTenRiichi = false;
+    Table T(Options);
+    T.PrepareTurn();
+    T.Hand(0).PureHand = ParseTilesSpec("23m456s234789p44z9m");
+    auto& Server = T.Game();
+    Server.Transcript.push_back({.Type = Event::CallFirstPhase, .Player = 0,
+                                 .Data = {static_cast<int32>(CallType::Riichi)}});
+
+    MahjongClientSystem Client;
+    Client.SelfPlayerIdx = 0;
+    RiichiMahjongPlayer Player(Options, Client);
+    CommonMahjongPlayer& Local = Player;
+    Local.GameInfo = Server.GameInfo;
+    Local.Transcript = Server.Transcript;
+
+    const auto Discard = ParseTilesSpec("9m");
+    const std::vector<TileOrientation> Sideways{TileOrientation::Sideways};
+    CHECK(Local.ValidateDiscards(0, Discard, Sideways, true) == Penalty{PenaltyType::Allowed});
+    Local.GameInfo.PlayerStates[0].Discards.Tiles = ParseTilesSpec("4m");
+    CHECK(Local.ValidateDiscards(0, Discard, Sideways, true) == Penalty{PenaltyType::Disallowed});
+    CHECK(Server.ValidateDiscards(0, Discard, Sideways, true) == Penalty{PenaltyType::Allowed});
+    Server.GameInfo.PlayerStates[0].Discards.Tiles = ParseTilesSpec("4m");
+    CHECK(Server.ValidateDiscards(0, Discard, Sideways, true) == Penalty{PenaltyType::Disallowed});
+}
+
 TEST_CASE("A taken discard is counted once for live waits", "[Core]") {
     auto Options = MakeOptions(MultiRon::AllowAll);
     Options.WinOptions.bNoRemainingTileCountsAsTenPai = false;

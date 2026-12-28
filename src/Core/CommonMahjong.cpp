@@ -12,7 +12,11 @@
 #include "Core/WinMatcher/WinMatcher.h"
 
 CommonMahjong::CommonMahjong(CommonMahjongMatch& InParent, FGameInfo InitGameInfo)
-    : CommonMahjongCommon(InParent.Options), Parent(InParent) {
+    : CommonMahjong(InParent, std::move(InitGameInfo), InParent.Options) {}
+
+CommonMahjong::CommonMahjong(CommonMahjongMatch& InParent, FGameInfo InitGameInfo,
+                             const CommonMahjongOptions& InOptions)
+    : CommonMahjongCommon(InOptions), Parent(InParent) {
     GameInfo = std::move(InitGameInfo);
 
     CharlestonManager = std::make_unique<NoCharleston>(*this);
@@ -335,7 +339,7 @@ void CommonMahjong::CheckWallGameAutoDeclaration() {
             NextPickPlayer,
             {.Type = TranscriptEventType::WallGameDeclaration,
              .Player = NextPickPlayer,
-             .Data = {static_cast<int32>(WinMatch->IsTenPaiAtWallGame(NextPickPlayer))}});
+             .Data = {static_cast<int32>(GetWinMatcher().IsTenPaiAtWallGame(NextPickPlayer))}});
     }
 }
 
@@ -350,9 +354,8 @@ bool CommonMahjong::HandleCall(int32 Player, FTranscriptEvent Event) {
 
     if (NextDiscardPlayer != -1) {
         if (Player != NextDiscardPlayer || PendingDelayedCall ||
-            !std::any_of(Calls.begin(), Calls.end(), [Type](const auto& Entry) {
-                return std::get<0>(Entry) == Type &&
-                       std::get<1>(Entry) == CallOrdering::BeforeDiscard;
+            !std::any_of(Rules.Calls.begin(), Rules.Calls.end(), [Type](const auto& Entry) {
+                return Entry.Type == Type && Entry.Ordering == CallOrdering::BeforeDiscard;
             }) ||
             !ValidateCall(Event)) {
             return false;
@@ -429,7 +432,7 @@ bool CommonMahjong::HandleWallGameDeclaration(int32 Player, FTranscriptEvent Eve
         return false;
     }
 
-    if (Event.Data[0] == 1 && !WinMatch->IsTenPaiAtWallGame(Player)) {
+    if (Event.Data[0] == 1 && !GetWinMatcher().IsTenPaiAtWallGame(Player)) {
         return false;
     }
     if (Event.Data[0] == 1) {
@@ -453,7 +456,7 @@ bool CommonMahjong::HandleWallGameDeclaration(int32 Player, FTranscriptEvent Eve
             Parent.OnGameEnd({
                 .Type = TranscriptEventType::GameEnd,
                 .Data = {static_cast<int32>(GameEndReason::WallGame)},
-                .ScoreChanges = WinMatch->GetWallGameScoreChanges(TenPaiDeclarations),
+                .ScoreChanges = GetWinMatcher().GetWallGameScoreChanges(TenPaiDeclarations),
             });
         }
     } else {
@@ -472,7 +475,7 @@ std::vector<CommonMahjong::AllowedCalls> CommonMahjong::GetAllowedCalls() const 
     }
 
     std::vector<AllowedCalls> Out;
-    for (const auto& [Type, Ordering, Call] : Calls) {
+    for (const auto& [Type, Ordering, Call] : Rules.Calls) {
         if (PendingDelayedCall && !Call->HasPriorityOverDelayExecution()) {
             continue;
         }
@@ -514,7 +517,7 @@ bool CommonMahjong::ValidateCall(const FTranscriptEvent& Event) const {
     if (Event.Data.size() < 1) {
         return false;
     }
-    for (const auto& [Type, _, Call] : Calls) {
+    for (const auto& [Type, _, Call] : Rules.Calls) {
         if (static_cast<int32>(Type) == Event.Data[0]) {
             return Call->ValidateCall(Event);
         }
@@ -523,7 +526,7 @@ bool CommonMahjong::ValidateCall(const FTranscriptEvent& Event) const {
 }
 
 void CommonMahjong::ExecuteCall(FTranscriptEvent Event, bool bIsSecondPhase) {
-    for (auto& [Type, _, Call] : Calls) {
+    for (auto& [Type, _, Call] : Rules.Calls) {
         if (static_cast<int32>(Type) == Event.Data[0]) {
             if (bIsSecondPhase) {
                 Call->ExecuteCallSecondPhase(*this, Event);
@@ -553,7 +556,7 @@ void CommonMahjong::PlayerChonbo(int32 Player, ChonboReason Reason) {
             .Type = TranscriptEventType::Chonbo,
             .Player = Player,
             .Data = {static_cast<int32>(Reason)},
-            .ScoreChanges = WinMatch->GetChonboScoreChanges(Player),
+            .ScoreChanges = GetWinMatcher().GetChonboScoreChanges(Player),
         },
         {}, true);
 
@@ -604,14 +607,14 @@ void CommonMahjong::ProcessPendingWins() {
         Event.WinSourceIndex = SourceIndex;
 
         const bool bAutoChonbo = Event.Data[0] == static_cast<int32>(CallType::Ron)
-                                     ? WinMatch->IsRonAutomaticChonbo(Event.Player)
-                                     : WinMatch->IsTsumoAutomaticChonbo(Event.Player);
+                                     ? GetWinMatcher().IsRonAutomaticChonbo(Event.Player)
+                                     : GetWinMatcher().IsTsumoAutomaticChonbo(Event.Player);
         if (bAutoChonbo) {
             Wins.emplace_back(Event, ChonboReason::HuriTen);
             continue;
         }
 
-        auto Win = WinMatch->ScoreWin(Event.Player);
+        auto Win = GetWinMatcher().ScoreWin(Event.Player);
         if (Win) {
             ++CountRealWins;
             Wins.emplace_back(Event, std::move(*Win));
@@ -660,7 +663,7 @@ void CommonMahjong::ProcessPendingWins() {
                 {
                     .Type = TranscriptEventType::Win,
                     .Player = Event.Player,
-                    .ScoreChanges = WinMatch->CalculateScoreChanges(Event, *Win),
+                    .ScoreChanges = GetWinMatcher().CalculateScoreChanges(Event, *Win),
                     .WinSourceIndex = SourceIndex,
                 },
                 {}, true);

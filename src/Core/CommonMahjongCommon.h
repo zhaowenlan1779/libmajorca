@@ -63,6 +63,18 @@ struct MahjongGameView {
 class WinMatcher;
 class MahjongCall;
 
+struct MahjongRules {
+    struct CallEntry {
+        CallType Type;
+        CallOrdering Ordering;
+        std::unique_ptr<MahjongCall> Handler;
+    };
+
+    // Handlers may reference the matcher, so destroy them first.
+    std::unique_ptr<WinMatcher> Matcher;
+    std::vector<CallEntry> Calls;
+};
+
 enum class PenaltyType {
     Disallowed,
     Allowed,
@@ -77,6 +89,12 @@ class CommonMahjongCommon : public MahjongGameView {
 public:
     explicit CommonMahjongCommon(CommonMahjongOptions Options);
     virtual ~CommonMahjongCommon() override;
+
+    // The matcher and call handlers keep references to this game view.
+    CommonMahjongCommon(const CommonMahjongCommon&) = delete;
+    CommonMahjongCommon& operator=(const CommonMahjongCommon&) = delete;
+    CommonMahjongCommon(CommonMahjongCommon&&) = delete;
+    CommonMahjongCommon& operator=(CommonMahjongCommon&&) = delete;
 
     virtual bool CanDiscardNumTiles(int32 Num) const {
         return Num == 1;
@@ -94,7 +112,7 @@ public:
     }
 
     const WinMatcher& GetWinMatcher() const {
-        return *WinMatch;
+        return *Rules.Matcher;
     }
 
 protected:
@@ -103,8 +121,5 @@ protected:
 
     CommonMahjongOptions Options;
 
-    std::unique_ptr<WinMatcher> WinMatch;
-
-    // Should be populated by a derived class
-    std::vector<std::tuple<CallType, CallOrdering, std::unique_ptr<MahjongCall>>> Calls;
+    MahjongRules Rules;
 };

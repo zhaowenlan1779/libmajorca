@@ -214,7 +214,7 @@ void CommonMahjongPlayer::HandlePick(const FTranscriptEvent& Event) {
 }
 
 void CommonMahjongPlayer::HandleCall(const FTranscriptEvent& Event) {
-    for (auto& [Type, _, Call] : Calls) {
+    for (auto& [Type, _, Call] : Rules.Calls) {
         if (Type == static_cast<CallType>(Event.Data[0])) {
             if (Call->ShouldDelayExecution()) {
                 // Two-phase call
@@ -328,7 +328,7 @@ void CommonMahjongPlayer::UpdateAllowedCalls() {
     SortHand(SortedHand);
 
     CurrentAllowedCalls.clear();
-    for (const auto& [Type, Ordering, Call] : Calls) {
+    for (const auto& [Type, Ordering, Call] : Rules.Calls) {
         if (bHasPendingDelayedCall && !Call->HasPriorityOverDelayExecution()) {
             continue;
         }
@@ -346,11 +346,11 @@ std::vector<std::pair<CallType, AllowedEvents>> CommonMahjongPlayer::GetAllowedC
 }
 
 const MahjongCall& CommonMahjongPlayer::GetCall(CallType Type) const {
-    for (const auto& [ItType, Ordering, Call] : Calls) {
+    for (const auto& [ItType, Ordering, Call] : Rules.Calls) {
         if (Type == ItType) {
             return *Call;
         }
     }
     assert(false);
-    return *std::get<2>(Calls[0]);
+    return *Rules.Calls.front().Handler;
 }

@@ -13,8 +13,7 @@ class WinMatcher;
 
 class DummyCommonMahjong : public CommonMahjong {
 public:
-    explicit DummyCommonMahjong(CommonMahjongMatch& Parent, FGameInfo InitGameInfo)
-        : CommonMahjongCommon(Parent.GetOptions()), CommonMahjong(Parent, std::move(InitGameInfo)) {}
+    using CommonMahjong::CommonMahjong;
 
     const std::vector<FTranscriptEvent>& GetPendingWins() const {
         return PendingWins;

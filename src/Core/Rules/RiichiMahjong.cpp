@@ -3,121 +3,51 @@
 
 #include "Core/Rules/RiichiMahjong.h"
 
-RiichiMahjongCommon::RiichiMahjongCommon(const RiichiMahjongOptions& Options)
-    : CommonMahjongCommon(Options.CommonOptions), RiichiOptions(Options.GeneralOptions) {
+namespace {
+PenaltyType HuriTenRiichiPenalty(const RiichiMahjongOptions& Options) {
+    const auto Penalty = Options.GeneralOptions.HuriTenRiichi;
+    if (Penalty == PenaltyType::Allowed && !Options.WinOptions.bAllowHuriTenRiichi) {
+        return PenaltyType::Disallowed;
+    }
+    return Penalty;
+}
+
+MahjongRules MakeRiichiRules(MahjongGameView& View, const RiichiMahjongOptions& Options) {
     auto WinOptions = Options.WinOptions;
-    if (RiichiOptions.HuriTenRiichi != PenaltyType::Allowed) {
-        WinOptions.bAllowHuriTenRiichi = false;
-    } else if (!WinOptions.bAllowHuriTenRiichi) {
-        RiichiOptions.HuriTenRiichi = PenaltyType::Disallowed;
-    }
-    WinMatch = std::make_unique<RiichiWinMatcher>(*this, Options.PatternOptions, WinOptions);
+    WinOptions.bAllowHuriTenRiichi = HuriTenRiichiPenalty(Options) == PenaltyType::Allowed;
+
+    MahjongRules Rules;
+    Rules.Matcher = std::make_unique<RiichiWinMatcher>(View, Options.PatternOptions, WinOptions);
+    auto& Matcher = *Rules.Matcher;
+    auto& Calls = Rules.Calls;
     Calls.emplace_back(CallType::Ron, CallOrdering::AllowSimultaneous,
-                       std::make_unique<Ron>(*this, *WinMatch, Options.Ron));
+                       std::make_unique<Ron>(View, Matcher, Options.Ron));
     Calls.emplace_back(CallType::Pung, CallOrdering::NoOrdering,
-                       std::make_unique<Pung>(*this, false));
+                       std::make_unique<Pung>(View, false));
     Calls.emplace_back(CallType::OpenKong, CallOrdering::NoOrdering,
-                       std::make_unique<OpenKong>(*this, false));
+                       std::make_unique<OpenKong>(View, false));
     Calls.emplace_back(CallType::Chow, CallOrdering::NextSeatOnly,
-                       std::make_unique<Chow>(*this, false));
+                       std::make_unique<Chow>(View, false));
     Calls.emplace_back(CallType::Tsumo, CallOrdering::BeforeDiscard,
-                       std::make_unique<Tsumo>(*this, *WinMatch, Options.Tsumo));
+                       std::make_unique<Tsumo>(View, Matcher, Options.Tsumo));
     Calls.emplace_back(CallType::Riichi, CallOrdering::BeforeDiscard,
-                       std::make_unique<Riichi>(*this, *WinMatch, Options.Riichi));
+                       std::make_unique<Riichi>(View, Matcher, Options.Riichi));
     Calls.emplace_back(CallType::SemiOpenKong, CallOrdering::BeforeDiscard,
-                       std::make_unique<SemiOpenKong>(*this, Options.SemiOpenKong));
+                       std::make_unique<SemiOpenKong>(View, Options.SemiOpenKong));
     Calls.emplace_back(CallType::ConcealedKong, CallOrdering::BeforeDiscard,
-                       std::make_unique<ConcealedKong>(*this, Options.ConcealedKong, *WinMatch));
+                       std::make_unique<ConcealedKong>(View, Options.ConcealedKong, Matcher));
+    return Rules;
 }
 
-RiichiMahjongCommon::~RiichiMahjongCommon() = default;
-
-Penalty RiichiMahjongCommon::ValidateDiscardsAfterRiichi(int32 Player,
-                                                         const std::vector<FTile>& Tiles) {
-    auto Hand = GameInfo.PlayerStates[Player].Hand;
-    for (const auto& Tile : Tiles) {
-        EraseSingle(Hand.PureHand, Tile);
-    }
-
-    SortHand(Hand);
-    const auto WaitingTiles = WinMatch->GetWaitingTilesInForm(Hand);
-    const auto PenaltyFor = [](PenaltyType Type, ChonboReason Reason) -> Penalty {
-        if (Type == PenaltyType::ImmediateChonbo || Type == PenaltyType::DelayedChonbo) {
-            return std::pair{Type, Reason};
-        }
-        return Type;
-    };
-    if (WaitingTiles.empty()) {
-        return PenaltyFor(RiichiOptions.NoTenRiichi, ChonboReason::NoTenRiichi);
-    }
-    if (!WinMatch->CanDeclareRiichi(Player, Hand, WaitingTiles, Tiles)) {
-        return PenaltyFor(RiichiOptions.HuriTenRiichi, ChonboReason::HuriTenRiichi);
-    }
-    return PenaltyType::Allowed;
-}
-
-Penalty RiichiMahjongCommon::ValidateDiscardsAfterExposure(int32 Player,
-                                                           const std::vector<FTile>& Tiles) {
-    const auto& Hand = GameInfo.PlayerStates[Player].Hand;
-    assert(Hand.Exposures.size() != 0);
-
-    const auto& Exposure = Hand.Exposures.back();
-    assert(Exposure.CalledTileIndex != -1);
-
-    if (RiichiOptions.DiscardSameTileAsExposure != PenaltyType::Allowed) {
-        const bool bIsSameTile =
-            std::find_if(Tiles.begin(), Tiles.end(), [&Exposure](const FTile& Tile) {
-                return IsSameSuitRank(Tile, Exposure.Tiles[Exposure.CalledTileIndex]);
-            }) != Tiles.end();
-        if (bIsSameTile) {
-            if (RiichiOptions.DiscardSameTileAsExposure == PenaltyType::Disallowed) {
-                return PenaltyType::Disallowed;
-            } else if (RiichiOptions.DiscardSameTileAsExposure ==
-                       PenaltyType::ImmediateDisqualification) {
-                return PenaltyType::ImmediateDisqualification;
-            }
-        }
-    }
-
-    if (RiichiOptions.ChowSlideInExposure != PenaltyType::Allowed &&
-        Exposure.Type == ExposureType::Chow && Exposure.CalledTileIndex != 1) {
-
-        const FTile TargetTile = Exposure.CalledTileIndex == 0 ? FTile{
-            .Suit = Exposure.Tiles[2].Suit,
-            .Rank = Exposure.Tiles[2].Rank + 1,
-        } : FTile {
-            .Suit = Exposure.Tiles[0].Suit,
-            .Rank = Exposure.Tiles[0].Rank - 1,
-        };
-        const bool bIsSlide =
-            std::find_if(Tiles.begin(), Tiles.end(), [&TargetTile](const FTile& Tile) {
-                return IsSameSuitRank(Tile, TargetTile);
-            }) != Tiles.end();
-        if (bIsSlide) {
-            if (RiichiOptions.ChowSlideInExposure == PenaltyType::Disallowed) {
-                return PenaltyType::Disallowed;
-            } else if (RiichiOptions.ChowSlideInExposure ==
-                       PenaltyType::ImmediateDisqualification) {
-                return PenaltyType::ImmediateDisqualification;
-            }
-        }
-    }
-    return PenaltyType::Allowed;
-}
-
-bool RiichiMahjongCommon::ValidateOrientations(int32 Player,
-                                               const std::vector<TileOrientation>& Orientations) {
+bool ValidateOrientations(const FPlayerInfo& State, bool bWasJustRiichi,
+                          const std::vector<TileOrientation>& Orientations) {
     if (std::any_of(Orientations.begin(), Orientations.end(), [](TileOrientation Orien) {
             return !IsValid(Orien) || IsConcealed(Orien) || Orien == TileOrientation::Taken;
         })) {
         return false;
     }
-    const auto& Event = Transcript.back();
-    const bool bWasJustRiichi = Event.Type == TranscriptEventType::CallFirstPhase &&
-                                Event.Player == Player &&
-                                Event.Data[0] == static_cast<int32>(CallType::Riichi);
-    if (bWasJustRiichi || GameInfo.PlayerStates[Player].bRiichi) {
-        const auto& TileOrientations = GameInfo.PlayerStates[Player].Discards.TileOrientations;
+    if (bWasJustRiichi || State.bRiichi) {
+        const auto& TileOrientations = State.Discards.TileOrientations;
         const bool bHasSideway =
             std::any_of(TileOrientations.begin(), TileOrientations.end(),
                         [](TileOrientation Orien) { return IsSideways(Orien); });
@@ -136,23 +66,101 @@ bool RiichiMahjongCommon::ValidateOrientations(int32 Player,
     }
     return true;
 }
+} // namespace
 
-Penalty RiichiMahjongCommon::ValidateDiscards(int32 Player, const std::vector<FTile>& Tiles,
-                                              const std::vector<TileOrientation>& Orientations,
-                                              bool bIsLastPickedTile) {
-    if (!ValidateOrientations(Player, Orientations)) {
-        return PenaltyType::Disallowed;
+RiichiDiscardRules::RiichiDiscardRules(const RiichiMahjongOptions& Options)
+    : NoTenRiichi(Options.GeneralOptions.NoTenRiichi), HuriTenRiichi(HuriTenRiichiPenalty(Options)),
+      DiscardSameTileAsExposure(Options.GeneralOptions.DiscardSameTileAsExposure),
+      ChowSlideInExposure(Options.GeneralOptions.ChowSlideInExposure) {}
+
+Penalty RiichiDiscardRules::ValidateDiscardsAfterRiichi(const WinMatcher& Matcher, int32 Player,
+                                                        FHand Hand,
+                                                        const std::vector<FTile>& Tiles) const {
+    for (const auto& Tile : Tiles) {
+        EraseSingle(Hand.PureHand, Tile);
     }
 
-    // Require discard after riichi
-    if (GameInfo.PlayerStates[Player].bRiichi) {
-        if (!bIsLastPickedTile) {
-            return PenaltyType::Disallowed;
+    SortHand(Hand);
+    const auto WaitingTiles = Matcher.GetWaitingTilesInForm(Hand);
+    const auto PenaltyFor = [](PenaltyType Type, ChonboReason Reason) -> Penalty {
+        if (Type == PenaltyType::ImmediateChonbo || Type == PenaltyType::DelayedChonbo) {
+            return std::pair{Type, Reason};
+        }
+        return Type;
+    };
+    if (WaitingTiles.empty()) {
+        return PenaltyFor(NoTenRiichi, ChonboReason::NoTenRiichi);
+    }
+    if (!Matcher.CanDeclareRiichi(Player, Hand, WaitingTiles, Tiles)) {
+        return PenaltyFor(HuriTenRiichi, ChonboReason::HuriTenRiichi);
+    }
+    return PenaltyType::Allowed;
+}
+
+Penalty RiichiDiscardRules::ValidateDiscardsAfterExposure(const FHand& Hand,
+                                                          const std::vector<FTile>& Tiles) const {
+    assert(Hand.Exposures.size() != 0);
+
+    const auto& Exposure = Hand.Exposures.back();
+    assert(Exposure.CalledTileIndex != -1);
+
+    if (DiscardSameTileAsExposure != PenaltyType::Allowed) {
+        const bool bIsSameTile =
+            std::find_if(Tiles.begin(), Tiles.end(), [&Exposure](const FTile& Tile) {
+                return IsSameSuitRank(Tile, Exposure.Tiles[Exposure.CalledTileIndex]);
+            }) != Tiles.end();
+        if (bIsSameTile) {
+            if (DiscardSameTileAsExposure == PenaltyType::Disallowed) {
+                return PenaltyType::Disallowed;
+            } else if (DiscardSameTileAsExposure == PenaltyType::ImmediateDisqualification) {
+                return PenaltyType::ImmediateDisqualification;
+            }
         }
     }
 
+    if (ChowSlideInExposure != PenaltyType::Allowed && Exposure.Type == ExposureType::Chow &&
+        Exposure.CalledTileIndex != 1) {
+
+        const FTile TargetTile = Exposure.CalledTileIndex == 0 ? FTile{
+            .Suit = Exposure.Tiles[2].Suit,
+            .Rank = Exposure.Tiles[2].Rank + 1,
+        } : FTile {
+            .Suit = Exposure.Tiles[0].Suit,
+            .Rank = Exposure.Tiles[0].Rank - 1,
+        };
+        const bool bIsSlide =
+            std::find_if(Tiles.begin(), Tiles.end(), [&TargetTile](const FTile& Tile) {
+                return IsSameSuitRank(Tile, TargetTile);
+            }) != Tiles.end();
+        if (bIsSlide) {
+            if (ChowSlideInExposure == PenaltyType::Disallowed) {
+                return PenaltyType::Disallowed;
+            } else if (ChowSlideInExposure == PenaltyType::ImmediateDisqualification) {
+                return PenaltyType::ImmediateDisqualification;
+            }
+        }
+    }
+    return PenaltyType::Allowed;
+}
+
+Penalty RiichiDiscardRules::Validate(const MahjongGameView& View, const WinMatcher& Matcher,
+                                     int32 Player, const std::vector<FTile>& Tiles,
+                                     const std::vector<TileOrientation>& Orientations,
+                                     bool bIsLastPickedTile) const {
+    const auto& State = View.GameInfo.PlayerStates[Player];
+    const auto& Event = View.Transcript.back();
+    const bool bWasJustRiichi = Event.Type == TranscriptEventType::CallFirstPhase &&
+                                Event.Player == Player &&
+                                Event.Data[0] == static_cast<int32>(CallType::Riichi);
+    if (!ValidateOrientations(State, bWasJustRiichi, Orientations)) {
+        return PenaltyType::Disallowed;
+    }
+
+    if (State.bRiichi && !bIsLastPickedTile) {
+        return PenaltyType::Disallowed;
+    }
+
     // Special case for discards after a riichi call / exposure call
-    const auto& Event = Transcript.back();
     if (Event.Type != TranscriptEventType::Call &&
         Event.Type != TranscriptEventType::CallFirstPhase) {
         return PenaltyType::Allowed;
@@ -160,22 +168,31 @@ Penalty RiichiMahjongCommon::ValidateDiscards(int32 Player, const std::vector<FT
     assert(Event.Player == Player);
 
     if (Event.Data[0] == static_cast<int32>(CallType::Riichi)) {
-        return ValidateDiscardsAfterRiichi(Player, Tiles);
+        return ValidateDiscardsAfterRiichi(Matcher, Player, State.Hand, Tiles);
     } else if (Event.Data[0] == static_cast<int32>(CallType::Chow) ||
                Event.Data[0] == static_cast<int32>(CallType::Pung) ||
                Event.Data[0] == static_cast<int32>(CallType::OpenKong)) {
 
-        return ValidateDiscardsAfterExposure(Player, Tiles);
+        return ValidateDiscardsAfterExposure(State.Hand, Tiles);
     }
     return PenaltyType::Allowed;
 }
 
 RiichiMahjong::RiichiMahjong(const RiichiMahjongOptions& Options, CommonMahjongMatch& Parent,
                              FGameInfo InitGameInfo)
-    : CommonMahjongCommon(Options.CommonOptions), CommonMahjong(Parent, std::move(InitGameInfo)),
-      RiichiMahjongCommon(Options) {}
+    : CommonMahjong(Parent, std::move(InitGameInfo), Options.CommonOptions),
+      RiichiOptions(Options.GeneralOptions), DiscardRules(Options) {
+    Rules = MakeRiichiRules(*this, Options);
+}
 
 RiichiMahjong::~RiichiMahjong() = default;
+
+Penalty RiichiMahjong::ValidateDiscards(int32 Player, const std::vector<FTile>& Tiles,
+                                        const std::vector<TileOrientation>& Orientations,
+                                        bool bIsLastPickedTile) {
+    return DiscardRules.Validate(*this, GetWinMatcher(), Player, Tiles, Orientations,
+                                 bIsLastPickedTile);
+}
 
 void RiichiMahjong::AddDoras(int32 NumDoras, int32 NumUraDoras) {
     const int32 NumDorasToAdd = std::min(
@@ -262,10 +279,18 @@ void RiichiMahjong::ExecuteCall(FTranscriptEvent Event, bool bIsSecondPhase) {
 
 RiichiMahjongPlayer::RiichiMahjongPlayer(const RiichiMahjongOptions& Options,
                                          MahjongClientSystem& System)
-    : CommonMahjongCommon(Options.CommonOptions),
-      CommonMahjongPlayer(System, Options.CommonOptions), RiichiMahjongCommon(Options) {}
+    : CommonMahjongPlayer(System, Options.CommonOptions), DiscardRules(Options) {
+    Rules = MakeRiichiRules(*this, Options);
+}
 
 RiichiMahjongPlayer::~RiichiMahjongPlayer() = default;
+
+Penalty RiichiMahjongPlayer::ValidateDiscards(int32 Player, const std::vector<FTile>& Tiles,
+                                              const std::vector<TileOrientation>& Orientations,
+                                              bool bIsLastPickedTile) {
+    return DiscardRules.Validate(*this, GetWinMatcher(), Player, Tiles, Orientations,
+                                 bIsLastPickedTile);
+}
 
 RiichiMahjongMatch::RiichiMahjongMatch(RiichiMahjongOptions InOptions, MahjongServerSystem& System)
     : CommonMahjongMatch(System, InOptions.CommonOptions), Options(InOptions) {}

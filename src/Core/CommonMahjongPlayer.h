@@ -11,7 +11,7 @@
 
 // Client implementation corresponding to CommonMahjong
 
-class CommonMahjongPlayer : public MahjongPlayer, public virtual CommonMahjongCommon {
+class CommonMahjongPlayer : public MahjongPlayer, public CommonMahjongCommon {
 public:
     explicit CommonMahjongPlayer(MahjongClientSystem& System, CommonMahjongOptions Options);
     virtual ~CommonMahjongPlayer() override;
