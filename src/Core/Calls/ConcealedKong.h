@@ -22,7 +22,8 @@ class WinMatcher;
 
 class ConcealedKong final : public MahjongCall {
 public:
-    explicit ConcealedKong(MahjongGameView& Parent, const ConcealedKongOptions& Options, WinMatcher& WinMatch);
+    explicit ConcealedKong(MahjongGameView& Parent, const ConcealedKongOptions& Options,
+                           WinMatcher& WinMatch, bool bCanBeStolen = false);
     virtual ~ConcealedKong() override;
 
     virtual AllowedEvents GetAllowedEvents(int32 Player, const FHand& SortedHand) const override;
@@ -30,6 +31,14 @@ public:
     void ResolveCall(FTranscriptEvent& Event) const override;
     std::optional<FTranscriptEvent> FilterCall(const FTranscriptEvent& Event) const override;
     void ApplyCall(TileVisibility Visibility, const FTranscriptEvent& Event) override;
+    void ApplyCallSecondPhase(TileVisibility Visibility, const FTranscriptEvent& Event) override;
+    bool ShouldDelayExecution() const override {
+        return bCanBeStolen;
+    }
+    bool IsCancelIfRon() const override {
+        return true;
+    }
+
     virtual std::vector<int32> GetScoreChange(int32 Player, const FTranscriptEvent& Event) const;
 
 private:
@@ -38,4 +47,5 @@ private:
 
     ConcealedKongOptions Options;
     WinMatcher& WinMatch;
+    bool bCanBeStolen;
 };

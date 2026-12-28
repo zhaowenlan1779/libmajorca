@@ -99,10 +99,7 @@ int32 WinMatcher::GetLastEventIndex() const {
         return -1;
     }
     if (End < mTranscript.size() && mTranscript[End].Type == TranscriptEventType::Win) {
-        const auto Source = mTranscript[End].WinSourceIndex;
-        if (Source >= 0 && static_cast<std::size_t>(Source) < End) {
-            return Source;
-        }
+        return mTranscript[End].CheckedWinSourceIndex(End);
     }
     int32 Idx = static_cast<int32>(End) - 1;
     while (Idx >= 0 && mTranscript[Idx].Type == TranscriptEventType::Call &&

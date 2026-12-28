@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "Core/Calls/Flower.h"
 #include "Core/Calls/JokerExchange.h"
+#include "Core/Calls/NoGame.h"
 #include "Core/CommonMahjong.h"
 #include "Core/CommonMahjongMatch.h"
 #include "Core/WinMatcher/WinMatcher.h"
@@ -53,6 +54,36 @@ std::pair<std::unique_ptr<MahjongServerSystem>, DummyCommonMahjong&> MakeDummyMa
     auto& Game = Match->GetGame();
     ServerSystem->Backend = std::move(Match);
     return {std::move(ServerSystem), Game};
+}
+
+TEST_CASE("No-game offers and validation use the supplied rules", "[Calls][NoGame]") {
+    struct TestRules final : NoGameRules {
+        bool CanDeclare(const MahjongGameView& View, int32 Player, const FHand& Hand) const override {
+            return Player == View.NextDiscardPlayer && Hand.PureHand.size() == 1;
+        }
+    } Rules;
+
+    auto [System, Game] = MakeDummyMahjong();
+    NoGameCall Call(Game, Rules);
+    Game.NextDiscardPlayer = 0;
+    auto& Hand = Game.GameInfo.PlayerStates[0].Hand;
+    Hand.PureHand = ParseTilesSpec("5m");
+    const auto Allowed = Call.GetAllowedEvents(0, Hand);
+    REQUIRE(Allowed.Calls.size() == 1);
+    auto Event = Allowed.Calls.front().Event;
+    CHECK(Call.ValidateCall(Event));
+
+    // Even a permissive ruleset cannot accept a malformed declaration.
+    Event.Tiles = Hand.PureHand;
+    CHECK_FALSE(Call.ValidateCall(Event));
+    Event.Tiles.clear();
+    Event.Player = -1;
+    CHECK_FALSE(Call.ValidateCall(Event));
+    Event.Player = 0;
+
+    Hand.PureHand.clear();
+    CHECK(Call.GetAllowedEvents(0, Hand).Calls.empty());
+    CHECK_FALSE(Call.ValidateCall(Event));
 }
 
 TEST_CASE("Exchanging a joker preserves its identity for the recipient", "[Core][Calls]") {

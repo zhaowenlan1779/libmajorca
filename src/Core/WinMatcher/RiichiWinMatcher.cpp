@@ -505,10 +505,7 @@ std::vector<int32> RiichiWinMatcher::CalculateScoreChanges(const FTranscriptEven
     int32 Thrower = -1;
     const auto& mTranscript = Transcript();
     if (Event.Data[0] == static_cast<int32>(CallType::Ron)) {
-        const auto Source = Event.WinSourceIndex;
-        Thrower = Source >= 0 && static_cast<std::size_t>(Source) < mTranscript.size()
-                      ? mTranscript[Source].Player
-                      : mTranscript.back().Player;
+        Thrower = mTranscript[Event.CheckedWinSourceIndex(mTranscript.size())].Player;
     } else if (RiichiOptions.bOpenKongTsumoTakenAsRon && mTranscript.size() >= 2) {
         // Discard, Kong, Pick, Tsumo
         const auto& ThirdEvent = mTranscript[mTranscript.size() - 2];

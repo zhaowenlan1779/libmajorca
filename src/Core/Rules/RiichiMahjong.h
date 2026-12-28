@@ -12,6 +12,7 @@
 #include "Core/Calls/Tsumo.h"
 #include "Core/CommonMahjong.h"
 #include "Core/CommonMahjongPlayer.h"
+#include "Core/Rules/RiichiNoGame.h"
 #include "Core/WinMatcher/Patterns/RiichiPatterns.h"
 #include "Core/WinMatcher/RiichiWinMatcher.h"
 
@@ -46,6 +47,7 @@ struct RiichiMahjongOptions {
     RiichiOptions Riichi;
     SemiOpenKongOptions SemiOpenKong;
     ConcealedKongOptions ConcealedKong;
+    NoGameOptions NoGame;
 };
 
 class RiichiDiscardRules {

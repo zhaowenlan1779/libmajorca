@@ -64,6 +64,7 @@ struct CommonMahjongOptions {
     // In a game with tama-negi, if the player nearest has a valid win, even if
     // the player next in order has made a chonbo, it is ignored because there is
     // no need to reach their hand
+    // Set high enough to distinguish all enabled abortive draw outcomes.
     int32 MaxNumProcessedValidWinners = 3;
 
     bool bRepeatGameFeeOnlyOnFirstRon = false;

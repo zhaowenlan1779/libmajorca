@@ -63,7 +63,8 @@ FTranscriptEvent PrepareTranscript(int32 Player, bool IsTsumo) {
     return FTranscriptEvent{
         .Type = TranscriptEventType::Call,
         .Player = Player,
-        .Data = {static_cast<int32>(IsTsumo ? CallType::Tsumo : CallType::Ron)}};
+        .Data = {static_cast<int32>(IsTsumo ? CallType::Tsumo : CallType::Ron)},
+        .WinSourceIndex = static_cast<int32>(GameView.Transcript.size() - 1)};
 }
 
 void PrepareTranscriptForHuriTenCheck(int32 Player, bool IsTsumo, FTile LastTile,

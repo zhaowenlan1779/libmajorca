@@ -128,6 +128,11 @@ bool CommonMahjong::ProcessInput(int32 Player, FTranscriptEvent Event) {
         ExecuteCall(*PendingDelayedCall, true);
         ResetPendingCalls();
     }
+    if (PendingCalls.empty() && PendingNoGame) {
+        Parent.OnGameEnd({.Type = TranscriptEventType::GameEnd,
+                          .Data = {static_cast<int32>(*PendingNoGame)}});
+        return true;
+    }
     if (PendingCalls.empty() && NextPickPlayer != -1) {
         PlayerPick();
     }
@@ -426,7 +431,7 @@ std::vector<CommonMahjong::AllowedCalls> CommonMahjong::GetAllowedCalls() const 
 
     std::vector<AllowedCalls> Out;
     for (const auto& [Type, Ordering, Call] : Rules.Calls) {
-        if (PendingDelayedCall && !Call->HasPriorityOverDelayExecution()) {
+        if (!CanOfferCall(Type, *Call)) {
             continue;
         }
         if (Ordering == CallOrdering::BeforeDiscard) {
@@ -467,8 +472,9 @@ bool CommonMahjong::ValidateCall(const FTranscriptEvent& Event) const {
     if (Event.Data.size() < 1) {
         return false;
     }
-    const auto* Call = Rules.FindCall(static_cast<CallType>(Event.Data.front()));
-    return Call && Call->ValidateCall(Event);
+    const auto Type = static_cast<CallType>(Event.Data.front());
+    const auto* Call = Rules.FindCall(Type);
+    return Call && CanOfferCall(Type, *Call) && Call->ValidateCall(Event);
 }
 
 void CommonMahjong::ExecuteCall(FTranscriptEvent Event, bool bIsSecondPhase) {
@@ -532,19 +538,17 @@ void CommonMahjong::ProcessPendingWins() {
     // winners have appended their settlements to the transcript.
     const int32 SourceIndex = static_cast<int32>(Transcript.size()) - 1;
     std::vector<std::pair<FTranscriptEvent, std::variant<ChonboReason, WinningCombination>>> Wins;
-    int32 CountRealWins = 0;
-    std::size_t Idx = 0;
-    for (; Idx < PendingWins.size(); ++Idx) {
-        if (CountRealWins >= Parent.Options.MaxNumProcessedValidWinners) {
+    using MultiRon = CommonMahjongOptions::MultiRonOption;
+    int32 ValidWins = 0;
+    int32 ValidRons = 0;
+    for (auto& Event : PendingWins) {
+        if (ValidWins >= Options.MaxNumProcessedValidWinners) {
             break;
         }
-
-        auto& Event = PendingWins[Idx];
         Event.WinSourceIndex = SourceIndex;
-
-        const bool bAutoChonbo = Event.Data[0] == static_cast<int32>(CallType::Ron)
-                                     ? GetWinMatcher().IsRonAutomaticChonbo(Event.Player)
-                                     : GetWinMatcher().IsTsumoAutomaticChonbo(Event.Player);
+        const bool bRon = Event.Data.front() == static_cast<int32>(CallType::Ron);
+        const bool bAutoChonbo = bRon ? GetWinMatcher().IsRonAutomaticChonbo(Event.Player)
+                                      : GetWinMatcher().IsTsumoAutomaticChonbo(Event.Player);
         if (bAutoChonbo) {
             Wins.emplace_back(Event, ChonboReason::HuriTen);
             continue;
@@ -552,39 +556,31 @@ void CommonMahjong::ProcessPendingWins() {
 
         auto Win = GetWinMatcher().ScoreWin(Event.Player);
         if (Win) {
-            ++CountRealWins;
+            ++ValidWins;
+            ValidRons += bRon;
             Wins.emplace_back(Event, std::move(*Win));
         } else {
             Wins.emplace_back(Event, ChonboReason::InvalidWin);
         }
     }
 
-    if (Parent.Options.bSendAllWinDeclarations) {
-        for (const auto& Event : PendingWins) {
-            PublishEvent(Event);
-        }
-    } else {
-        for (std::size_t i = 0; i < Idx; ++i) {
-            PublishEvent(PendingWins[i]);
-        }
+    const auto AbortReason = Rules.NoGame ? Rules.NoGame->CheckRon(ValidRons) : std::nullopt;
+    const auto NumDeclarations = Options.bSendAllWinDeclarations ? PendingWins.size() : Wins.size();
+    for (std::size_t i = 0; i < NumDeclarations; ++i) {
+        PublishEvent(PendingWins[i]);
     }
     PendingWins.clear();
 
-    const auto Option = CountRealWins >= 3
-                            ? Parent.Options.TripleRon
-                            : (CountRealWins >= 2 ? Parent.Options.DoubleRon
-                                                  : CommonMahjongOptions::MultiRonOption::AllowAll);
-
-    if (Option == CommonMahjongOptions::MultiRonOption::NoGame) {
-        Parent.OnGameEnd({
-            .Type = TranscriptEventType::GameEnd,
-            .Data = {static_cast<int32>(GameEndReason::MultiRon)},
-        });
+    if (AbortReason) {
+        Parent.OnGameEnd(
+            {.Type = TranscriptEventType::GameEnd, .Data = {static_cast<int32>(*AbortReason)}});
         return;
     }
 
-    const int32 MaxAllowed =
-        Option == CommonMahjongOptions::MultiRonOption::AllowAll ? CountRealWins : 1;
+    const auto Option = ValidRons >= 3   ? Options.TripleRon
+                        : ValidRons == 2 ? Options.DoubleRon
+                                         : MultiRon::AllowAll;
+    const int32 MaxAllowed = Option == MultiRon::AllowOne ? 1 : ValidWins;
     int32 CountWinsHandled = 0;
     const int32 OldRepeatCount = GameInfo.CommonData.GameRepeatIndex;
     for (const auto& [Event, WinChonbo] : Wins) {

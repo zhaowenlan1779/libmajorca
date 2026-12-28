@@ -4,6 +4,7 @@
 #include "Core/MahjongRule.h"
 
 #include <array>
+#include <stdexcept>
 #include <string>
 
 static constexpr std::array<std::pair<char, TileSuit>, 6> SuitChars{{{'m', TileSuit::Characters},
@@ -80,6 +81,13 @@ std::vector<FTile> ParseTilesSpec(std::string_view Spec) {
         Spec = Spec.substr(Index + 1);
     }
     return Out;
+}
+
+int32 FTranscriptEvent::CheckedWinSourceIndex(std::size_t NumPreviousEvents) const {
+    if (WinSourceIndex < 0 || static_cast<std::size_t>(WinSourceIndex) >= NumPreviousEvents) {
+        throw std::out_of_range("WinSourceIndex must refer to an earlier transcript event");
+    }
+    return WinSourceIndex;
 }
 
 bool FTranscriptEvent::operator==(const FTranscriptEvent& other) const = default;

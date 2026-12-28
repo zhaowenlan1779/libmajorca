@@ -5,17 +5,16 @@
 
 #include "Core/Calls/Call.h"
 
-struct NoGameOptions {
-    bool bAllowNineNine = true;
-};
+class NoGameRules;
 
 class NoGameCall final : public MahjongCall {
 public:
-    explicit NoGameCall(MahjongGameView& Parent, const NoGameOptions& Options);
-    virtual ~NoGameCall() override;
+    NoGameCall(MahjongGameView& View, const NoGameRules& Validator);
 
-    virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
+    bool CheckCall(int32 Player, const FHand& SortedHand) const override;
+    AllowedEvents GetAllowedEvents(int32 Player, const FHand& SortedHand) const override;
+    bool ValidateCall(const FTranscriptEvent& Event) const override;
 
-protected:
-    NoGameOptions Options;
+private:
+    const NoGameRules& Validator;
 };

@@ -2,6 +2,7 @@
 // Refer to LICENSE file included.
 
 #include "Core/Rules/RiichiMahjong.h"
+#include "Core/Calls/NoGame.h"
 
 namespace {
 PenaltyType HuriTenRiichiPenalty(const RiichiMahjongOptions& Options) {
@@ -17,6 +18,7 @@ MahjongRules MakeRiichiRules(MahjongGameView& View, const RiichiMahjongOptions& 
     WinOptions.bAllowHuriTenRiichi = HuriTenRiichiPenalty(Options) == PenaltyType::Allowed;
 
     MahjongRules Rules;
+    Rules.NoGame = std::make_unique<RiichiNoGameRules>(Options);
     Rules.Matcher = std::make_unique<RiichiWinMatcher>(View, Options.PatternOptions, WinOptions);
     auto& Matcher = *Rules.Matcher;
     auto& Calls = Rules.Calls;
@@ -34,8 +36,13 @@ MahjongRules MakeRiichiRules(MahjongGameView& View, const RiichiMahjongOptions& 
                        std::make_unique<Riichi>(View, Matcher, Options.Riichi));
     Calls.emplace_back(CallType::SemiOpenKong, CallOrdering::BeforeDiscard,
                        std::make_unique<SemiOpenKong>(View, Options.SemiOpenKong));
+    const bool bCanStealConcealed = WinOptions.bAllowStealConcealedKong ||
+                                    WinOptions.bAllowStealConcealedKongFourteenCardinals;
     Calls.emplace_back(CallType::ConcealedKong, CallOrdering::BeforeDiscard,
-                       std::make_unique<ConcealedKong>(View, Options.ConcealedKong, Matcher));
+                       std::make_unique<ConcealedKong>(View, Options.ConcealedKong, Matcher,
+                                                       bCanStealConcealed));
+    Calls.emplace_back(CallType::DeclareNoGame, CallOrdering::BeforeDiscard,
+                       std::make_unique<NoGameCall>(View, *Rules.NoGame));
     return Rules;
 }
 
@@ -242,28 +249,27 @@ bool RiichiMahjong::HandleDiscard(int32 Player, FTranscriptEvent Event) {
 void RiichiMahjong::ExecuteCall(FTranscriptEvent Event, bool bIsSecondPhase) {
     bool bShouldAddDora = false;
     bool bShouldAddImmediately = false;
-    if (bIsSecondPhase) {
-        if (Event.Data[0] == static_cast<int32>(CallType::Flower)) {
+    const auto Type = static_cast<CallType>(Event.Data.front());
+    if (Type == CallType::ConcealedKong) {
+        bShouldAddDora = bIsSecondPhase || !Rules.FindCall(Type)->ShouldDelayExecution();
+        bShouldAddImmediately = RiichiOptions.bAddDoraImmediatelyForConcealedKong;
+    } else if (bIsSecondPhase) {
+        if (Type == CallType::Flower) {
             ++NumFlowers;
             bShouldAddDora = std::find(RiichiOptions.NumFlowersToAddDora.begin(),
                                        RiichiOptions.NumFlowersToAddDora.end(),
                                        NumFlowers) != RiichiOptions.NumFlowersToAddDora.end();
             bShouldAddImmediately = RiichiOptions.bAddDoraImmediatelyForFlower;
-        } else if (Event.Data[0] == static_cast<int32>(CallType::SemiOpenKong)) {
+        } else if (Type == CallType::SemiOpenKong) {
             bShouldAddDora = true;
             bShouldAddImmediately = RiichiOptions.bAddDoraImmediatelyForSemiOpenKong;
         }
-    } else {
-        if (Event.Data[0] == static_cast<int32>(CallType::ConcealedKong)) {
-            bShouldAddDora = true;
-            bShouldAddImmediately = RiichiOptions.bAddDoraImmediatelyForConcealedKong;
-        } else if (Event.Data[0] == static_cast<int32>(CallType::OpenKong)) {
-            bShouldAddDora = true;
-            bShouldAddImmediately = RiichiOptions.bAddDoraImmediatelyForOpenKong;
-        }
+    } else if (Type == CallType::OpenKong) {
+        bShouldAddDora = true;
+        bShouldAddImmediately = RiichiOptions.bAddDoraImmediatelyForOpenKong;
     }
     CommonMahjong::ExecuteCall(std::move(Event), bIsSecondPhase);
-    if (bShouldAddDora) {
+    if (bShouldAddDora && !PendingNoGame) {
         if (bShouldAddImmediately) {
             AddDoras(RiichiOptions.NumDorasToAddPerKong, RiichiOptions.NumUraDorasToAddPerKong);
         } else {

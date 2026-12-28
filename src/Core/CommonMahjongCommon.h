@@ -9,6 +9,7 @@
 #include "Core/Common.h"
 #include "Core/CommonMahjongMatch.h"
 #include "Core/MahjongRule.h"
+#include "Core/Rules/NoGameRules.h"
 #include "Core/TileVisibility.h"
 
 struct MahjongGameView {
@@ -70,8 +71,9 @@ struct MahjongRules {
         std::unique_ptr<MahjongCall> Handler;
     };
 
-    // Handlers may reference the matcher, so destroy them first.
+    // Handlers may reference both dependencies, so destroy them first.
     std::unique_ptr<WinMatcher> Matcher;
+    std::unique_ptr<NoGameRules> NoGame;
     std::vector<CallEntry> Calls;
 
     MahjongCall* FindCall(CallType Type) const;
@@ -124,6 +126,7 @@ protected:
     // Apply only resolved events. Handlers must see the preceding transcript.
     void ApplyEvent(const FTranscriptEvent& Event, TileVisibility Visibility);
     void BeginPlay();
+    bool CanOfferCall(CallType Type, const MahjongCall& Call) const;
     virtual int32 GetPickNumTiles() const {
         return 1;
     }
@@ -141,6 +144,7 @@ protected:
     };
     GameState State = GameState::Charleston;
     std::optional<FTranscriptEvent> PendingDelayedCall;
+    std::optional<GameEndReason> PendingNoGame;
     CommonMahjongOptions Options;
     MahjongRules Rules;
 

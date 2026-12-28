@@ -51,6 +51,7 @@ void CommonMahjongPlayer::ProcessEvent(FTranscriptEvent Event) {
         return;
     }
     if (State == GameState::GameEnd) {
+        CurrentAllowedCalls.clear();
         MatchTranscript.emplace_back(FGameTranscript{
             .CommonData = GameInfo.CommonData,
             .Transcript = Transcript,
@@ -63,7 +64,8 @@ void CommonMahjongPlayer::ProcessEvent(FTranscriptEvent Event) {
     if (Event.Type == TranscriptEventType::RevealDora) {
         return; // No change in turn ownership or available actions.
     }
-    if (Event.Type == TranscriptEventType::Win || Event.Type == TranscriptEventType::Chonbo ||
+    if ((PendingNoGame && NextDiscardPlayer != -1) ||
+        Event.Type == TranscriptEventType::Win || Event.Type == TranscriptEventType::Chonbo ||
         (Event.Type == TranscriptEventType::Call &&
          IsWinDeclaration(static_cast<CallType>(Event.Data[0])))) {
         CurrentAllowedCalls.clear();
@@ -128,7 +130,7 @@ void CommonMahjongPlayer::UpdateAllowedCalls() {
 
     CurrentAllowedCalls.clear();
     for (const auto& [Type, Ordering, Call] : Rules.Calls) {
-        if (PendingDelayedCall && !Call->HasPriorityOverDelayExecution()) {
+        if (!CanOfferCall(Type, *Call)) {
             continue;
         }
         if (IsCallPermitted(*this, Ordering, System.SelfPlayerIdx)) {

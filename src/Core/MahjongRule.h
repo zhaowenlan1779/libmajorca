@@ -336,6 +336,7 @@ struct FTranscriptEvent {
     int32 WinSourceIndex = -1;
     bool bDisqualifiesPlayer = false;
 
+    int32 CheckedWinSourceIndex(std::size_t NumPreviousEvents) const;
     bool operator==(const FTranscriptEvent& other) const;
 };
 

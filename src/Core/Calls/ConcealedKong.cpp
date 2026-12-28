@@ -8,8 +8,10 @@
 #include "Core/WinMatcher/WinMatcher.h"
 
 ConcealedKong::ConcealedKong(MahjongGameView& Parent, const ConcealedKongOptions& InOptions,
-                             WinMatcher& InWinMatcher)
-    : MahjongCall(Parent), Options(InOptions), WinMatch(InWinMatcher) {}
+                             WinMatcher& InWinMatcher, bool bInCanBeStolen)
+    : MahjongCall(Parent), Options(InOptions), WinMatch(InWinMatcher),
+      // A Ron offer requires a public tile. Never reveal a hidden kong.
+      bCanBeStolen(bInCanBeStolen && !Options.bTilesHidden) {}
 ConcealedKong::~ConcealedKong() = default;
 
 AllowedEvents ConcealedKong::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
@@ -171,6 +173,9 @@ void ConcealedKong::ResolveCall(FTranscriptEvent& Event) const {
         !LastPickedTiles.empty() && std::find(Event.Tiles.begin(), Event.Tiles.end(),
                                               LastPickedTiles.back()) != Event.Tiles.end();
 
+    if (Event.Type == TranscriptEventType::CallFirstPhase) {
+        return;
+    }
     bool bIsImmediate = false;
     for (const auto& Tile : Event.Tiles) {
         if (std::find(LastPickedTiles.begin(), LastPickedTiles.end(), Tile) !=
@@ -200,12 +205,23 @@ std::optional<FTranscriptEvent> ConcealedKong::FilterCall(const FTranscriptEvent
 }
 
 void ConcealedKong::ApplyCall(TileVisibility Visibility, const FTranscriptEvent& Event) {
+    // The last tile is the one offered for Ron. Keep the other three until it passes.
+    auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
+    Visibility.RemoveFromHand(Hand, Event.Player, Event.Tiles.back());
+    if (Event.Type == TranscriptEventType::CallFirstPhase) {
+        Parent.NextPickPlayer = Parent.GetNextPlayer(Event.Player);
+        Parent.NextDiscardPlayer = -1;
+        return;
+    }
+    ApplyCallSecondPhase(Visibility, Event);
+}
+
+void ConcealedKong::ApplyCallSecondPhase(TileVisibility Visibility, const FTranscriptEvent& Event) {
     auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
     Hand.Exposures.emplace_back(GetExposure(Event));
-    for (const auto& Tile : Event.Tiles) {
-        Visibility.RemoveFromHand(Hand, Event.Player, Tile);
+    for (std::size_t i = 0; i + 1 < Event.Tiles.size(); ++i) {
+        Visibility.RemoveFromHand(Hand, Event.Player, Event.Tiles[i]);
     }
-
     SetNextPick(Event.Player, 1, true);
 }
 

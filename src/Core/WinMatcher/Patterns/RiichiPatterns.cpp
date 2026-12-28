@@ -83,109 +83,6 @@ protected:
     }                                                                                              \
     ;
 
-bool DoesEventBreakYiPaTsu(const RiichiPatternOptions& Options,
-                           std::span<const FTranscriptEvent> Events, std::size_t Idx) {
-    const auto& Event = Events[Idx];
-    if (Event.Type == TranscriptEventType::Win) {
-        if (!Options.TsumoWinBreaksYiPaTsu && Idx != 0 &&
-            Events[Idx - 1].Type == TranscriptEventType::Call &&
-            Events[Idx - 1].Data[0] == static_cast<int32>(CallType::Tsumo)) {
-            return false;
-        }
-        return true;
-    }
-    if (Event.Type != TranscriptEventType::Call) {
-        return false;
-    }
-    if (!Options.FlowerBreaksYiPaTsu && Event.Data[0] == static_cast<int32>(CallType::Flower)) {
-        return false;
-    }
-    if (!Options.JokerExchangeBreaksYiPaTsu &&
-        Event.Data[0] == static_cast<int32>(CallType::JokerExchange)) {
-        return false;
-    }
-    if (!Options.ConcealedKongBreaksYiPaTsu &&
-        Event.Data[0] == static_cast<int32>(CallType::ConcealedKong)) {
-        return false;
-    }
-
-    if (Event.Data[0] != static_cast<int32>(CallType::Riichi) &&
-        Event.Data[0] != static_cast<int32>(CallType::Ron) &&
-        Event.Data[0] != static_cast<int32>(CallType::Tsumo)) {
-        return true;
-    }
-    return false;
-}
-
-bool DoesEventBreakDoubleRiichi(const RiichiPatternOptions& Options,
-                                std::span<const FTranscriptEvent> Events, std::size_t Idx) {
-    const auto& Event = Events[Idx];
-    if (Event.Type == TranscriptEventType::Win) {
-        if (!Options.TsumoWinBreaksDoubleRiichi && Idx != 0 &&
-            Events[Idx - 1].Type == TranscriptEventType::Call &&
-            Events[Idx - 1].Data[0] == static_cast<int32>(CallType::Tsumo)) {
-            return false;
-        }
-        return true;
-    }
-    if (Event.Type != TranscriptEventType::Call) {
-        return false;
-    }
-    if (!Options.FlowerBreaksDoubleRiichi &&
-        Event.Data[0] == static_cast<int32>(CallType::Flower)) {
-        return false;
-    }
-    if (!Options.JokerExchangeBreaksDoubleRiichi &&
-        Event.Data[0] == static_cast<int32>(CallType::JokerExchange)) {
-        return false;
-    }
-    if (!Options.ConcealedKongBreaksDoubleRiichi &&
-        Event.Data[0] == static_cast<int32>(CallType::ConcealedKong)) {
-        return false;
-    }
-
-    if (Event.Data[0] != static_cast<int32>(CallType::Riichi) &&
-        Event.Data[0] != static_cast<int32>(CallType::Ron) &&
-        Event.Data[0] != static_cast<int32>(CallType::Tsumo)) {
-        return true;
-    }
-    return false;
-}
-
-bool DoesEventBreakYakuman(const RiichiPatternOptions& Options,
-                           std::span<const FTranscriptEvent> Events, std::size_t Idx) {
-    const auto& Event = Events[Idx];
-    if (Event.Type == TranscriptEventType::Win) {
-        if (!Options.TsumoWinBreaksYakuman && Idx != 0 &&
-            Events[Idx - 1].Type == TranscriptEventType::Call &&
-            Events[Idx - 1].Data[0] == static_cast<int32>(CallType::Tsumo)) {
-            return false;
-        }
-        return true;
-    }
-    if (Event.Type != TranscriptEventType::Call) {
-        return false;
-    }
-    if (!Options.FlowerBreaksYakuman && Event.Data[0] == static_cast<int32>(CallType::Flower)) {
-        return false;
-    }
-    if (!Options.JokerExchangeBreaksYakuman &&
-        Event.Data[0] == static_cast<int32>(CallType::JokerExchange)) {
-        return false;
-    }
-    if (!Options.ConcealedKongBreaksYakuman &&
-        Event.Data[0] == static_cast<int32>(CallType::ConcealedKong)) {
-        return false;
-    }
-
-    if (Event.Data[0] != static_cast<int32>(CallType::Riichi) &&
-        Event.Data[0] != static_cast<int32>(CallType::Ron) &&
-        Event.Data[0] != static_cast<int32>(CallType::Tsumo)) {
-        return true;
-    }
-    return false;
-}
-
 // 1 Han Yakus
 
 BEGIN_DEFINE_PATTERN(Riichi, 1, RP_None, {})
@@ -199,13 +96,12 @@ if (!GameInfo().PlayerStates[Player].bRiichi) {
 }
 
 const auto& mTranscript = Transcript();
-bool bHasDiscard = false;
 for (int32 i = mTranscript.size() - 2; i >= 0; --i) {
     if (mTranscript[i].Type == TranscriptEventType::Call && mTranscript[i].Player == Player &&
         mTranscript[i].Data[0] == static_cast<int32>(CallType::Riichi)) {
         return true;
     }
-    if (DoesEventBreakYiPaTsu(Options, mTranscript, i)) {
+    if (Options.YiPaTsuInterruptions.IsInterruption(mTranscript, i)) {
         return false;
     }
     if (mTranscript[i].Type == TranscriptEventType::Discard && mTranscript[i].Player == Player) {
@@ -531,7 +427,7 @@ for (std::size_t i = 0; i < mTranscript.size(); ++i) {
         Event.Player == Player && Event.Data[0] == static_cast<int32>(CallType::Riichi)) {
         return true;
     }
-    if (DoesEventBreakDoubleRiichi(Options, mTranscript, i)) {
+    if (Options.DoubleRiichiInterruptions.IsInterruption(mTranscript, i)) {
         return false;
     }
     if (Event.Type == TranscriptEventType::Discard && Event.Player == Player) {
@@ -863,7 +759,7 @@ if (GameInfo().CommonData.PlayerSeats[Player] != 0) {
 const auto& mTranscript = Transcript();
 for (std::size_t i = 0; i < mTranscript.size(); ++i) {
     const auto& Event = mTranscript[i];
-    if (DoesEventBreakYakuman(Options, mTranscript, i)) {
+    if (Options.YakumanInterruptions.IsInterruption(mTranscript, i)) {
         return false;
     }
     if (Event.Type == TranscriptEventType::Discard) {
@@ -883,7 +779,7 @@ if (GameInfo().CommonData.PlayerSeats[Player] == 0 || !IsTsumo()) {
 const auto& mTranscript = Transcript();
 for (std::size_t i = 0; i < mTranscript.size(); ++i) {
     const auto& Event = mTranscript[i];
-    if (DoesEventBreakYakuman(Options, mTranscript, i)) {
+    if (Options.YakumanInterruptions.IsInterruption(mTranscript, i)) {
         return false;
     }
     if (Event.Type == TranscriptEventType::Discard && Event.Player == Player) {
@@ -936,7 +832,7 @@ if (IsTsumo()) {
 const auto& mTranscript = Transcript();
 for (std::size_t i = 0; i < mTranscript.size(); ++i) {
     const auto& Event = mTranscript[i];
-    if (DoesEventBreakYakuman(Options, mTranscript, i)) {
+    if (Options.YakumanInterruptions.IsInterruption(mTranscript, i)) {
         return false;
     }
     if (Event.Type == TranscriptEventType::Discard && Event.Player == Player) {

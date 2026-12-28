@@ -137,6 +137,13 @@ void CommonMahjongCommon::ApplyDiscard(const FTranscriptEvent& Event, TileVisibi
     bNextPickFromBack = false;
 }
 
+bool CommonMahjongCommon::CanOfferCall(CallType Type, const MahjongCall& Call) const {
+    if (PendingDelayedCall && !Call.HasPriorityOverDelayExecution()) {
+        return false;
+    }
+    return !Rules.NoGame || Rules.NoGame->CanOfferCall(*this, Type, PendingNoGame.has_value());
+}
+
 void CommonMahjongCommon::ApplyCall(const FTranscriptEvent& Event, TileVisibility Visibility) {
     auto* Call = Rules.FindCall(static_cast<CallType>(Event.Data.front()));
     assert(Call);
@@ -164,6 +171,7 @@ void CommonMahjongCommon::ApplyEvent(const FTranscriptEvent& Event, TileVisibili
         FullTranscript.clear();
         WinSnapshot.clear();
         PendingDelayedCall.reset();
+        PendingNoGame.reset();
         NextDiscardPlayer = -1;
         NextPickPlayer = GetNextPlayer(GetStartingPlayer());
         NextPickNumTiles = GetPickNumTiles();
@@ -180,6 +188,7 @@ void CommonMahjongCommon::ApplyEvent(const FTranscriptEvent& Event, TileVisibili
         ApplyCall(Event, Visibility);
         break;
     case TranscriptEventType::Win:
+        PendingNoGame.reset();
         WinSnapshot.emplace_back(GameInfo, Transcript.size());
         if (Options.bSkipWinners) {
             GameInfo.PlayerStates[Event.Player].bSkipped = true;
@@ -203,6 +212,8 @@ void CommonMahjongCommon::ApplyEvent(const FTranscriptEvent& Event, TileVisibili
         break;
     case TranscriptEventType::GameEnd:
         State = GameState::GameEnd;
+        PendingDelayedCall.reset();
+        PendingNoGame.reset();
         if (Visibility.Observer) {
             // The frontend also displays a final snapshot for the end of the hand.
             WinSnapshot.emplace_back(GameInfo, Transcript.size());
@@ -231,4 +242,7 @@ void CommonMahjongCommon::ApplyEvent(const FTranscriptEvent& Event, TileVisibili
     }
 
     RecordEventAndScore(Event);
+    if (Rules.NoGame && !PendingNoGame) {
+        PendingNoGame = Rules.NoGame->CheckEvent(*this, Event);
+    }
 }
