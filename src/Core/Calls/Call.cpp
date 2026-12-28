@@ -2,7 +2,7 @@
 // Refer to LICENSE file included.
 
 #include "Core/Calls/Call.h"
-#include "Core/CommonMahjong.h"
+#include "Core/CommonMahjongCommon.h"
 
 std::optional<FTranscriptEvent> MahjongCall::GetEventToCall() const {
     if (Parent.Transcript.empty()) {
@@ -38,19 +38,9 @@ bool MahjongCall::HasInHand(int32 Player, std::vector<FTile> AdditionalTiles,
     return AdditionalTiles.empty();
 }
 
-void MahjongCall::ApplyEvent(CommonMahjong& Game, FTranscriptEvent ActualEvent,
-                             const std::optional<FTranscriptEvent>& FilteredEvent,
-                             bool bApplyScore) const {
-    Game.ApplyEvent(std::move(ActualEvent), FilteredEvent, bApplyScore);
-}
-
 void MahjongCall::SetNextPick(int32 Player, int32 NumTiles, bool bFromBack) {
     Parent.NextPickPlayer = Player;
     Parent.NextDiscardPlayer = -1;
     Parent.NextPickNumTiles = NumTiles;
     Parent.bNextPickFromBack = bFromBack;
-}
-
-void MahjongCall::AddPendingWin(CommonMahjong& Game, const FTranscriptEvent& Event) const {
-    Game.AddPendingWin(Event);
 }

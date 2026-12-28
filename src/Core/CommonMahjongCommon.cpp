@@ -71,20 +71,13 @@ int32 MahjongGameView::GetNextPlayer(int32 Player) const {
     return Player;
 }
 
-void MahjongGameView::RemoveTileFromUnknownPureHand(int32 SelfIdx, int32 Player,
-                                                    const FTile& Tile) {
-    auto& Hand = GameInfo.PlayerStates[Player].Hand;
-    if (Player == SelfIdx || IsTransparent(Tile.Type)) {
-        EraseSingle(Hand.PureHand, Tile);
-    } else {
-        // Remove one single unknown tile
-        for (std::size_t i = 0; i < Hand.PureHand.size(); ++i) {
-            if (Hand.PureHand[i].Rank == 0) {
-                Hand.PureHand.erase(Hand.PureHand.begin() + i);
-                break;
-            }
+MahjongCall* MahjongRules::FindCall(CallType Type) const {
+    for (const auto& Entry : Calls) {
+        if (Entry.Type == Type) {
+            return Entry.Handler.get();
         }
     }
+    return nullptr;
 }
 
 CommonMahjongCommon::CommonMahjongCommon(CommonMahjongOptions InOptions)
@@ -97,4 +90,145 @@ const std::vector<FTile>& CommonMahjongCommon::AllTiles() const {
 
 const std::vector<FTile>& CommonMahjongCommon::WallTiles() const {
     return Options.WallTiles;
+}
+
+void CommonMahjongCommon::BeginPlay() {
+    State = GameState::Playing;
+    NextPickNumTiles = GetPickNumTiles();
+    NextDiscardPlayer = GetStartingPlayer();
+    NextPickPlayer = -1;
+}
+
+CommonMahjongCommon::WallGameDeclaration CommonMahjongCommon::GetWallGameDeclaration(int32 Player) const {
+    const auto& PlayerState = GameInfo.PlayerStates[Player];
+    if (Options.bDisqualifiedForceNoTen && PlayerState.bDisqualified) {
+        return WallGameDeclaration::ForceNoTen;
+    }
+    if (Options.bAutoDetermineTenPai || (Options.bRiichiForceTenPai && PlayerState.bRiichi)) {
+        return WallGameDeclaration::DetermineTenPai;
+    }
+    return WallGameDeclaration::Manual;
+}
+
+void CommonMahjongCommon::ApplyPick(const FTranscriptEvent& Event) {
+    auto& Index = bNextPickFromBack ? GameInfo.WallIndexBack : GameInfo.WallIndex;
+    Index += static_cast<int32>(Event.Tiles.size());
+    auto& Hand = GameInfo.PlayerStates[Event.Player].Hand.PureHand;
+    Hand.insert(Hand.end(), Event.Tiles.begin(), Event.Tiles.end());
+    NextDiscardPlayer = Event.Player;
+    NextPickPlayer = -1;
+}
+
+void CommonMahjongCommon::ApplyDiscard(const FTranscriptEvent& Event, TileVisibility Visibility) {
+    auto& Player = GameInfo.PlayerStates[Event.Player];
+    for (const auto& Tile : Event.Tiles) {
+        Visibility.RemoveFromHand(Player.Hand, Event.Player, Tile);
+        Player.Discards.Tiles.push_back(Tile);
+    }
+    for (const auto Value : Event.Data) {
+        Player.Discards.TileOrientations.push_back(static_cast<TileOrientation>(Value));
+    }
+    if (Event.bDisqualifiesPlayer) {
+        Player.bDisqualified = true;
+    }
+    NextDiscardPlayer = -1;
+    NextPickPlayer = GetNextPlayer(Event.Player);
+    NextPickNumTiles = GetPickNumTiles();
+    bNextPickFromBack = false;
+}
+
+void CommonMahjongCommon::ApplyCall(const FTranscriptEvent& Event, TileVisibility Visibility) {
+    auto* Call = Rules.FindCall(static_cast<CallType>(Event.Data.front()));
+    assert(Call);
+    if (Event.Type == TranscriptEventType::CallFirstPhase) {
+        PendingDelayedCall = Event;
+        PendingDelayedCall->Type = TranscriptEventType::Call;
+    } else if (Call->ShouldDelayExecution()) {
+        PendingDelayedCall.reset();
+        Call->ApplyCallSecondPhase(Visibility, Event);
+        return;
+    } else if (PendingDelayedCall) {
+        const auto Type = static_cast<CallType>(PendingDelayedCall->Data.front());
+        if (Rules.FindCall(Type)->IsCancelIfRon()) {
+            PendingDelayedCall.reset();
+        }
+    }
+    Call->ApplyCall(Visibility, Event);
+}
+
+void CommonMahjongCommon::ApplyEvent(const FTranscriptEvent& Event, TileVisibility Visibility) {
+    switch (Event.Type) {
+    case TranscriptEventType::GameStart:
+        State = GameState::InitialDeal;
+        Transcript.clear();
+        FullTranscript.clear();
+        WinSnapshot.clear();
+        PendingDelayedCall.reset();
+        NextDiscardPlayer = -1;
+        NextPickPlayer = GetNextPlayer(GetStartingPlayer());
+        NextPickNumTiles = GetPickNumTiles();
+        bNextPickFromBack = false;
+        break;
+    case TranscriptEventType::Pick:
+        ApplyPick(Event);
+        break;
+    case TranscriptEventType::Discard:
+        ApplyDiscard(Event, Visibility);
+        break;
+    case TranscriptEventType::CallFirstPhase:
+    case TranscriptEventType::Call:
+        ApplyCall(Event, Visibility);
+        break;
+    case TranscriptEventType::Win:
+        WinSnapshot.emplace_back(GameInfo, Transcript.size());
+        if (Options.bSkipWinners) {
+            GameInfo.PlayerStates[Event.Player].bSkipped = true;
+        }
+        break;
+    case TranscriptEventType::Chonbo:
+        ++GameInfo.PlayerPersistentStates[Event.Player].Chonbo;
+        if (Options.bChonboResultsInDisqualification) {
+            GameInfo.PlayerStates[Event.Player].bDisqualified = true;
+        }
+        break;
+    case TranscriptEventType::WallGame:
+        State = GameState::WallGameDeclarations;
+        NextPickPlayer = GetStartingPlayer();
+        if (GameInfo.PlayerStates[NextPickPlayer].bSkipped) {
+            NextPickPlayer = GetNextPlayer(NextPickPlayer);
+        }
+        break;
+    case TranscriptEventType::WallGameDeclaration:
+        NextPickPlayer = GetNextPlayer(Event.Player);
+        break;
+    case TranscriptEventType::GameEnd:
+        State = GameState::GameEnd;
+        if (Visibility.Observer) {
+            // The frontend also displays a final snapshot for the end of the hand.
+            WinSnapshot.emplace_back(GameInfo, Transcript.size());
+        }
+        break;
+    case TranscriptEventType::RevealDora:
+        GameInfo.DoraIndicators.insert(GameInfo.DoraIndicators.end(), Event.Tiles.begin(),
+                                       Event.Tiles.end());
+        if (Visibility.Observer) {
+            GameInfo.UraDoraIndicators.resize(GameInfo.UraDoraIndicators.size() + Event.Data[0]);
+        }
+        break;
+    case TranscriptEventType::RevealUraDora:
+        GameInfo.UraDoraIndicators = Event.Tiles;
+        for (auto& [Snapshot, _] : WinSnapshot) {
+            Snapshot.UraDoraIndicators.assign(
+                Event.Tiles.begin(), Event.Tiles.begin() + Snapshot.UraDoraIndicators.size());
+        }
+        break;
+    case TranscriptEventType::RevealWinSnapshot:
+        WinSnapshot[Event.Data[0]].first.PlayerStates[Event.Player].Hand.PureHand = Event.Tiles;
+        break;
+    default:
+        assert(false);
+        return;
+    }
+
+    RecordEventAndScore(Event);
 }

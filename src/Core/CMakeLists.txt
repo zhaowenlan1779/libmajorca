@@ -45,6 +45,7 @@ add_library(majorca STATIC
     Rules/RiichiMahjong.h
     SearchCombination.cpp
     SearchCombination.h
+    TileVisibility.h
     WinMatcher/CombinationWinMatcher.cpp
     WinMatcher/CombinationWinMatcher.h
     WinMatcher/Patterns/Pattern.cpp

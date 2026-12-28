@@ -147,19 +147,20 @@ TEST_CASE("SemiOpenKong", "[Calls]") {
             ++Event.Data[1];
             CHECK(!Call->ValidateCall(Event));
 
-            Call->ExecuteCall(GameView, Allowed.Calls[0].Event);
+            GameView.RegisterCall(CallType::SemiOpenKong, std::move(Call));
+            GameView.ExecuteCall(Allowed.Calls[0].Event, false);
             CHECK(Hand.PureHand == ParseTilesSpec("123s123p999z"));
-            Call->ExecuteCallSecondPhase(GameView, Allowed.Calls[0].Event);
+            GameView.FinishDelayedCall();
             REQUIRE(Hand.Exposures.size() == 2);
             CheckExposure(Hand.Exposures[1]);
             CHECK(GameView.NextPickPlayer == 0);
         }
 
-        SECTION("OnEvent") {
+        SECTION("ApplyCall") {
             SECTION("Self event") {
-                Call->OnEvent(0, Allowed.Calls[0].Event);
+                Call->ApplyCall(TileVisibility{0}, Allowed.Calls[0].Event);
                 CHECK(Hand.PureHand == ParseTilesSpec("123s123p999z"));
-                Call->OnEventSecondPhase(0, Allowed.Calls[0].Event);
+                Call->ApplyCallSecondPhase(TileVisibility{0}, Allowed.Calls[0].Event);
                 REQUIRE(Hand.Exposures.size() == 2);
                 CheckExposure(Hand.Exposures[1]);
                 CHECK(GameView.NextPickPlayer == 0);
@@ -167,9 +168,9 @@ TEST_CASE("SemiOpenKong", "[Calls]") {
 
             SECTION("Others event") {
                 Hand.PureHand = std::vector{9, FTile{.Suit = TileSuit::Flower, .Rank = 0}};
-                Call->OnEvent(1, Allowed.Calls[0].Event);
+                Call->ApplyCall(TileVisibility{1}, Allowed.Calls[0].Event);
                 CHECK(Hand.PureHand == std::vector(8, FTile{.Suit = TileSuit::Flower, .Rank = 0}));
-                Call->OnEventSecondPhase(1, Allowed.Calls[0].Event);
+                Call->ApplyCallSecondPhase(TileVisibility{1}, Allowed.Calls[0].Event);
                 REQUIRE(Hand.Exposures.size() == 2);
                 CheckExposure(Hand.Exposures[1]);
                 CHECK(GameView.NextPickPlayer == 0);

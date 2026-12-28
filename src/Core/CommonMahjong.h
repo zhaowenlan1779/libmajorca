@@ -35,9 +35,6 @@ protected:
 
     virtual int32 GetStartingHandSize(int32 Player) const;
 
-    virtual int32 GetPickNumTiles() const {
-        return 1;
-    }
     virtual void PlayerPick();
 
     virtual bool HandleDiscard(int32 Player, FTranscriptEvent Event);
@@ -64,30 +61,19 @@ protected:
     virtual void RevealWinSnapshots();
     virtual bool CheckGameEnd();
 
-    void ApplyEvent(FTranscriptEvent ActualEvent,
-                    std::optional<FTranscriptEvent> FilteredEvent = {}, bool bApplyScore = false);
+    void PublishEvent(const FTranscriptEvent& Event,
+                      const std::optional<FTranscriptEvent>& FilteredEvent = {});
 
     CommonMahjongMatch& Parent;
     std::unique_ptr<Charleston> CharlestonManager;
 
     std::vector<FTile> WallData;
 
-    enum class GameState {
-        Charleston,
-        Playing,
-        WallGameDeclarations,
-    };
-    GameState State = GameState::Charleston;
-
     std::vector<AllowedCalls> PendingCalls;
-
-    std::optional<FTranscriptEvent> PendingDelayedCall;
-    bool bPendingDelayedCallCancelIfRon = false;
 
     std::vector<FTranscriptEvent> PendingWins;
     std::vector<int32> TenPaiDeclarations;
     int32 WallGameDeclarationStartingPlayer = -1;
 
-    friend class MahjongCall;
     friend class CommonMahjongMatch;
 };

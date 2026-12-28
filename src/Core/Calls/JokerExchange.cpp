@@ -133,30 +133,17 @@ bool JokerExchange::ValidateCall(const FTranscriptEvent& Event) const {
     return true;
 }
 
-void JokerExchange::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
-    const int32 PlayerIdx = Event.Data[1];
-    const int32 ExposureIdx = Event.Data[2];
-    const int32 TileIdx = Event.Data[3];
-    auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
-    auto& Exposure = Parent.GameInfo.PlayerStates[PlayerIdx].Hand.Exposures[ExposureIdx];
-
-    const auto Tile = Exposure.OriginalTiles[TileIdx];
-    Exposure.Tiles[TileIdx] = Exposure.OriginalTiles[TileIdx] = Event.Tiles[0];
-
-    EraseSingle(Hand.PureHand, Event.Tiles[0]);
-    Hand.PureHand.emplace_back(Tile);
-
+void JokerExchange::ResolveCall(FTranscriptEvent& Event) const {
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
     Event.bIsLastPickedTile = std::find(LastPickedTiles.begin(), LastPickedTiles.end(),
-                                              Event.Tiles[0]) != LastPickedTiles.end();
-    ApplyEvent(Game, std::move(Event));
+                                        Event.Tiles[0]) != LastPickedTiles.end();
 }
 
 void JokerExchange::SetExposureDead(int32 Player, int32 ExposureIdx) {
     DeadExposures.emplace(Player, ExposureIdx);
 }
 
-void JokerExchange::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
+void JokerExchange::ApplyCall(TileVisibility Visibility, const FTranscriptEvent& Event) {
     const int32 PlayerIdx = Event.Data[1];
     const int32 ExposureIdx = Event.Data[2];
     const int32 TileIdx = Event.Data[3];
@@ -166,11 +153,6 @@ void JokerExchange::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) 
     const auto Tile = Exposure.OriginalTiles[TileIdx];
     Exposure.Tiles[TileIdx] = Exposure.OriginalTiles[TileIdx] = Event.Tiles[0];
 
-    Parent.RemoveTileFromUnknownPureHand(SelfPlayerIdx, Event.Player, Event.Tiles[0]);
-    if (IsTransparent(Tile.Type)) {
-        Hand.PureHand.emplace_back(Tile);
-    } else {
-        // Forget about the tile
-        Hand.PureHand.emplace_back(FTile{.Suit = TileSuit::Flower, .Rank = 0});
-    }
+    Visibility.RemoveFromHand(Hand, Event.Player, Event.Tiles[0]);
+    Hand.PureHand.emplace_back(Visibility.InHand(Event.Player, Tile));
 }

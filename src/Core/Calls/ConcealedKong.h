@@ -27,8 +27,9 @@ public:
 
     virtual AllowedEvents GetAllowedEvents(int32 Player, const FHand& SortedHand) const override;
     virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
-    virtual void ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) override;
-    virtual void OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) override;
+    void ResolveCall(FTranscriptEvent& Event) const override;
+    std::optional<FTranscriptEvent> FilterCall(const FTranscriptEvent& Event) const override;
+    void ApplyCall(TileVisibility Visibility, const FTranscriptEvent& Event) override;
     virtual std::vector<int32> GetScoreChange(int32 Player, const FTranscriptEvent& Event) const;
 
 private:

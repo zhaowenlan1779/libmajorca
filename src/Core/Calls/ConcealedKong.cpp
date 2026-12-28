@@ -165,14 +165,7 @@ FExposure ConcealedKong::GetExposure(const FTranscriptEvent& Event) const {
     return Exposure;
 }
 
-void ConcealedKong::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
-    auto& PlayerStates = Parent.GameInfo.PlayerStates;
-    auto& Hand = PlayerStates[Event.Player].Hand;
-    Hand.Exposures.emplace_back(GetExposure(Event));
-    for (const auto& Tile : Event.Tiles) {
-        EraseSingle(Hand.PureHand, Tile);
-    }
-
+void ConcealedKong::ResolveCall(FTranscriptEvent& Event) const {
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
     Event.bIsLastPickedTile =
         !LastPickedTiles.empty() && std::find(Event.Tiles.begin(), Event.Tiles.end(),
@@ -189,30 +182,28 @@ void ConcealedKong::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
     if (!Options.bScoreOnlyIfImmediate || bIsImmediate) {
         Event.ScoreChanges = GetScoreChange(Event.Player, Event);
     } else {
-        Event.ScoreChanges.clear();
-        Event.ScoreChanges.resize(PlayerStates.size());
+        Event.ScoreChanges.assign(Parent.GameInfo.PlayerStates.size(), 0);
     }
-
-    auto FilteredEvent = Event;
-    if (Options.bTilesHidden) {
-        FilteredEvent.Data[1] = static_cast<int32>(TileSuit::Flower);
-        FilteredEvent.Data[2] = static_cast<int32>(0);
-        for (auto& Tile : FilteredEvent.Tiles) {
-            if (!IsTransparent(Tile.Type)) {
-                Tile = FTile{.Suit = TileSuit::Flower, .Rank = 0};
-            }
-        }
-    }
-    ApplyEvent(Game, std::move(Event), std::move(FilteredEvent), true);
-
-    SetNextPick(Event.Player, 1, true);
 }
 
-void ConcealedKong::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
+std::optional<FTranscriptEvent> ConcealedKong::FilterCall(const FTranscriptEvent& Event) const {
+    if (!Options.bTilesHidden) {
+        return {};
+    }
+    auto Filtered = Event;
+    Filtered.Data[1] = static_cast<int32>(TileSuit::Flower);
+    Filtered.Data[2] = 0;
+    for (auto& Tile : Filtered.Tiles) {
+        Tile = TileVisibility::ForOpponent(Tile);
+    }
+    return Filtered;
+}
+
+void ConcealedKong::ApplyCall(TileVisibility Visibility, const FTranscriptEvent& Event) {
     auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
     Hand.Exposures.emplace_back(GetExposure(Event));
     for (const auto& Tile : Event.Tiles) {
-        Parent.RemoveTileFromUnknownPureHand(SelfPlayerIdx, Event.Player, Tile);
+        Visibility.RemoveFromHand(Hand, Event.Player, Tile);
     }
 
     SetNextPick(Event.Player, 1, true);

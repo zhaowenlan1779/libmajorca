@@ -121,59 +121,28 @@ bool SemiOpenKong::ValidateCall(const FTranscriptEvent& Event) const {
     }
 }
 
-void SemiOpenKong::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
-    auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
-    EraseSingle(Hand.PureHand, Event.Tiles[0]);
-
+void SemiOpenKong::ResolveCall(FTranscriptEvent& Event) const {
+    if (Event.Type == TranscriptEventType::Call) {
+        if (!Options.bScoreOnlyIfImmediate || Event.bIsLastPickedTile) {
+            Event.ScoreChanges = GetScoreChange(Event.Player, Event);
+        } else {
+            Event.ScoreChanges.assign(Parent.GameInfo.PlayerStates.size(), 0);
+        }
+        return;
+    }
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
     Event.bIsLastPickedTile = std::find(LastPickedTiles.begin(), LastPickedTiles.end(),
                                         Event.Tiles[0]) != LastPickedTiles.end();
-    // Until the upgrade commits, offer ron in seat order after the declarer.
-    Parent.NextPickPlayer = Parent.GetNextPlayer(Event.Player);
-    Parent.NextDiscardPlayer = -1;
-    ApplyEvent(Game, std::move(Event));
 }
 
-void SemiOpenKong::ExecuteCallSecondPhase(CommonMahjong& Game, FTranscriptEvent Event) {
-    const int32 ExposureIdx = Event.Data[1];
+void SemiOpenKong::ApplyCall(TileVisibility Visibility, const FTranscriptEvent& Event) {
     auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
-    auto& Exposure = Hand.Exposures[ExposureIdx];
-
-    const auto& Tile = Event.Tiles[0];
-    auto AssignedTile = Exposure.Tiles[0];
-    if (Tile.Rank == -1 || Tile.Suit == TileSuit::Wild) {
-        AssignedTile.Type = ToWildAssignedType(Tile.Type);
-    } else {
-        AssignedTile.Type = Tile.Type;
-    }
-
-    Exposure.Type = ExposureType::SemiOpenKong;
-    Exposure.Tiles.emplace_back(AssignedTile);
-    Exposure.OriginalTiles.emplace_back(Tile);
-
-    auto& PlayerStates = Parent.GameInfo.PlayerPersistentStates;
-
-    const auto& LastPickedTiles = Parent.GetLastPickedTiles();
-    if (!Options.bScoreOnlyIfImmediate || std::find(LastPickedTiles.begin(), LastPickedTiles.end(),
-                                                    Event.Tiles[0]) != LastPickedTiles.end()) {
-        Event.ScoreChanges = GetScoreChange(Event.Player, Event);
-    } else {
-        Event.ScoreChanges.clear();
-        Event.ScoreChanges.resize(PlayerStates.size());
-    }
-    ApplyEvent(Game, std::move(Event), {}, true);
-
-    // It is possible to "steal" the semi open kong
-    SetNextPick(Event.Player, 1, true);
-}
-
-void SemiOpenKong::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
-    Parent.RemoveTileFromUnknownPureHand(SelfPlayerIdx, Event.Player, Event.Tiles[0]);
+    Visibility.RemoveFromHand(Hand, Event.Player, Event.Tiles[0]);
     Parent.NextPickPlayer = Parent.GetNextPlayer(Event.Player);
     Parent.NextDiscardPlayer = -1;
 }
 
-void SemiOpenKong::OnEventSecondPhase(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
+void SemiOpenKong::ApplyCallSecondPhase(TileVisibility Visibility, const FTranscriptEvent& Event) {
     const int32 ExposureIdx = Event.Data[1];
     auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
     auto& Exposure = Hand.Exposures[ExposureIdx];

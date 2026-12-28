@@ -46,27 +46,22 @@ void CommonMahjong::OnGameStart() {
     };
     GameStartEvent.Data.insert(GameStartEvent.Data.end(), GameInfo.CommonData.PlayerSeats.begin(),
                                GameInfo.CommonData.PlayerSeats.end());
-    ApplyEvent(std::move(GameStartEvent));
+    PublishEvent(GameStartEvent);
 
     // Deal the dealer last so the final pick belongs to the opening player.
-    const int32 FirstDeal = GetNextPlayer(GetStartingPlayer());
-    NextPickPlayer = FirstDeal;
-    bNextPickFromBack = false;
+    const int32 FirstDeal = NextPickPlayer;
     do {
         const int32 Player = NextPickPlayer;
-        NextPickNumTiles = GetStartingHandSize(Player);
         PlayerPick();
         NextPickPlayer = GetNextPlayer(Player);
     } while (NextPickPlayer != FirstDeal);
 
+    State = GameState::Charleston;
     CharlestonManager->StartCharleston();
 }
 
 void CommonMahjong::OnCharlestonEnd() {
-    State = GameState::Playing;
-    NextPickNumTiles = GetPickNumTiles();
-    NextDiscardPlayer = GetStartingPlayer();
-    NextPickPlayer = -1;
+    BeginPlay();
     ResetPendingCalls();
 }
 
@@ -130,10 +125,7 @@ bool CommonMahjong::ProcessInput(int32 Player, FTranscriptEvent Event) {
     if (NextDiscardPlayer == -1 && PendingCalls.empty() && PendingDelayedCall) {
         SPDLOG_INFO("Executing delayed call, type = {}",
                     static_cast<int32>(PendingDelayedCall->Data[0]));
-        auto Call = std::move(*PendingDelayedCall);
-        PendingDelayedCall = {};
-
-        ExecuteCall(std::move(Call), true);
+        ExecuteCall(*PendingDelayedCall, true);
         ResetPendingCalls();
     }
     if (PendingCalls.empty() && NextPickPlayer != -1) {
@@ -190,32 +182,19 @@ bool CommonMahjong::HandleDiscard(int32 Player, FTranscriptEvent Event) {
             NewHand.end()) {
         return false;
     }
-    GameInfo.PlayerStates[Player].Hand.PureHand = std::move(NewHand);
-
-    // Insert to discard
-    auto& Tiles = GameInfo.PlayerStates[Player].Discards.Tiles;
-    Tiles.insert(Tiles.end(), Event.Tiles.begin(), Event.Tiles.end());
-
-    auto& OutOrientations = GameInfo.PlayerStates[Player].Discards.TileOrientations;
-    OutOrientations.insert(OutOrientations.end(), TileOrientations.begin(), TileOrientations.end());
 
     Event.bDisqualifiesPlayer = Penal == Penalty{PenaltyType::ImmediateDisqualification};
     auto FilteredEvent = Event;
     // Filter the event
     for (std::size_t i = 0; i < FilteredEvent.Tiles.size(); i++) {
-        if (IsConcealed(TileOrientations[i]) && !IsTransparent(FilteredEvent.Tiles[i].Type)) {
-            FilteredEvent.Tiles[i] = {
-                .Suit = TileSuit::Flower,
-                .Rank = 0,
-            };
+        if (IsConcealed(TileOrientations[i])) {
+            FilteredEvent.Tiles[i] = TileVisibility::ForOpponent(FilteredEvent.Tiles[i]);
         }
     }
-    ApplyEvent(std::move(Event), std::move(FilteredEvent));
+    PublishEvent(Event, std::move(FilteredEvent));
 
     // Check penalty
-    if (Penal == Penalty{PenaltyType::ImmediateDisqualification}) {
-        GameInfo.PlayerStates[Player].bDisqualified = true;
-    } else if (const auto* ChonboVal = std::get_if<std::pair<PenaltyType, ChonboReason>>(&Penal)) {
+    if (const auto* ChonboVal = std::get_if<std::pair<PenaltyType, ChonboReason>>(&Penal)) {
         const auto [Type, Reason] = *ChonboVal;
         if (Type == PenaltyType::ImmediateChonbo) {
             PlayerChonbo(Player, Reason);
@@ -227,10 +206,6 @@ bool CommonMahjong::HandleDiscard(int32 Player, FTranscriptEvent Event) {
     if (GameInfo.PlayerStates[Player].bDisqualified && CheckGameEnd()) {
         return true;
     }
-    NextDiscardPlayer = -1;
-    NextPickPlayer = GetNextPlayer(Player);
-    NextPickNumTiles = GetPickNumTiles();
-    bNextPickFromBack = false;
     ResetPendingCalls();
 
     return true;
@@ -264,21 +239,21 @@ static constexpr int32 GetWallIndex(int32 WallLength, int32 FrontIndex, int32 Ba
 }
 
 void CommonMahjong::PlayerPick() {
-    if (GameInfo.GetNumRemainingTiles() < NextPickNumTiles) {
+    const int32 NumTiles = State == GameState::InitialDeal ? GetStartingHandSize(NextPickPlayer)
+                                                           : NextPickNumTiles;
+    if (GameInfo.GetNumRemainingTiles() < NumTiles) {
         OnWallGame();
         return;
     }
 
     std::vector<FTile> Tiles;
-    Tiles.reserve(NextPickNumTiles);
-    for (int32 i = 0; i < NextPickNumTiles; ++i) {
-        Tiles.emplace_back(WallData[GetWallIndex(WallData.size(), GameInfo.WallIndex,
-                                                 GameInfo.WallIndexBack, bNextPickFromBack)]);
-        if (bNextPickFromBack) {
-            ++GameInfo.WallIndexBack;
-        } else {
-            ++GameInfo.WallIndex;
-        }
+    Tiles.reserve(NumTiles);
+    // Preview the draw. Applying the pick advances the real wall indices.
+    auto Front = GameInfo.WallIndex;
+    auto Back = GameInfo.WallIndexBack;
+    for (int32 i = 0; i < NumTiles; ++i) {
+        Tiles.emplace_back(WallData[GetWallIndex(WallData.size(), Front, Back, bNextPickFromBack)]);
+        ++(bNextPickFromBack ? Back : Front);
     }
 
     FTranscriptEvent PickEvent{
@@ -289,57 +264,33 @@ void CommonMahjong::PlayerPick() {
 
     SPDLOG_INFO("Player {} picked {} tiles", PickEvent.Player, PickEvent.Tiles.size());
 
-    auto& PureHand = GameInfo.PlayerStates[NextPickPlayer].Hand.PureHand;
-    PureHand.insert(PureHand.end(), PickEvent.Tiles.begin(), PickEvent.Tiles.end());
-
     auto FilteredEvent = PickEvent;
     // Blind the events and send to other players
     for (auto& Tile : FilteredEvent.Tiles) {
-        if (!IsTransparent(Tile.Type)) {
-            Tile = {
-                .Suit = TileSuit::Flower,
-                .Rank = 0,
-            };
-        }
+        Tile = TileVisibility::ForOpponent(Tile);
     }
-    ApplyEvent(std::move(PickEvent), std::move(FilteredEvent));
+    PublishEvent(PickEvent, std::move(FilteredEvent));
 
-    NextDiscardPlayer = NextPickPlayer;
-    NextPickPlayer = -1;
     ResetPendingCalls();
 }
 
 void CommonMahjong::OnWallGame() {
-    ApplyEvent({
+    PublishEvent({
         .Type = TranscriptEventType::WallGame,
     });
 
-    State = GameState::WallGameDeclarations;
-
-    int32 FirstPlayer = GetStartingPlayer();
-    while (GameInfo.PlayerStates[FirstPlayer].bSkipped) {
-        FirstPlayer = GetNextPlayer(FirstPlayer);
-    }
-    WallGameDeclarationStartingPlayer = FirstPlayer;
-    NextPickPlayer = FirstPlayer;
-
+    WallGameDeclarationStartingPlayer = NextPickPlayer;
     CheckWallGameAutoDeclaration();
 }
 
 void CommonMahjong::CheckWallGameAutoDeclaration() {
-    if (Parent.Options.bDisqualifiedForceNoTen &&
-        GameInfo.PlayerStates[NextPickPlayer].bDisqualified) {
+    const auto Mode = GetWallGameDeclaration(NextPickPlayer);
+    if (Mode != WallGameDeclaration::Manual) {
+        const bool bTenPai = Mode == WallGameDeclaration::DetermineTenPai &&
+                             GetWinMatcher().IsTenPaiAtWallGame(NextPickPlayer);
         HandleWallGameDeclaration(NextPickPlayer, {.Type = TranscriptEventType::WallGameDeclaration,
                                                    .Player = NextPickPlayer,
-                                                   .Data = {0}});
-    } else if (Parent.Options.bAutoDetermineTenPai ||
-               (Parent.Options.bRiichiForceTenPai &&
-                GameInfo.PlayerStates[NextPickPlayer].bRiichi)) {
-        HandleWallGameDeclaration(
-            NextPickPlayer,
-            {.Type = TranscriptEventType::WallGameDeclaration,
-             .Player = NextPickPlayer,
-             .Data = {static_cast<int32>(GetWinMatcher().IsTenPaiAtWallGame(NextPickPlayer))}});
+                                                   .Data = {static_cast<int32>(bTenPai)}});
     }
 }
 
@@ -444,13 +395,12 @@ bool CommonMahjong::HandleWallGameDeclaration(int32 Player, FTranscriptEvent Eve
         GameInfo.PlayerStates[Player].DelayedChonbo = ChonboReason::NoTenRiichi;
     }
 
-    ApplyEvent(std::move(Event));
+    PublishEvent(Event);
 
     if (GameInfo.PlayerStates[Player].DelayedChonbo != ChonboReason::None) {
         PlayerChonbo(Player, GameInfo.PlayerStates[Player].DelayedChonbo);
     }
 
-    NextPickPlayer = GetNextPlayer(NextPickPlayer);
     if (NextPickPlayer == WallGameDeclarationStartingPlayer) {
         if (!CheckGameEnd()) {
             Parent.OnGameEnd({
@@ -517,32 +467,24 @@ bool CommonMahjong::ValidateCall(const FTranscriptEvent& Event) const {
     if (Event.Data.size() < 1) {
         return false;
     }
-    for (const auto& [Type, _, Call] : Rules.Calls) {
-        if (static_cast<int32>(Type) == Event.Data[0]) {
-            return Call->ValidateCall(Event);
-        }
-    }
-    return false;
+    const auto* Call = Rules.FindCall(static_cast<CallType>(Event.Data.front()));
+    return Call && Call->ValidateCall(Event);
 }
 
 void CommonMahjong::ExecuteCall(FTranscriptEvent Event, bool bIsSecondPhase) {
-    for (auto& [Type, _, Call] : Rules.Calls) {
-        if (static_cast<int32>(Type) == Event.Data[0]) {
-            if (bIsSecondPhase) {
-                Call->ExecuteCallSecondPhase(*this, Event);
-            } else {
-                if (Call->ShouldDelayExecution()) {
-                    PendingDelayedCall = Event;
-                    bPendingDelayedCallCancelIfRon = Call->IsCancelIfRon();
-                    Event.Type = TranscriptEventType::CallFirstPhase;
-                } else if (PendingDelayedCall && bPendingDelayedCallCancelIfRon) {
-                    PendingDelayedCall = {};
-                }
-                Call->ExecuteCall(*this, std::move(Event));
-            }
-            return;
-        }
+    const auto Type = static_cast<CallType>(Event.Data.front());
+    if (IsWinDeclaration(Type)) {
+        AddPendingWin(std::move(Event));
+        return;
     }
+
+    const auto* Call = Rules.FindCall(Type);
+    assert(Call);
+    if (!bIsSecondPhase && Call->ShouldDelayExecution()) {
+        Event.Type = TranscriptEventType::CallFirstPhase;
+    }
+    Call->ResolveCall(Event);
+    PublishEvent(Event, Call->FilterCall(Event));
 }
 
 void CommonMahjong::AddPendingWin(FTranscriptEvent Event) {
@@ -550,19 +492,13 @@ void CommonMahjong::AddPendingWin(FTranscriptEvent Event) {
 }
 
 void CommonMahjong::PlayerChonbo(int32 Player, ChonboReason Reason) {
-    GameInfo.PlayerPersistentStates[Player].Chonbo += 1;
-    ApplyEvent(
+    PublishEvent(
         {
             .Type = TranscriptEventType::Chonbo,
             .Player = Player,
             .Data = {static_cast<int32>(Reason)},
             .ScoreChanges = GetWinMatcher().GetChonboScoreChanges(Player),
-        },
-        {}, true);
-
-    if (Parent.Options.bChonboResultsInDisqualification) {
-        GameInfo.PlayerStates[Player].bDisqualified = true;
-    }
+        });
 }
 
 void CommonMahjong::ProcessPendingWins() {
@@ -624,12 +560,12 @@ void CommonMahjong::ProcessPendingWins() {
     }
 
     if (Parent.Options.bSendAllWinDeclarations) {
-        for (auto& Event : PendingWins) {
-            ApplyEvent(std::move(Event));
+        for (const auto& Event : PendingWins) {
+            PublishEvent(Event);
         }
     } else {
         for (std::size_t i = 0; i < Idx; ++i) {
-            ApplyEvent(std::move(PendingWins[i]));
+            PublishEvent(PendingWins[i]);
         }
     }
     PendingWins.clear();
@@ -658,21 +594,15 @@ void CommonMahjong::ProcessPendingWins() {
             }
 
             ++CountWinsHandled;
-            WinSnapshot.emplace_back(GameInfo, Transcript.size());
-            ApplyEvent(
+            PublishEvent(
                 {
                     .Type = TranscriptEventType::Win,
                     .Player = Event.Player,
                     .ScoreChanges = GetWinMatcher().CalculateScoreChanges(Event, *Win),
                     .WinSourceIndex = SourceIndex,
-                },
-                {}, true);
+                });
             if (Parent.Options.bRepeatGameFeeOnlyOnFirstRon) {
                 GameInfo.CommonData.GameRepeatIndex = 0;
-            }
-
-            if (Parent.Options.bSkipWinners) {
-                GameInfo.PlayerStates[Event.Player].bSkipped = true;
             }
         } else {
             PlayerChonbo(Event.Player, std::get<ChonboReason>(WinChonbo));
@@ -725,7 +655,7 @@ bool CommonMahjong::CheckGameEnd() {
 
 void CommonMahjong::RevealWinSnapshots() {
     if (!GameInfo.UraDoraIndicators.empty()) {
-        ApplyEvent({
+        PublishEvent({
             .Type = TranscriptEventType::RevealUraDora,
             .Tiles = GameInfo.UraDoraIndicators,
         });
@@ -733,7 +663,7 @@ void CommonMahjong::RevealWinSnapshots() {
     for (std::size_t i = 0; i < WinSnapshot.size(); ++i) {
         const auto& [WinGameInfo, EventIdx] = WinSnapshot[i];
         const int32 Player = Transcript[EventIdx].Player;
-        ApplyEvent({
+        PublishEvent({
             .Type = TranscriptEventType::RevealWinSnapshot,
             .Player = Player,
             .Tiles = WinGameInfo.PlayerStates[Player].Hand.PureHand,
@@ -742,15 +672,9 @@ void CommonMahjong::RevealWinSnapshots() {
     }
 }
 
-void CommonMahjong::ApplyEvent(FTranscriptEvent ActualEvent,
-                               std::optional<FTranscriptEvent> FilteredEvent, bool bApplyScore) {
-    if (!bApplyScore) {
-        ActualEvent.ScoreChanges.clear();
-        if (FilteredEvent) {
-            FilteredEvent->ScoreChanges.clear();
-        }
-    }
-
+void CommonMahjong::PublishEvent(const FTranscriptEvent& ActualEvent,
+                                 const std::optional<FTranscriptEvent>& FilteredEvent) {
+    ApplyEvent(ActualEvent, TileVisibility{});
     for (std::size_t It = 0; It < GameInfo.PlayerStates.size(); ++It) {
         if (!FilteredEvent || static_cast<int32>(It) == ActualEvent.Player) {
             Parent.System.Server->SendEvent(static_cast<int32>(It), ActualEvent);
@@ -758,6 +682,4 @@ void CommonMahjong::ApplyEvent(FTranscriptEvent ActualEvent,
             Parent.System.Server->SendEvent(static_cast<int32>(It), *FilteredEvent);
         }
     }
-
-    RecordEventAndScore(std::move(ActualEvent));
 }

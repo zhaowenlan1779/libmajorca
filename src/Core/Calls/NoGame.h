@@ -15,7 +15,6 @@ public:
     virtual ~NoGameCall() override;
 
     virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
-    virtual void ExecuteCall(CommonMahjong& Game,  FTranscriptEvent Event) override;
 
 protected:
     NoGameOptions Options;

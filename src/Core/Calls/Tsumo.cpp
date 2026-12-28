@@ -2,7 +2,7 @@
 // Refer to LICENSE file included.
 
 #include "Core/Calls/Tsumo.h"
-#include "Core/CommonMahjong.h"
+#include "Core/CommonMahjongCommon.h"
 #include "Core/SearchCombination.h"
 #include "Core/WinMatcher/WinMatcher.h"
 
@@ -57,8 +57,4 @@ bool Tsumo::ValidateCall(const FTranscriptEvent& Event) const {
     } else {
         return WinMatch.IsWinningInForm(Hand);
     }
-}
-
-void Tsumo::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
-    AddPendingWin(Game, std::move(Event));
 }

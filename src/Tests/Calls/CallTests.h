@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "Core/Calls/Call.h"
 #include "Core/CommonMahjong.h"
 #include "Core/MahjongRule.h"
 #include "Core/WinMatcher/WinMatcher.h"
@@ -14,6 +15,15 @@ class WinMatcher;
 class DummyCommonMahjong : public CommonMahjong {
 public:
     using CommonMahjong::CommonMahjong;
+    using CommonMahjong::ExecuteCall;
+
+    void RegisterCall(CallType Type, std::unique_ptr<MahjongCall> Call) {
+        Rules.Calls.emplace_back(Type, CallOrdering::NoOrdering, std::move(Call));
+    }
+
+    void FinishDelayedCall() {
+        ExecuteCall(PendingDelayedCall.value(), true);
+    }
 
     const std::vector<FTranscriptEvent>& GetPendingWins() const {
         return PendingWins;

@@ -200,31 +200,27 @@ void RiichiMahjong::AddDoras(int32 NumDoras, int32 NumUraDoras) {
     const int32 NumUrasToAdd = std::min(RiichiOptions.NumMaxUraDoras -
                                             static_cast<int32>(GameInfo.UraDoraIndicators.size()),
                                         NumUraDoras);
-    if (NumDorasToAdd > 0 || NumUrasToAdd > 0) {
-        std::vector<FTile> NewDoraIndicators;
-        for (int32 i = 0; i < NumDorasToAdd; ++i) {
-            const int32 IndexFromBack =
-                RiichiOptions.FirstDoraLocationFromBack + 2 * GameInfo.DoraIndicators.size();
-
-            const auto& Tile = WallData[WallData.size() - 1 - IndexFromBack];
-            GameInfo.DoraIndicators.emplace_back(Tile);
-            NewDoraIndicators.emplace_back(Tile);
-        }
-
-        ApplyEvent({
-            .Type = TranscriptEventType::RevealDora,
-            .Tiles = std::move(NewDoraIndicators),
-            .Data = {std::max(NumUrasToAdd, 0)},
-        });
+    if (NumDorasToAdd <= 0 && NumUrasToAdd <= 0) {
+        return;
     }
-    if (NumUrasToAdd > 0) {
-        for (int32 i = 0; i < NumUrasToAdd; ++i) {
-            const int32 IndexFromBack =
-                RiichiOptions.FirstDoraLocationFromBack + 2 * GameInfo.UraDoraIndicators.size() - 1;
-            const auto& Tile = WallData[WallData.size() - 1 - IndexFromBack];
-            GameInfo.UraDoraIndicators.emplace_back(Tile);
-        }
+
+    std::vector<FTile> NewDoraIndicators;
+    for (int32 i = 0; i < NumDorasToAdd; ++i) {
+        const int32 IndexFromBack = RiichiOptions.FirstDoraLocationFromBack +
+                                    2 * (GameInfo.DoraIndicators.size() + i);
+        NewDoraIndicators.emplace_back(WallData[WallData.size() - 1 - IndexFromBack]);
     }
+    // Keep hidden indicators on the server. Only their count is public.
+    for (int32 i = 0; i < NumUrasToAdd; ++i) {
+        const int32 IndexFromBack =
+            RiichiOptions.FirstDoraLocationFromBack + 2 * GameInfo.UraDoraIndicators.size() - 1;
+        GameInfo.UraDoraIndicators.emplace_back(WallData[WallData.size() - 1 - IndexFromBack]);
+    }
+    PublishEvent({
+        .Type = TranscriptEventType::RevealDora,
+        .Tiles = std::move(NewDoraIndicators),
+        .Data = {std::max(NumUrasToAdd, 0)},
+    });
 }
 
 void RiichiMahjong::OnCharlestonEnd() {

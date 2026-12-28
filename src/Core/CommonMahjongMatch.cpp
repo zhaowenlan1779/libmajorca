@@ -156,10 +156,7 @@ void CommonMahjongMatch::OnGameEnd(FTranscriptEvent Event) {
     const auto Repeat = CheckOyaRepeat(Event);
     Event.Data.emplace_back(static_cast<int32>(Repeat == OyaRepeat::Optional));
 
-    for (std::size_t It = 0; It < Game->GameInfo.PlayerStates.size(); ++It) {
-        System.Server->SendEvent(static_cast<int32>(It), Event);
-    }
-    Game->RecordEventAndScore(std::move(Event));
+    Game->PublishEvent(Event);
 
     bWaitingForGameEndOk = true;
     RepeatType = Repeat;

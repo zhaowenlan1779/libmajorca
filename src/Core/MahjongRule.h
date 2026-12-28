@@ -280,6 +280,10 @@ enum class CallType : uint8 {
     Count,
 };
 
+constexpr bool IsWinDeclaration(CallType Type) {
+    return Type == CallType::Ron || Type == CallType::Tsumo;
+}
+
 enum class GameEndReason : uint8 {
     Normal,
     WallGame,

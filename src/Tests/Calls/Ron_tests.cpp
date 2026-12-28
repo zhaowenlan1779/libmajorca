@@ -161,7 +161,8 @@ TEST_CASE("Ron", "[Calls]") {
         auto Event = Allowed.Calls[0].Event;
         CHECK(Call->ValidateCall(Event));
 
-        Call->ExecuteCall(GameView, Allowed.Calls[0].Event);
+        GameView.RegisterCall(CallType::Ron, std::move(Call));
+        GameView.ExecuteCall(Allowed.Calls[0].Event, false);
         CHECK(GameView.GetPendingWins() == std::vector{Allowed.Calls[0].Event});
     }
 }

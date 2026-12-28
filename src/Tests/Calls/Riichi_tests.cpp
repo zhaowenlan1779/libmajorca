@@ -117,23 +117,24 @@ TEST_CASE("Riichi", "[Calls]") {
             auto Event = Allowed.Calls[0].Event;
             CHECK(Call->ValidateCall(Event));
     
-            Call->ExecuteCall(GameView, Allowed.Calls[0].Event);
-            Call->ExecuteCallSecondPhase(GameView, Allowed.Calls[0].Event);
+            GameView.RegisterCall(CallType::Riichi, std::move(Call));
+            GameView.ExecuteCall(Allowed.Calls[0].Event, false);
+            GameView.FinishDelayedCall();
             CHECK(GameView.GameInfo.PlayerStates[0].bRiichi);
             CHECK(GameView.Transcript.back().ScoreChanges == std::vector<int32>{-1000, 0, 0, 0});
             CHECK(GameView.GameInfo.CommonData.RiichiAmount == 1000);
         }
 
-        SECTION("OnEvent") {
+        SECTION("ApplyCall") {
             SECTION("Self event") {
-                Call->OnEvent(0, Allowed.Calls[0].Event);
-                Call->OnEventSecondPhase(0, Allowed.Calls[0].Event);
+                Call->ApplyCall(TileVisibility{0}, Allowed.Calls[0].Event);
+                Call->ApplyCallSecondPhase(TileVisibility{0}, Allowed.Calls[0].Event);
                 CHECK(GameView.GameInfo.PlayerStates[0].bRiichi);
             }
 
             SECTION("Others event") {
-                Call->OnEvent(1, Allowed.Calls[0].Event);
-                Call->OnEventSecondPhase(1, Allowed.Calls[0].Event);
+                Call->ApplyCall(TileVisibility{1}, Allowed.Calls[0].Event);
+                Call->ApplyCallSecondPhase(TileVisibility{1}, Allowed.Calls[0].Event);
                 CHECK(GameView.GameInfo.PlayerStates[0].bRiichi);
             }
         }

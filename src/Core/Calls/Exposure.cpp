@@ -3,7 +3,7 @@
 
 #include <algorithm>
 #include "Core/Calls/Exposure.h"
-#include "Core/CommonMahjong.h"
+#include "Core/CommonMahjongCommon.h"
 #include "Core/SearchCombination.h"
 
 ExposureCall::ExposureCall(MahjongGameView& Parent, bool InAllowCallOnLastTile)
@@ -116,27 +116,7 @@ void ExposureCall::AdvanceTurn(int32 Player) {
     }
 }
 
-void ExposureCall::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
-    const auto LastEvent = GetEventToCall();
-    const auto CalledTile = LastEvent->Tiles.back();
-
-    auto& Discards = Parent.GameInfo.PlayerStates[LastEvent->Player].Discards;
-    assert(Discards.Tiles.back() == CalledTile);
-    Discards.TileOrientations.back() = TileOrientation::Taken;
-
-    auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
-    Hand.Exposures.emplace_back(GetExposure(Event));
-    std::vector AdditionalTiles{CalledTile};
-    for (const auto& Tile : Event.Tiles) {
-        if (!EraseSingle(AdditionalTiles, Tile)) {
-            EraseSingle(Hand.PureHand, Tile);
-        }
-    }
-    AdvanceTurn(Event.Player);
-    ApplyEvent(Game, std::move(Event));
-}
-
-void ExposureCall::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
+void ExposureCall::ApplyCall(TileVisibility Visibility, const FTranscriptEvent& Event) {
     const auto LastEvent = GetEventToCall();
     const auto CalledTile = LastEvent->Tiles.back();
 
@@ -152,7 +132,7 @@ void ExposureCall::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
         if (EraseSingle(AdditionalTiles, Tile)) {
             continue;
         }
-        Parent.RemoveTileFromUnknownPureHand(SelfPlayerIdx, Event.Player, Tile);
+        Visibility.RemoveFromHand(Hand, Event.Player, Tile);
     }
 
     AdvanceTurn(Event.Player);

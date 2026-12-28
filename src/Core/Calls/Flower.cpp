@@ -146,43 +146,19 @@ FTile Flower::GetAssignedTile(const FTranscriptEvent& Event) const {
     return AssignedTile;
 }
 
-void Flower::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
-    auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
-    EraseSingle(Hand.PureHand, Event.Tiles[0]);
-
+void Flower::ResolveCall(FTranscriptEvent& Event) const {
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
     Event.bIsLastPickedTile = std::find(LastPickedTiles.begin(), LastPickedTiles.end(),
-                                              Event.Tiles[0]) != LastPickedTiles.end();
+                                        Event.Tiles[0]) != LastPickedTiles.end();
+}
 
-    ApplyEvent(Game, std::move(Event));
+void Flower::ApplyCall(TileVisibility Visibility, const FTranscriptEvent& Event) {
+    auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
+    Visibility.RemoveFromHand(Hand, Event.Player, Event.Tiles[0]);
     Parent.NextDiscardPlayer = -1;
 }
 
-void Flower::ExecuteCallSecondPhase(CommonMahjong& Game, FTranscriptEvent Event) {
-    auto& PlayerStates = Parent.GameInfo.PlayerStates;
-    auto& Hand = PlayerStates[Event.Player].Hand;
-
-    auto ExposureIt =
-        std::find_if(Hand.Exposures.begin(), Hand.Exposures.end(),
-                     [](const FExposure& Exp) { return Exp.Type == ExposureType::Flowers; });
-    if (ExposureIt == Hand.Exposures.end()) {
-        Hand.Exposures.emplace_back(FExposure{.Type = ExposureType::Flowers});
-        ExposureIt = Hand.Exposures.begin() + Hand.Exposures.size() - 1;
-    }
-
-    ExposureIt->Tiles.emplace_back(GetAssignedTile(Event));
-    ExposureIt->OriginalTiles.emplace_back(Event.Tiles[0]);
-
-    ApplyEvent(Game, std::move(Event));
-    SetNextPick(Event.Player, 1, true);
-}
-
-void Flower::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
-    Parent.RemoveTileFromUnknownPureHand(SelfPlayerIdx, Event.Player, Event.Tiles[0]);
-    Parent.NextDiscardPlayer = -1;
-}
-
-void Flower::OnEventSecondPhase(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
+void Flower::ApplyCallSecondPhase(TileVisibility Visibility, const FTranscriptEvent& Event) {
     auto& PlayerStates = Parent.GameInfo.PlayerStates;
     auto& Hand = PlayerStates[Event.Player].Hand;
 

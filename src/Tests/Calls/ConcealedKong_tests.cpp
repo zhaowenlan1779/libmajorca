@@ -168,16 +168,37 @@ TEST_CASE("ConcealedKong", "[Calls]") {
             ++Event.Data[1];
             CHECK(!Call->ValidateCall(Event));
 
-            Call->ExecuteCall(GameView, Allowed.Calls[0].Event);
+            GameView.RegisterCall(CallType::ConcealedKong, std::move(Call));
+            GameView.ExecuteCall(Allowed.Calls[0].Event, false);
             CHECK(Hand.PureHand == ParseTilesSpec("123s123p999z"));
             REQUIRE(Hand.Exposures.size() == 1);
             CheckExposure(Hand.Exposures[0]);
             CHECK(GameView.NextPickPlayer == 0);
         }
 
-        SECTION("OnEvent") {
+        SECTION("Hidden kong preserves transparent tiles in the opponent's view") {
+            ConcealedKong Hidden(GameView, {.bTilesHidden = true}, *WinMatch);
+            auto Event = Allowed.Calls.front().Event;
+            Event.Tiles.front().Type = TileType::Transparent;
+            const auto Filtered = Hidden.FilterCall(Event);
+            REQUIRE(Filtered);
+            CHECK(Filtered->Data[2] == 0);
+            CHECK(Filtered->Tiles.front() == Event.Tiles.front());
+            CHECK(Filtered->Tiles.back().Rank == 0);
+            CHECK(Event.Tiles.back().Rank == 3);
+
+            const FTile Unknown{.Suit = TileSuit::Flower};
+            Hand.PureHand = {Unknown, Unknown, Event.Tiles.front(), Unknown, Unknown};
+            Hidden.ApplyCall(TileVisibility{1}, *Filtered);
+            CHECK(Hand.PureHand == std::vector{Unknown});
+            REQUIRE(Hand.Exposures.size() == 1);
+            CHECK(Hand.Exposures.front().OriginalTiles == Filtered->Tiles);
+            CHECK(GameView.bNextPickFromBack);
+        }
+
+        SECTION("ApplyCall") {
             SECTION("Self event") {
-                Call->OnEvent(0, Allowed.Calls[0].Event);
+                Call->ApplyCall(TileVisibility{0}, Allowed.Calls[0].Event);
                 CHECK(Hand.PureHand == ParseTilesSpec("123s123p999z"));
                 REQUIRE(Hand.Exposures.size() == 1);
                 CheckExposure(Hand.Exposures[0]);
@@ -186,7 +207,7 @@ TEST_CASE("ConcealedKong", "[Calls]") {
 
             SECTION("Others event") {
                 Hand.PureHand = std::vector{9, FTile{.Suit = TileSuit::Flower, .Rank = 0}};
-                Call->OnEvent(1, Allowed.Calls[0].Event);
+                Call->ApplyCall(TileVisibility{1}, Allowed.Calls[0].Event);
                 CHECK(Hand.PureHand == std::vector(5, FTile{.Suit = TileSuit::Flower, .Rank = 0}));
                 REQUIRE(Hand.Exposures.size() == 1);
                 CheckExposure(Hand.Exposures[0]);

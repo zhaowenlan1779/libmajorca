@@ -2,7 +2,7 @@
 // Refer to LICENSE file included.
 
 #include "Core/Calls/Ron.h"
-#include "Core/CommonMahjong.h"
+#include "Core/CommonMahjongCommon.h"
 #include "Core/SearchCombination.h"
 #include "Core/WinMatcher/WinMatcher.h"
 
@@ -23,8 +23,7 @@ AllowedEvents Ron::GetAllowedEvents(int32 Player, const FHand& SortedHand) const
 bool Ron::CheckCall(int32 Player, const FHand& SortedHand) const {
     const auto& LastEvent = Parent.Transcript.back();
     if (LastEvent.Type == TranscriptEventType::Call &&
-        (LastEvent.Data[0] == static_cast<int32>(CallType::Ron) ||
-         LastEvent.Data[0] == static_cast<int32>(CallType::Tsumo))) {
+        IsWinDeclaration(static_cast<CallType>(LastEvent.Data[0]))) {
 
         return false;
     }
@@ -50,8 +49,4 @@ bool Ron::CheckCall(int32 Player, const FHand& SortedHand) const {
 bool Ron::ValidateCall(const FTranscriptEvent& Event) const {
     return Event.Data.size() == 1 && Event.Data.front() == static_cast<int32>(CallType::Ron) &&
            Event.Tiles.empty();
-}
-
-void Ron::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
-    AddPendingWin(Game, std::move(Event));
 }

@@ -1,3 +1,4 @@
+#include <array>
 #include <catch2/catch_test_macros.hpp>
 #include "Core/Rules/RiichiMahjong.h"
 
@@ -96,7 +97,129 @@ struct Table {
         REQUIRE(Call(3, CallType::Ron));
     }
 };
+
+// Compare each delivered event with the already-applied authoritative state.
+// This hand uses ordinary tiles, public discards and open melds.
+struct CheckingServer final : MahjongServer {
+    TestMatch& Match;
+    std::array<MahjongClientSystem, 4> Clients;
+    bool bUraRevealed = false;
+
+    explicit CheckingServer(TestMatch& InMatch) : Match(InMatch) {
+        for (int32 i = 0; i < 4; ++i) {
+            auto& Client = Clients[i];
+            Client.SelfPlayerIdx = i;
+            Client.Frontend = std::make_unique<RecordingFrontend>();
+            Client.Player = std::make_unique<RiichiMahjongPlayer>(Match.Rules, Client);
+        }
+    }
+
+    RiichiMahjongPlayer& View(int32 Player) {
+        return static_cast<RiichiMahjongPlayer&>(*Clients[Player].Player);
+    }
+
+    void SendEvent(int32 Observer, const FTranscriptEvent& E) override {
+        CAPTURE(Observer, E.Type, E.Player);
+        Clients[Observer].Player->ProcessEvent(E);
+        const auto& Server = *Match.Game;
+        const auto& Local = View(Observer);
+        REQUIRE(Local.NextDiscardPlayer == Server.NextDiscardPlayer);
+        REQUIRE(Local.NextPickPlayer == Server.NextPickPlayer);
+        REQUIRE(Local.NextPickNumTiles == Server.NextPickNumTiles);
+        REQUIRE(Local.bNextPickFromBack == Server.bNextPickFromBack);
+        REQUIRE(Local.Transcript.size() == Server.Transcript.size());
+        REQUIRE(Local.FullTranscript.size() == Server.FullTranscript.size());
+
+        const auto& Actual = Server.GameInfo;
+        const auto& Seen = Local.GameInfo;
+        REQUIRE(Seen.WallIndex == Actual.WallIndex);
+        REQUIRE(Seen.WallIndexBack == Actual.WallIndexBack);
+        REQUIRE(Seen.CommonData.RiichiAmount == Actual.CommonData.RiichiAmount);
+        REQUIRE(Seen.DoraIndicators == Actual.DoraIndicators);
+        bUraRevealed |= E.Type == Event::RevealUraDora;
+        if (bUraRevealed) {
+            REQUIRE(Seen.UraDoraIndicators == Actual.UraDoraIndicators);
+        } else {
+            REQUIRE(Seen.UraDoraIndicators == std::vector<FTile>(Actual.UraDoraIndicators.size()));
+        }
+        for (int32 i = 0; i < 4; ++i) {
+            CAPTURE(i);
+            const auto& A = Actual.PlayerStates[i];
+            const auto& B = Seen.PlayerStates[i];
+            REQUIRE(Seen.PlayerPersistentStates[i].Score == Actual.PlayerPersistentStates[i].Score);
+            REQUIRE(B.bRiichi == A.bRiichi);
+            REQUIRE(B.bSkipped == A.bSkipped);
+            REQUIRE(B.bDisqualified == A.bDisqualified);
+            REQUIRE(B.Discards.Tiles == A.Discards.Tiles);
+            REQUIRE(B.Discards.TileOrientations == A.Discards.TileOrientations);
+            REQUIRE(B.Hand.Exposures.size() == A.Hand.Exposures.size());
+            for (std::size_t j = 0; j < A.Hand.Exposures.size(); ++j) {
+                REQUIRE(B.Hand.Exposures[j].Type == A.Hand.Exposures[j].Type);
+                REQUIRE(B.Hand.Exposures[j].OriginalTiles == A.Hand.Exposures[j].OriginalTiles);
+            }
+            if (i == Observer) {
+                REQUIRE(B.Hand.PureHand == A.Hand.PureHand);
+            } else {
+                REQUIRE(B.Hand.PureHand.size() == A.Hand.PureHand.size());
+                REQUIRE(std::all_of(B.Hand.PureHand.begin(), B.Hand.PureHand.end(),
+                                    [](const FTile& Tile) { return Tile.Rank == 0; }));
+            }
+        }
+    }
+};
 } // namespace
+
+TEST_CASE("Four client views follow every event through a wall game", "[Core][Match]") {
+    MahjongServerSystem System;
+    TestMatch Match(System, MakeOptions(MultiRon::AllowAll));
+    auto Network = std::make_unique<CheckingServer>(Match);
+    auto& Table = *Network;
+    System.Server = std::move(Network);
+    Match.StartMatch();
+    const auto& Game = *Match.Game;
+
+    // Take the first available chow or pung, pass on other responses, and play to the wall.
+    bool bClaimed = false;
+    for (int32 Turn = 0; Turn < 100 && Game.Transcript.back().Type != Event::GameEnd; ++Turn) {
+        const int32 Player = Game.NextDiscardPlayer;
+        REQUIRE(Player >= 0);
+        auto& Local = Table.View(Player);
+        const auto& Hand = Local.GameInfo.PlayerStates[Player].Hand.PureHand;
+        const bool bPicked = Local.Transcript.back().Type == Event::Pick;
+        const auto It = std::find_if(Hand.rbegin(), Hand.rend(), [&](const FTile& Tile) {
+            return Local.ValidateDiscards(Player, {Tile}, {TileOrientation::Normal}, bPicked) ==
+                   Penalty{PenaltyType::Allowed};
+        });
+        REQUIRE(It != Hand.rend());
+        REQUIRE(Match.ProcessInput(Player, {.Type = Event::Discard,
+                                            .Player = Player,
+                                            .Tiles = {*It},
+                                            .Data = {0},
+                                            .bIsLastPickedTile = bPicked}));
+
+        for (int32 i = 0;
+             i < 4 && Game.NextDiscardPlayer == -1 && Game.Transcript.back().Type != Event::GameEnd;
+             ++i) {
+            const auto Choices = Table.View(i).GetAllowedCalls();
+            if (Choices.empty()) {
+                continue;
+            }
+            auto Response = FTranscriptEvent{.Type = Event::Pass, .Player = i};
+            for (const auto& [Type, Events] : Choices) {
+                if (!bClaimed && (Type == CallType::Chow || Type == CallType::Pung)) {
+                    Response = Events.Calls.front().Event;
+                    bClaimed = true;
+                    break;
+                }
+            }
+            REQUIRE(Match.ProcessInput(i, Response));
+        }
+    }
+    CHECK(bClaimed);
+    CHECK(Game.GameInfo.GetNumRemainingTiles() == 0);
+    CHECK(Game.Transcript.back().Type == Event::GameEnd);
+    CHECK(Table.bUraRevealed);
+}
 
 TEST_CASE("A partial pattern must not count as a match", "[Core]") {
     const FHand H{.PureHand = ParseTilesSpec("111m")};

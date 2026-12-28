@@ -235,7 +235,8 @@ TEMPLATE_TEST_CASE("ExposureCall", "[Calls][ExposureCall]", Chow, Pung, OpenKong
             ++Event.Data[2];
             CHECK(!Call->ValidateCall(Event));
 
-            Call->ExecuteCall(GameView, Allowed.Calls[0].Event);
+            GameView.RegisterCall(ToCallType<TestType>(), std::move(Call));
+            GameView.ExecuteCall(Allowed.Calls[0].Event, false);
             CHECK(Hand.PureHand == ParseTilesSpec("123s123p999z"));
             REQUIRE(Hand.Exposures.size() == 1);
             CheckExposure<TestType>(Hand.Exposures[0]);
@@ -243,9 +244,9 @@ TEMPLATE_TEST_CASE("ExposureCall", "[Calls][ExposureCall]", Chow, Pung, OpenKong
                   TileOrientation::Taken);
         }
 
-        SECTION("OnEvent") {
+        SECTION("ApplyCall") {
             SECTION("Self event") {
-                Call->OnEvent(0, Allowed.Calls[0].Event);
+                Call->ApplyCall(TileVisibility{0}, Allowed.Calls[0].Event);
                 CHECK(Hand.PureHand == ParseTilesSpec("123s123p999z"));
                 REQUIRE(Hand.Exposures.size() == 1);
                 CheckExposure<TestType>(Hand.Exposures[0]);
@@ -255,7 +256,7 @@ TEMPLATE_TEST_CASE("ExposureCall", "[Calls][ExposureCall]", Chow, Pung, OpenKong
 
             SECTION("Others event") {
                 Hand = {.PureHand{9, FTile{.Suit = TileSuit::Flower, .Rank = 0}}, .Exposures = {}};
-                Call->OnEvent(1, Allowed.Calls[0].Event);
+                Call->ApplyCall(TileVisibility{1}, Allowed.Calls[0].Event);
 
                 CHECK(Hand.PureHand ==
                       std::vector<FTile>(9 - TestTiles.size(),

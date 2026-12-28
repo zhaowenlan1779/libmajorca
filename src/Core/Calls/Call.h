@@ -8,8 +8,8 @@
 #include <vector>
 #include "Core/MahjongRule.h"
 #include "Core/SearchCombination.h"
+#include "Core/TileVisibility.h"
 
-class CommonMahjong;
 struct MahjongGameView;
 struct WinningCombination;
 
@@ -36,11 +36,15 @@ public:
     virtual AllowedEvents GetAllowedEvents(int32 PlayerIdx, const FHand& SortedHand) const = 0;
     virtual bool ValidateCall(const FTranscriptEvent& Event) const = 0;
 
-    // Called on the server
-    virtual void ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) = 0;
+    // Server only. Complete the event before anyone applies it.
+    virtual void ResolveCall(FTranscriptEvent& Event) const {}
+    virtual std::optional<FTranscriptEvent> FilterCall(const FTranscriptEvent& Event) const {
+        return {};
+    }
 
-    // Called on the client
-    virtual void OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {}
+    // Both roles apply the event to their own view, before recording it.
+    virtual void ApplyCall(TileVisibility Visibility, const FTranscriptEvent& Event) {}
+    virtual void ApplyCallSecondPhase(TileVisibility Visibility, const FTranscriptEvent& Event) {}
 
     // Calls that are declared and then only executed in full once the tile has been checked
     // for a Ron call.
@@ -54,16 +58,7 @@ public:
         return false;
     }
 
-    virtual void ExecuteCallSecondPhase(CommonMahjong& Game, FTranscriptEvent Event) {}
-    virtual void OnEventSecondPhase(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {}
-
 protected:
-    // Helper functions
-    void ApplyEvent(CommonMahjong& Game, FTranscriptEvent ActualEvent,
-                    const std::optional<FTranscriptEvent>& FilteredEvent = {},
-                    bool bApplyScore = false) const;
-    void AddPendingWin(CommonMahjong& Game, const FTranscriptEvent& Event) const;
-
     void SetNextPick(int32 Player, int32 NumTiles, bool bFromBack);
 
     std::optional<FTranscriptEvent> GetEventToCall() const;

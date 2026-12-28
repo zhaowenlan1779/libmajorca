@@ -20,7 +20,6 @@ public:
     virtual bool CheckCall(int32 Player, const FHand& SortedHand) const override;
     virtual AllowedEvents GetAllowedEvents(int32 Player, const FHand& SortedHand) const override;
     virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
-    virtual void ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) override;
 
     virtual bool HasPriorityOverDelayExecution() const override {
         return true;

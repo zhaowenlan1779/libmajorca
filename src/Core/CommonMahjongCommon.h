@@ -9,12 +9,13 @@
 #include "Core/Common.h"
 #include "Core/CommonMahjongMatch.h"
 #include "Core/MahjongRule.h"
+#include "Core/TileVisibility.h"
 
 struct MahjongGameView {
     FGameInfo GameInfo;
-    // Transcript that contains only Pick, Discard, Call events
+    // Play events and settlements used for rule evaluation
     std::vector<FTranscriptEvent> Transcript;
-    // Transcript that contains everything
+    // All recorded events except private snapshot and ura reveals
     std::vector<FTranscriptEvent> FullTranscript;
     std::vector<std::pair<FGameInfo, std::size_t>> WinSnapshot;
     int32 NextPickPlayer = -1;
@@ -54,7 +55,6 @@ struct MahjongGameView {
         return Transcript[Index].Tiles;
     }
 
-    void RemoveTileFromUnknownPureHand(int32 SelfIdx, int32 Player, const FTile& Tile);
     bool ShouldEventBeInTranscript(const FTranscriptEvent& Event) const;
     bool ShouldEventBeInFullTranscript(const FTranscriptEvent& Event) const;
     void RecordEventAndScore(FTranscriptEvent Event);
@@ -73,6 +73,8 @@ struct MahjongRules {
     // Handlers may reference the matcher, so destroy them first.
     std::unique_ptr<WinMatcher> Matcher;
     std::vector<CallEntry> Calls;
+
+    MahjongCall* FindCall(CallType Type) const;
 };
 
 enum class PenaltyType {
@@ -119,7 +121,31 @@ protected:
     virtual const std::vector<FTile>& AllTiles() const override;
     virtual const std::vector<FTile>& WallTiles() const override;
 
-    CommonMahjongOptions Options;
+    // Apply only resolved events. Handlers must see the preceding transcript.
+    void ApplyEvent(const FTranscriptEvent& Event, TileVisibility Visibility);
+    void BeginPlay();
+    virtual int32 GetPickNumTiles() const {
+        return 1;
+    }
 
+    enum class WallGameDeclaration { Manual, ForceNoTen, DetermineTenPai };
+    WallGameDeclaration GetWallGameDeclaration(int32 Player) const;
+
+    enum class GameState {
+        InitialDeal,
+        Charleston,
+        Playing,
+        WallGameDeclarations,
+        GameEnd,
+        MatchEnd,
+    };
+    GameState State = GameState::Charleston;
+    std::optional<FTranscriptEvent> PendingDelayedCall;
+    CommonMahjongOptions Options;
     MahjongRules Rules;
+
+private:
+    void ApplyPick(const FTranscriptEvent& Event);
+    void ApplyDiscard(const FTranscriptEvent& Event, TileVisibility Visibility);
+    void ApplyCall(const FTranscriptEvent& Event, TileVisibility Visibility);
 };

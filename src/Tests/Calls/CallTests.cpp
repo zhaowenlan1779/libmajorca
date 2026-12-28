@@ -1,6 +1,9 @@
 // Copyright 2025 Pengfei Zhu
 // Refer to LICENSE file included.
 
+#include <catch2/catch_test_macros.hpp>
+#include "Core/Calls/Flower.h"
+#include "Core/Calls/JokerExchange.h"
 #include "Core/CommonMahjong.h"
 #include "Core/CommonMahjongMatch.h"
 #include "Core/WinMatcher/WinMatcher.h"
@@ -50,4 +53,63 @@ std::pair<std::unique_ptr<MahjongServerSystem>, DummyCommonMahjong&> MakeDummyMa
     auto& Game = Match->GetGame();
     ServerSystem->Backend = std::move(Match);
     return {std::move(ServerSystem), Game};
+}
+
+TEST_CASE("Exchanging a joker preserves its identity for the recipient", "[Core][Calls]") {
+    const auto Tile = ParseTilesSpec("5m").front();
+    const FTile Joker{.Suit = TileSuit::Wild, .Rank = -1};
+    for (const auto Visibility : {TileVisibility{}, TileVisibility{0}, TileVisibility{1}}) {
+        auto [System, Game] = MakeDummyMahjong();
+        auto& Hand = Game.GameInfo.PlayerStates[0].Hand;
+        auto& Other = Game.GameInfo.PlayerStates[1].Hand;
+        Hand.PureHand = {Visibility.InHand(0, Tile)};
+        Other.Exposures = {{.Type = ExposureType::Pung,
+                            .Tiles = {Tile, Tile, Tile},
+                            .OriginalTiles = {Joker, Tile, Tile}}};
+        JokerExchange Exchange(Game, {});
+        Exchange.ApplyCall(Visibility,
+                           {.Type = TranscriptEventType::Call,
+                            .Player = 0,
+                            .Tiles = {Tile},
+                            .Data = {static_cast<int32>(CallType::JokerExchange), 1, 0, 0}});
+        REQUIRE(Hand.PureHand.size() == 1);
+        if (Visibility.Observer == 1) {
+            CHECK(Hand.PureHand.front().Rank == 0);
+        } else {
+            CHECK(Hand.PureHand.front() == Joker);
+        }
+        CHECK(Other.Exposures[0].OriginalTiles[0] == Tile);
+    }
+}
+
+TEST_CASE("Flower removes the tile before committing the exposure and replacement draw",
+          "[Calls]") {
+    auto [System, Game] = MakeDummyMahjong();
+    const auto North = ParseTilesSpec("4z");
+    auto& Hand = Game.GameInfo.PlayerStates[0].Hand;
+    Hand.PureHand = North;
+    Game.NextDiscardPlayer = 0;
+    Game.Transcript = {{.Type = TranscriptEventType::Pick, .Player = 0, .Tiles = North}};
+    auto Call = std::make_unique<Flower>(Game, FlowerOptions{.NukiTiles = North});
+    const FTranscriptEvent Event{
+        .Type = TranscriptEventType::Call,
+        .Player = 0,
+        .Tiles = North,
+        .Data = {static_cast<int32>(CallType::Flower), static_cast<int32>(TileSuit::Symbols), 4}};
+    REQUIRE(Call->ValidateCall(Event));
+    Game.RegisterCall(CallType::Flower, std::move(Call));
+    Game.ExecuteCall(Event, false);
+    CHECK(Game.Transcript.back().Type == TranscriptEventType::CallFirstPhase);
+    CHECK(Game.Transcript.back().bIsLastPickedTile);
+    CHECK(Hand.PureHand.empty());
+    CHECK(Hand.Exposures.empty());
+    CHECK(Game.NextDiscardPlayer == -1);
+
+    Game.FinishDelayedCall();
+    CHECK(Game.Transcript.back().Type == TranscriptEventType::Call);
+    REQUIRE(Hand.Exposures.size() == 1);
+    CHECK(Hand.Exposures.front().OriginalTiles == North);
+    CHECK(Game.NextPickPlayer == 0);
+    CHECK(Game.NextPickNumTiles == 1);
+    CHECK(Game.bNextPickFromBack);
 }
