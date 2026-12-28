@@ -3,6 +3,7 @@
 
 #include "Core/MahjongRule.h"
 
+#include <algorithm>
 #include <array>
 #include <stdexcept>
 #include <string>
@@ -81,6 +82,14 @@ std::vector<FTile> ParseTilesSpec(std::string_view Spec) {
         Spec = Spec.substr(Index + 1);
     }
     return Out;
+}
+
+int32 FHand::CountKongs() const {
+    return static_cast<int32>(
+        std::count_if(Exposures.begin(), Exposures.end(), [](const auto& Meld) {
+            return Meld.Type == ExposureType::OpenKong || Meld.Type == ExposureType::SemiOpenKong ||
+                   Meld.Type == ExposureType::ConcealedKong;
+        }));
 }
 
 int32 FTranscriptEvent::CheckedWinSourceIndex(std::size_t NumPreviousEvents) const {

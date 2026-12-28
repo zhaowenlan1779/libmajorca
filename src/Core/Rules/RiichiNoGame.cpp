@@ -7,11 +7,6 @@ namespace {
 using Timing = NoGameOptions::FourKongsTiming;
 using SamePlayer = NoGameOptions::SamePlayerRule;
 
-constexpr bool IsKongCall(CallType Type) {
-    return Type == CallType::OpenKong || Type == CallType::ConcealedKong ||
-           Type == CallType::SemiOpenKong;
-}
-
 bool FourMatchingWinds(const MahjongGameView& View, const FTile& Tile) {
     const auto& Players = View.GameInfo.PlayerStates;
     return Players.size() == 4 && Tile.Suit == TileSuit::Symbols && Tile.Rank >= 1 &&
@@ -29,12 +24,8 @@ struct KongCount {
 KongCount CountKongs(const MahjongGameView& View) {
     KongCount Count;
     for (const auto& Player : View.GameInfo.PlayerStates) {
-        const auto& Exposures = Player.Hand.Exposures;
-        const auto Kongs = std::count_if(Exposures.begin(), Exposures.end(), [](const auto& Meld) {
-            return Meld.Type == ExposureType::OpenKong || Meld.Type == ExposureType::SemiOpenKong ||
-                   Meld.Type == ExposureType::ConcealedKong;
-        });
-        Count.Total += static_cast<int32>(Kongs);
+        const auto Kongs = Player.Hand.CountKongs();
+        Count.Total += Kongs;
         Count.Players += Kongs > 0;
     }
     return Count;

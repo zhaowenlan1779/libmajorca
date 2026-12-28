@@ -47,14 +47,11 @@ bool Tsumo::ValidateCall(const FTranscriptEvent& Event) const {
 
     auto Hand = PlayerState.Hand;
     SortHand(Hand);
-    if (Options.bOnlyValidWin) {
-        const auto Tiles = Parent.GetLastPickedTiles();
-        if (Tiles.empty()) {
-            return WinMatch.ScoreWin(Event.Player, Hand, {}, true).has_value();
-        } else {
-            return WinMatch.ScoreWin(Event.Player, Hand, Tiles.back(), true).has_value();
-        }
-    } else {
-        return WinMatch.IsWinningInForm(Hand);
+    // A ruleset can award a situational win even without a standard hand shape.
+    if (!Options.bOnlyValidWin && WinMatch.IsWinningInForm(Hand)) {
+        return true;
     }
+    const auto Tiles = Parent.GetLastPickedTiles();
+    const auto LastTile = Tiles.empty() ? std::nullopt : std::optional{Tiles.back()};
+    return WinMatch.ScoreWin(Event.Player, Hand, LastTile, true).has_value();
 }

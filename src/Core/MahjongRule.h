@@ -159,6 +159,8 @@ struct FExposure {
 struct FHand {
     std::vector<FTile> PureHand;
     std::vector<FExposure> Exposures;
+
+    int32 CountKongs() const;
 };
 
 struct FPattern {
@@ -279,6 +281,11 @@ enum class CallType : uint8 {
     DeadHand,
     Count,
 };
+
+constexpr bool IsKongCall(CallType Type) {
+    return Type == CallType::OpenKong || Type == CallType::ConcealedKong ||
+           Type == CallType::SemiOpenKong;
+}
 
 constexpr bool IsWinDeclaration(CallType Type) {
     return Type == CallType::Ron || Type == CallType::Tsumo;

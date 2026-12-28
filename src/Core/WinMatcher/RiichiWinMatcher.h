@@ -29,6 +29,9 @@ struct RiichiWinOptions {
     bool bAllowStealFlower = false;
     bool bAllowRonOnWild = false;
 
+    // Only on the fourth kong's replacement draw. A completed pair scores normally.
+    bool bAllowFourKongsTsumoWithoutPair = false;
+
     // === Ato-tsuke related
 
     // Ato-tsuke prohibition
@@ -214,6 +217,7 @@ private:
     virtual bool IsTenPaiAtWallGame(int32 Player) const override;
 
     // Winning condition related
+    bool IsFourKongsTsumoWithoutPair(int32 Player, const FHand& SortedHand) const;
     std::optional<FPattern> FindPattern(int32 Player, const FHand& SortedHand,
                                         const CombinationSearchResult& Combinations,
                                         const PatternMatcher& Pattern,

@@ -72,6 +72,10 @@ int32 RiichiWinMatcher::GetBaseValue(int32 Player, const Combination& Combinatio
 int32 RiichiWinMatcher::ComputeBase(int32 Player,
                                     const CombinationSearchResult& Combinations) const {
 
+    if (Combinations.Combinations.empty()) {
+        // A win awarded without a complete hand has no fu.
+        return 0;
+    }
     if (Combinations.Combinations.size() != 5) {
         // Special form
         return 25;
@@ -739,12 +743,40 @@ bool RiichiWinMatcher::CheckMinimumHan(int32 Player, const FHand& SortedHand,
     return false;
 }
 
+bool RiichiWinMatcher::IsFourKongsTsumoWithoutPair(int32 Player, const FHand& SortedHand) const {
+    if (!RiichiOptions.bAllowFourKongsTsumoWithoutPair || SortedHand.PureHand.size() != 2 ||
+        SortedHand.CountKongs() != 4 || !IsTsumoAllowed(Player)) {
+        return false;
+    }
+    const auto Events = Transcript();
+    if (Events.size() < 2) {
+        return false;
+    }
+    const auto& Kong = Events[Events.size() - 2];
+    return Kong.Type == TranscriptEventType::Call && Kong.Player == Player &&
+           IsKongCall(static_cast<CallType>(Kong.Data.front())) && !IsWinningInForm(SortedHand);
+}
+
 std::optional<WinningCombination> RiichiWinMatcher::ScoreWin(
     int32 Player, const FHand& SortedHand, const std::optional<FTile>& LastTile, bool ExitEarly,
     const std::pair<FGameInfo, std::size_t>* InWinSnapshot) const {
 
     WinSnapshot = InWinSnapshot;
     SCOPE_EXIT({ WinSnapshot = nullptr; });
+
+    if (IsFourKongsTsumoWithoutPair(Player, SortedHand)) {
+        // Use the registered yakuman value without matching any other patterns.
+        for (const auto& [Id, Pattern, Children] : Patterns) {
+            if (Id == ToPatternID(RiichiPatterns::FourKongs)) {
+                const auto Han = Pattern->GetBaseScore(Player);
+                if (Han >= RiichiOptions.MinRequiredHan) {
+                    return ScorePatterns(Player, {}, {{.PatternId = Id, .BaseScore = Han}});
+                }
+                break;
+            }
+        }
+        return {};
+    }
 
     const auto& mAllTiles = AllTiles();
 

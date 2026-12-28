@@ -315,6 +315,115 @@ TEST_CASE("Four kongs timing and same-player exception", "[NoGame]") {
     }
 }
 
+TEST_CASE("Four Kongs Tsumo without a pair is limited to the replacement draw",
+          "[Calls][RiichiWinMatcher]") {
+    auto Options = MakeOptions(MultiRon::AllowAll);
+    Options.Tsumo.bOnlyValidWin = GENERATE(false, true);
+    bool bEnabled = true;
+    bool bPair = false;
+    bool bLater = false;
+    SECTION("Disabled by default") {
+        bEnabled = false;
+    }
+    SECTION("Fourth kong replacement") {}
+    SECTION("A completed pair keeps the other yakuman") {
+        bPair = true;
+    }
+    SECTION("Later ordinary draw") {
+        bLater = true;
+    }
+    if (bEnabled) {
+        Options.WinOptions.bAllowFourKongsTsumoWithoutPair = true;
+    }
+    Table T(Options);
+    T.PrepareTurn();
+    AddKongs(T, 0, 3);
+    T.Hand(0).PureHand = ParseTilesSpec("1111m7z");
+    REQUIRE(Concealed(T));
+    auto& G = T.Game();
+    REQUIRE(G.Transcript.back().Type == Event::Pick);
+    REQUIRE(G.GameInfo.WallIndexBack == 1);
+    REQUIRE(T.Hand(0).PureHand.size() == 2);
+    const auto Tile = ParseTilesSpec(bPair ? "7z" : "2z").front();
+    G.Transcript.back().Tiles = {Tile};
+    T.Hand(0).PureHand.back() = Tile;
+    if (bLater) {
+        G.Transcript.push_back({.Type = Event::Discard, .Player = 0, .Tiles = {Tile}});
+        G.Transcript.push_back({.Type = Event::Pick, .Player = 0, .Tiles = {Tile}});
+    }
+
+    const auto& Matcher = G.GetWinMatcher();
+    auto Hand = T.Hand(0);
+    SortHand(Hand);
+    CHECK(Matcher.IsWinningInForm(Hand) == bPair);
+    if (!bEnabled || bLater) {
+        CHECK_FALSE(Offered(T, CallType::Tsumo));
+        CHECK_FALSE(T.Call(0, CallType::Tsumo));
+        return;
+    }
+
+    CHECK(Offered(T, CallType::Tsumo));
+    REQUIRE(T.Call(0, CallType::Tsumo));
+    CheckEnd(T, GameEndReason::Normal);
+    REQUIRE(G.WinSnapshot.size() == 1);
+    const auto Win = Matcher.ScoreWin(0, &G.WinSnapshot.front());
+    REQUIRE(Win.has_value());
+    CHECK(std::any_of(Win->Patterns.begin(), Win->Patterns.end(), [](const FPattern& P) {
+        return P.PatternId == ToPatternID(RiichiPatterns::FourKongs);
+    }));
+    if (bPair) {
+        CHECK(Win->Patterns.size() > 1);
+        CHECK(Win->BaseScore > Options.WinOptions.YakumanBaseScore);
+    } else {
+        CHECK(Win->Patterns.size() == 1);
+        CHECK(Win->Han == 1000);
+        CHECK(Win->Fu == 0);
+        CHECK(Win->BaseScore == Options.WinOptions.YakumanBaseScore);
+        CHECK(G.GameInfo.PlayerPersistentStates[0].Score == 25000 + 6 * Win->BaseScore);
+    }
+}
+
+TEST_CASE("An open or added fourth kong also permits the local Tsumo",
+          "[Calls][RiichiWinMatcher]") {
+    auto Options = MakeOptions(MultiRon::AllowAll);
+    Options.WinOptions.bAllowFourKongsTsumoWithoutPair = true;
+    Table T(Options);
+    T.PrepareTurn();
+    auto& G = T.Game();
+    const bool bOpen = GENERATE(false, true);
+    const int32 Player = bOpen ? 2 : 0;
+    AddKongs(T, Player, 3);
+    auto& Hand = T.Hand(Player);
+    if (bOpen) {
+        Hand.PureHand = ParseTilesSpec("111m7z");
+        REQUIRE(T.DiscardOne());
+        REQUIRE(T.Match.ProcessInput(2, {.Type = Event::Call,
+                                         .Player = 2,
+                                         .Tiles = ParseTilesSpec("1111m"),
+                                         .Data = {static_cast<int32>(CallType::OpenKong), 0, 1}}));
+    } else {
+        Hand.Exposures.push_back({.Type = ExposureType::Pung,
+                                  .Tiles = ParseTilesSpec("111m"),
+                                  .OriginalTiles = ParseTilesSpec("111m")});
+        Hand.PureHand = ParseTilesSpec("7z1m");
+        REQUIRE(T.Match.ProcessInput(0, {.Type = Event::Call,
+                                         .Player = 0,
+                                         .Tiles = ParseTilesSpec("1m"),
+                                         .Data = {static_cast<int32>(CallType::SemiOpenKong), 3}}));
+    }
+    REQUIRE(G.Transcript.back().Type == Event::Pick);
+    REQUIRE(Hand.PureHand.size() == 2);
+    G.Transcript.back().Tiles = ParseTilesSpec("2z");
+    Hand.PureHand.back() = G.Transcript.back().Tiles.back();
+    REQUIRE(T.Call(Player, CallType::Tsumo));
+    CheckEnd(T, GameEndReason::Normal);
+    REQUIRE(G.WinSnapshot.size() == 1);
+    const auto Win = G.GetWinMatcher().ScoreWin(Player, &G.WinSnapshot.front());
+    REQUIRE(Win.has_value());
+    REQUIRE(Win->Patterns.size() == 1);
+    CHECK(Win->Patterns.front().PatternId == ToPatternID(RiichiPatterns::FourKongs));
+}
+
 TEST_CASE("The fifth kong can be forbidden or end play without a draw", "[NoGame]") {
     auto Options = MakeOptions(MultiRon::AllowAll);
     bool bAllowed = false;
