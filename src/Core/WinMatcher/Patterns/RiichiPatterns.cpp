@@ -6,6 +6,14 @@
 #include "Core/WinMatcher/Patterns/Pattern.h"
 #include "Core/WinMatcher/Patterns/RiichiPatterns.h"
 
+bool IsTwoSidedWait(const Combination& Meld, int32 LastTileIndex) {
+    if (Meld.Type != CombinationType::Chow) {
+        return false;
+    }
+    const int32 Start = Meld.Tiles.front().Rank;
+    return (LastTileIndex == 0 && Start != 7) || (LastTileIndex == 2 && Start != 1);
+}
+
 namespace {
 
 int32 GetEffectiveSetIndex(int32 SetIndex) {
@@ -222,12 +230,10 @@ BEGIN_DEFINE_PATTERN(PinHu, 1, RP_ConcealedOnly,
 if (!Options.AllowPinHuTsumo && IsTsumo()) {
     return false;
 }
-// Cannot win on the pair
-if (Combinations[4].Exposure == ExposureType::Win) {
-    return false;
-}
-// Must have last tile, and last tile must be on the flanks in chow
-if (LastTileIndexInCombination != 0 && LastTileIndexInCombination != 2) {
+const auto Win = std::find_if(Combinations.begin(), Combinations.end(), [](const auto& Meld) {
+    return Meld.Exposure == ExposureType::Win;
+});
+if (Win == Combinations.end() || !IsTwoSidedWait(*Win, LastTileIndexInCombination)) {
     return false;
 }
 
@@ -518,8 +524,11 @@ if (!GameInfo().PlayerStates[Player].bRiichi) {
 const auto& mTranscript = Transcript();
 for (std::size_t i = 0; i < mTranscript.size(); ++i) {
     const auto& Event = mTranscript[i];
-    if (Event.Type == TranscriptEventType::Call && Event.Player == Player &&
-        Event.Data[0] == static_cast<int32>(CallType::Riichi)) {
+    // bRiichi confirms that the declaration completed. Its first phase precedes
+    // the sideways discard, while the payment follows it.
+    if ((Event.Type == TranscriptEventType::CallFirstPhase ||
+         Event.Type == TranscriptEventType::Call) &&
+        Event.Player == Player && Event.Data[0] == static_cast<int32>(CallType::Riichi)) {
         return true;
     }
     if (DoesEventBreakDoubleRiichi(Options, mTranscript, i)) {
@@ -867,7 +876,7 @@ END_DEFINE_PATTERN()
 
 BEGIN_DEFINE_PATTERN(EarthWin, 1000, RP_None, {})
 
-if (!IsTsumo()) {
+if (GameInfo().CommonData.PlayerSeats[Player] == 0 || !IsTsumo()) {
     return false;
 }
 

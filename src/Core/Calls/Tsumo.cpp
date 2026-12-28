@@ -29,6 +29,10 @@ AllowedEvents Tsumo::GetAllowedEvents(int32 Player, const FHand& SortedHand) con
 }
 
 bool Tsumo::ValidateCall(const FTranscriptEvent& Event) const {
+    if (Event.Data.size() != 1 || Event.Data.front() != static_cast<int32>(CallType::Tsumo) ||
+        !Event.Tiles.empty()) {
+        return false;
+    }
     if (!CheckBasic(Event.Player)) {
         return false;
     }

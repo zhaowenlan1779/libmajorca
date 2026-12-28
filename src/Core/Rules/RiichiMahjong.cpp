@@ -5,8 +5,13 @@
 
 RiichiMahjongCommon::RiichiMahjongCommon(const RiichiMahjongOptions& Options)
     : CommonMahjongCommon(Options.CommonOptions), RiichiOptions(Options.GeneralOptions) {
-    WinMatch =
-        std::make_unique<RiichiWinMatcher>(*this, Options.PatternOptions, Options.WinOptions);
+    auto WinOptions = Options.WinOptions;
+    if (RiichiOptions.HuriTenRiichi != PenaltyType::Allowed) {
+        WinOptions.bAllowHuriTenRiichi = false;
+    } else if (!WinOptions.bAllowHuriTenRiichi) {
+        RiichiOptions.HuriTenRiichi = PenaltyType::Disallowed;
+    }
+    WinMatch = std::make_unique<RiichiWinMatcher>(*this, Options.PatternOptions, WinOptions);
     Calls.emplace_back(CallType::Ron, CallOrdering::AllowSimultaneous,
                        std::make_unique<Ron>(*this, *WinMatch, Options.Ron));
     Calls.emplace_back(CallType::Pung, CallOrdering::NoOrdering,
@@ -34,21 +39,19 @@ Penalty RiichiMahjongCommon::ValidateDiscardsAfterRiichi(int32 Player,
         EraseSingle(Hand.PureHand, Tile);
     }
 
+    SortHand(Hand);
     const auto WaitingTiles = WinMatch->GetWaitingTilesInForm(Hand);
+    const auto PenaltyFor = [](PenaltyType Type, ChonboReason Reason) -> Penalty {
+        if (Type == PenaltyType::ImmediateChonbo || Type == PenaltyType::DelayedChonbo) {
+            return std::pair{Type, Reason};
+        }
+        return Type;
+    };
     if (WaitingTiles.empty()) {
-        if (RiichiOptions.NoTenRiichi == PenaltyType::Disallowed) {
-            return PenaltyType::Disallowed;
-        }
-        if (RiichiOptions.NoTenRiichi == PenaltyType::DelayedChonbo) {
-            return std::pair{PenaltyType::DelayedChonbo, ChonboReason::NoTenRiichi};
-        }
-    } else if (WinMatch->CheckHuriTenForRiichi(Player, Hand, WaitingTiles)) {
-        if (RiichiOptions.HuriTenRiichi == PenaltyType::Disallowed) {
-            return PenaltyType::Disallowed;
-        }
-        if (RiichiOptions.HuriTenRiichi == PenaltyType::DelayedChonbo) {
-            return std::pair{PenaltyType::DelayedChonbo, ChonboReason::HuriTenRiichi};
-        }
+        return PenaltyFor(RiichiOptions.NoTenRiichi, ChonboReason::NoTenRiichi);
+    }
+    if (!WinMatch->CanDeclareRiichi(Player, Hand, WaitingTiles, Tiles)) {
+        return PenaltyFor(RiichiOptions.HuriTenRiichi, ChonboReason::HuriTenRiichi);
     }
     return PenaltyType::Allowed;
 }
@@ -180,7 +183,7 @@ void RiichiMahjong::AddDoras(int32 NumDoras, int32 NumUraDoras) {
     const int32 NumUrasToAdd = std::min(RiichiOptions.NumMaxUraDoras -
                                             static_cast<int32>(GameInfo.UraDoraIndicators.size()),
                                         NumUraDoras);
-    if (NumDorasToAdd > 0) {
+    if (NumDorasToAdd > 0 || NumUrasToAdd > 0) {
         std::vector<FTile> NewDoraIndicators;
         for (int32 i = 0; i < NumDorasToAdd; ++i) {
             const int32 IndexFromBack =
@@ -194,7 +197,7 @@ void RiichiMahjong::AddDoras(int32 NumDoras, int32 NumUraDoras) {
         ApplyEvent({
             .Type = TranscriptEventType::RevealDora,
             .Tiles = std::move(NewDoraIndicators),
-            .Data = {std::min(NumUrasToAdd, 0)},
+            .Data = {std::max(NumUrasToAdd, 0)},
         });
     }
     if (NumUrasToAdd > 0) {

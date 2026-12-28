@@ -4,6 +4,7 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 #include <random>
 #include <unordered_set>
 #include "Core/MahjongRule.h"
@@ -104,6 +105,9 @@ struct CommonMahjongOptions {
 
     bool bIncrementRepeatOnNoTen = true;
     bool bIncrementRepeatOnNoWin = true;
+
+    // Supply a seed for repeatable deals in tests and replays.
+    std::optional<uint32> Seed;
 };
 
 class CommonMahjong;
@@ -154,8 +158,7 @@ protected:
 
     std::vector<FGameTranscript> MatchTranscript;
 
-    std::random_device Rng;
-    std::seed_seq SeedSeq;
+    bool bMatchEnded = false;
     std::mt19937 Gen;
 
     bool bWaitingForGameEndOk = false;

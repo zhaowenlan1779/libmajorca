@@ -22,6 +22,10 @@ AllowedEvents Riichi::GetAllowedEvents(int32 Player, const FHand& SortedHand) co
 }
 
 bool Riichi::ValidateCall(const FTranscriptEvent& Event) const {
+    if (Event.Data.size() != 1 || Event.Data.front() != static_cast<int32>(CallType::Riichi) ||
+        !Event.Tiles.empty()) {
+        return false;
+    }
     if (Event.Player != Parent.NextDiscardPlayer) {
         return false;
     }
@@ -68,7 +72,8 @@ bool Riichi::ValidateCall(const FTranscriptEvent& Event) const {
             continue;
         }
         if (!Options.bAllowHuriTenRiichiChonbo &&
-            !WinMatch.CheckHuriTenForRiichi(Event.Player, NewHand, WaitingTiles)) {
+            !WinMatch.CanDeclareRiichi(Event.Player, NewHand, WaitingTiles,
+                                       std::span{SortedHand.PureHand}.subspan(i, 1))) {
             continue;
         }
         bExistsValidDiscard = true;

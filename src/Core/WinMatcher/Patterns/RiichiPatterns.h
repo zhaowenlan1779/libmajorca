@@ -105,6 +105,9 @@ struct RiichiPatternOptions {
     bool TsumoWinBreaksYakuman = false;
 };
 
+struct Combination;
+bool IsTwoSidedWait(const Combination& Meld, int32 LastTileIndex);
+
 class WinMatcher;
 class PatternMatcher;
 std::map<int32, std::unique_ptr<PatternMatcher>> CreateRiichiPatterns( 

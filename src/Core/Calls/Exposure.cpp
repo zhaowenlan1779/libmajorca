@@ -43,15 +43,18 @@ AllowedEvents ExposureCall::GetAllowedEvents(int32 Player, const FHand& SortedHa
 }
 
 bool ExposureCall::ValidateCall(const FTranscriptEvent& Event) const {
-    if (Event.Data.size() != 3 ||
-        !HasInHand(Event.Player, {GetEventToCall()->Tiles.back()}, Event.Tiles)) {
+    const auto Source = GetEventToCall();
+    if (!Source || Source->Tiles.empty() || Event.Data.size() != 3 ||
+        !IsValidMeldSuit(Event.Data[1]) || Event.Data[2] < 1 || Event.Data[2] > 9 ||
+        !HasInHand(Event.Player, {Source->Tiles.back()}, Event.Tiles)) {
         return false;
     }
     const FTile FirstTile{
         .Suit = static_cast<TileSuit>(Event.Data[1]),
         .Rank = Event.Data[2],
     };
-    if (FirstTile.Suit == TileSuit::Wild) {
+    if (GetExposureType() == ExposureType::Chow &&
+        (!IsNumberedSuit(FirstTile.Suit) || FirstTile.Rank > 7)) {
         return false;
     }
 
@@ -70,7 +73,7 @@ bool ExposureCall::ValidateCall(const FTranscriptEvent& Event) const {
         if (Tile.Suit == TileSuit::Wild || Tile.Rank == -1) {
             // In addition, we need to ensure that the expected tile can be represented by wilds
             It = std::lower_bound(It, mAllTiles.end(), ExpectedTile);
-            if (*It != ExpectedTile || It == mAllTiles.end()) {
+            if (It == mAllTiles.end() || *It != ExpectedTile) {
                 return false;
             }
         }
@@ -104,6 +107,15 @@ FExposure ExposureCall::GetExposure(const FTranscriptEvent& Event) const {
     return Exposure;
 }
 
+void ExposureCall::AdvanceTurn(int32 Player) {
+    if (GetExposureType() == ExposureType::OpenKong) {
+        SetNextPick(Player, 1, true);
+    } else {
+        Parent.NextPickPlayer = -1;
+        Parent.NextDiscardPlayer = Player;
+    }
+}
+
 void ExposureCall::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
     const auto LastEvent = GetEventToCall();
     const auto CalledTile = LastEvent->Tiles.back();
@@ -120,10 +132,8 @@ void ExposureCall::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
             EraseSingle(Hand.PureHand, Tile);
         }
     }
+    AdvanceTurn(Event.Player);
     ApplyEvent(Game, std::move(Event));
-
-    Parent.NextPickPlayer = -1;
-    Parent.NextDiscardPlayer = Event.Player;
 }
 
 void ExposureCall::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
@@ -145,8 +155,7 @@ void ExposureCall::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
         Parent.RemoveTileFromUnknownPureHand(SelfPlayerIdx, Event.Player, Tile);
     }
 
-    Parent.NextPickPlayer = -1;
-    Parent.NextDiscardPlayer = Event.Player;
+    AdvanceTurn(Event.Player);
 }
 
 AllowedEvents ToAllowedEvents(CallType Type, int32 Player, std::vector<AllowedCall> AllowedCalls,

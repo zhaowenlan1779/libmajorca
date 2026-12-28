@@ -75,7 +75,7 @@ bool ConcealedKong::ValidateCall(const FTranscriptEvent& Event) const {
         return false;
     }
 
-    if (Event.Data.size() != 3 || Event.Tiles.size() != 4 ||
+    if (Event.Data.size() != 3 || Event.Tiles.size() != 4 || !IsValidMeldSuit(Event.Data[1]) ||
         !HasInHand(Event.Player, {}, Event.Tiles)) {
         return false;
     }
@@ -83,9 +83,6 @@ bool ConcealedKong::ValidateCall(const FTranscriptEvent& Event) const {
         .Suit = static_cast<TileSuit>(Event.Data[1]),
         .Rank = Event.Data[2],
     };
-    if (FirstTile.Suit == TileSuit::Wild) {
-        return false;
-    }
 
     const auto& mAllTiles = Parent.AllTiles();
     const bool CanUseWild = std::binary_search(mAllTiles.begin(), mAllTiles.end(), FirstTile);

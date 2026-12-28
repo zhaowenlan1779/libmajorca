@@ -10,6 +10,11 @@
 #include <vector>
 #include "Core/Common.h"
 
+template <typename Enum>
+constexpr bool IsValidEnumValue(int32 Value) {
+    return Value >= 0 && Value < static_cast<int32>(Enum::Count);
+}
+
 enum class TileSuit : uint8 {
     Characters,
     Bamboos,
@@ -17,10 +22,19 @@ enum class TileSuit : uint8 {
     Symbols,
     Flower,
     Wild,
+    Count,
 };
 
 constexpr bool IsSuitValid(TileSuit Suit) {
-    return static_cast<uint8>(Suit) <= static_cast<uint8>(TileSuit::Wild);
+    return IsValidEnumValue<TileSuit>(static_cast<int32>(Suit));
+}
+
+constexpr bool IsValidMeldSuit(int32 Value) {
+    return IsValidEnumValue<TileSuit>(Value) && static_cast<TileSuit>(Value) != TileSuit::Wild;
+}
+
+constexpr bool IsNumberedSuit(TileSuit Suit) {
+    return Suit == TileSuit::Characters || Suit == TileSuit::Bamboos || Suit == TileSuit::Dots;
 }
 
 enum class TileType : uint8 {
@@ -111,9 +125,7 @@ constexpr bool CanRepresent(const FTile& RealTile, const FTile& TargetTile) {
     if (RealTile.Rank == TargetTile.Rank) {
         return true;
     }
-    if (RealTile.Rank == -1 &&
-        (TargetTile.Suit == TileSuit::Characters || TargetTile.Suit == TileSuit::Bamboos ||
-         TargetTile.Suit == TileSuit::Dots)) {
+    if (RealTile.Rank == -1 && IsNumberedSuit(TargetTile.Suit)) {
         return true;
     }
     return false;
@@ -172,6 +184,7 @@ enum class TileOrientation : uint8 {
     Concealed,
     SidewaysConcealed,
     Taken,
+    Count,
 };
 
 constexpr bool IsSideways(TileOrientation Orientation) {
@@ -185,7 +198,7 @@ constexpr bool IsConcealed(TileOrientation Orientation) {
 }
 
 constexpr bool IsValid(TileOrientation Orientation) {
-    return static_cast<uint8>(Orientation) <= static_cast<uint8>(TileOrientation::Taken);
+    return IsValidEnumValue<TileOrientation>(static_cast<int32>(Orientation));
 }
 
 struct FDiscards {
@@ -264,6 +277,7 @@ enum class CallType : uint8 {
     Flower,
     JokerExchange,
     DeadHand,
+    Count,
 };
 
 enum class GameEndReason : uint8 {
@@ -304,6 +318,7 @@ enum class TranscriptEventType : uint8 {
     // Event only (not on transcript)
     RevealUraDora,
     RevealWinSnapshot,
+    MatchEnd,
 };
 
 struct FTranscriptEvent {
@@ -313,6 +328,9 @@ struct FTranscriptEvent {
     std::vector<int32> Data;
     std::vector<int32> ScoreChanges;
     bool bIsLastPickedTile = false;
+    // Index in the filtered transcript of the pick, discard or kong that triggered a win.
+    int32 WinSourceIndex = -1;
+    bool bDisqualifiesPlayer = false;
 
     bool operator==(const FTranscriptEvent& other) const;
 };

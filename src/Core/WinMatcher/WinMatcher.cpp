@@ -36,7 +36,7 @@ const FGameInfo& WinMatcher::GameInfo() const {
 
 std::span<const FTranscriptEvent> WinMatcher::Transcript() const {
     const auto& mTranscript = Parent.Transcript;
-    return {mTranscript.begin(), mTranscript.begin() + GetLastEventIndex() + 1};
+    return std::span{mTranscript}.first(GetLastEventIndex() + 1);
 }
 
 bool WinMatcher::IsHandConcealed(int32 Player) const {
@@ -62,7 +62,7 @@ bool WinMatcher::IsCombinationConcealed(const Combination& Combination) const {
 }
 
 int32 WinMatcher::GetNumRemainingTiles() const {
-    return Parent.GetNumRemainingTiles();
+    return GameInfo().GetNumRemainingTiles();
 }
 
 std::vector<FTile> WinMatcher::GetWaitingTilesInForm(const FHand& Hand) const {
@@ -94,7 +94,17 @@ std::vector<FTile> WinMatcher::GetWaitingTilesInForm(const FHand& Hand) const {
 
 int32 WinMatcher::GetLastEventIndex() const {
     const auto& mTranscript = Parent.Transcript;
-    int32 Idx = WinSnapshot ? WinSnapshot->second - 1 : mTranscript.size() - 1;
+    const auto End = WinSnapshot ? WinSnapshot->second : mTranscript.size();
+    if (End > mTranscript.size()) {
+        return -1;
+    }
+    if (End < mTranscript.size() && mTranscript[End].Type == TranscriptEventType::Win) {
+        const auto Source = mTranscript[End].WinSourceIndex;
+        if (Source >= 0 && static_cast<std::size_t>(Source) < End) {
+            return Source;
+        }
+    }
+    int32 Idx = static_cast<int32>(End) - 1;
     while (Idx >= 0 && mTranscript[Idx].Type == TranscriptEventType::Call &&
            (mTranscript[Idx].Data[0] == static_cast<int32>(CallType::Ron) ||
             mTranscript[Idx].Data[0] == static_cast<int32>(CallType::Tsumo))) {
@@ -116,7 +126,15 @@ std::optional<WinningCombination> WinMatcher::ScoreWin(
     SCOPE_EXIT({ WinSnapshot = nullptr; });
 
     auto Hand = GameInfo().PlayerStates[Player].Hand;
-    const auto Tile = Transcript().back().Tiles.back();
+    const auto Events = Transcript();
+    if (Events.empty() || Events.back().Tiles.empty()) {
+        return {};
+    }
+    auto Tile = Events.back().Tiles.back();
+    if (IsTsumo() && Tile.Rank == 0 && !Hand.PureHand.empty()) {
+        // Opponents see a masked pick. The reveal preserves draw order.
+        Tile = Hand.PureHand.back();
+    }
     if (!IsTsumo()) {
         Hand.PureHand.emplace_back(Tile);
     }

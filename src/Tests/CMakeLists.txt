@@ -7,6 +7,7 @@ add_executable(tests
     Calls/Ron_tests.cpp
     Calls/SemiOpenKong_tests.cpp
     Calls/Tsumo_tests.cpp
+    CoreRegression_tests.cpp
     MahjongRule_tests.cpp
     RiichiWinMatcher_tests.cpp
     SearchCombination_tests.cpp

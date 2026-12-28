@@ -124,7 +124,7 @@ void ApplyWilds(const CombinationState& PrevState, const FHand& Hand, TileSuit S
         }
     }
     // Do not allow ranked wilds for symbols
-    if (Suit != TileSuit::Characters && Suit != TileSuit::Bamboos && Suit != TileSuit::Dots) {
+    if (!IsNumberedSuit(Suit)) {
         RankedWildsStart = -1;
     }
 
@@ -228,8 +228,7 @@ void FindChow(std::vector<CombinationState>& Out, int32 StartIndex,
               const CombinationState& PrevState, const FHand& Hand, CombinationType Type,
               int32 NumTiles = 3) {
     const auto Suit = Hand.PureHand[StartIndex].Suit;
-    if (Suit == TileSuit::Symbols || Suit == TileSuit::Flower) {
-        // No Chows allowed on symbols or flowers
+    if (!IsNumberedSuit(Suit)) {
         return;
     }
     auto State = PrevState;
@@ -421,7 +420,7 @@ std::vector<CombinationState> FindSuccessorStates(
         }
     }
 
-    if (!DisallowIdenticalPairs) {
+    if (!DisallowIdenticalPairs && LimitNumSameTiles == -1) {
         return Out;
     }
 
@@ -447,7 +446,7 @@ std::vector<CombinationState> FindSuccessorStates(
                     .Suit = Combination.Tiles[0].Suit,
                     .Rank = Combination.Tiles[0].Rank,
                 };
-                if (ExistingPairs.count(Tile)) {
+                if (DisallowIdenticalPairs && ExistingPairs.count(Tile)) {
                     HasDuplicatePairs = true;
                 }
                 ExistingPairs.emplace(Tile);
@@ -493,8 +492,10 @@ bool ReassignMultiple(const CombinationState& PrevState, const FTile& Tile, cons
             State.PureHandMask |= 1 << i;
         }
         auto& OriginalTiles = State.Combinations.back().OriginalTiles;
-        OriginalTiles.insert(OriginalTiles.end(), Hand.PureHand.begin() + StartIndex,
-                             Hand.PureHand.begin() + StartIndex + NumRealTiles);
+        if (NumRealTiles > 0) {
+            const auto Begin = Hand.PureHand.begin() + StartIndex;
+            OriginalTiles.insert(OriginalTiles.end(), Begin, Begin + NumRealTiles);
+        }
         const int32 NumWilds = NumTiles - NumRealTiles;
         if (NumWilds == 0) {
             ShouldStop = AndThen(State);
@@ -720,6 +721,9 @@ std::vector<CombinationSearchResult> SearchCombinations(
         Queue.pop();
         if (State.PureHandMask == (uint32{1} << Hand.PureHand.size()) - 1 &&
             State.ExposureMask == (uint32{1} << Hand.Exposures.size()) - 1) {
+            if (State.CombinationMask != (uint32{1} << Pattern.size()) - 1) {
+                continue;
+            }
             if (EarlyReturn) {
                 return {{
                     .Combinations = std::move(State.Combinations),
@@ -831,8 +835,7 @@ std::vector<AllowedCall> FindCallsMultiple(const FHand& Hand, const FTile& TileT
 std::vector<AllowedCall> FindCallsChow(const FHand& Hand, const FTile& TileToCall,
                                        const FTile& OriginalTile, std::size_t NumTiles = 3) {
     const auto Suit = TileToCall.Suit;
-    if (Suit == TileSuit::Symbols || Suit == TileSuit::Flower) {
-        // No Chows allowed on symbols or flowers
+    if (!IsNumberedSuit(Suit)) {
         return {};
     }
 

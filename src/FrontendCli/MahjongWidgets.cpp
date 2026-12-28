@@ -1205,6 +1205,7 @@ void WinDialog::UpdateNoGame(const FGameInfo& GameInfo, const FTranscriptEvent& 
         {GameEndReason::FourRiichi, "Four Riichi"},
         {GameEndReason::MultiRon, "Multiple Ron"},
         {GameEndReason::WallGame, "Wall Game"},
+        {GameEndReason::Chonbo, "Chonbo"},
     };
     assert(NoGameEvent.Type == TranscriptEventType::GameEnd);
 

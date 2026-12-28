@@ -97,7 +97,7 @@ bool Flower::ValidateCall(const FTranscriptEvent& Event) const {
     }
 
     if (Event.Data.size() != 3 || Event.Tiles.size() != 1 ||
-        !HasInHand(Event.Player, {}, Event.Tiles)) {
+        !IsValidEnumValue<TileSuit>(Event.Data[1]) || !HasInHand(Event.Player, {}, Event.Tiles)) {
         return false;
     }
 

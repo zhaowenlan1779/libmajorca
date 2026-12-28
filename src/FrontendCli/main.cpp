@@ -171,7 +171,7 @@ int main() {
     // App.AddDialog(Game.TileSelector);
     ServerSystem.Backend->StartMatch();
 
-    while (true) {
+    while (!Player.HasMatchEnded()) {
         App.Refresh();
         App.ProcessEvents();
         while (!PendingEvents.empty()) {

@@ -48,8 +48,8 @@ bool Ron::CheckCall(int32 Player, const FHand& SortedHand) const {
 }
 
 bool Ron::ValidateCall(const FTranscriptEvent& Event) const {
-    // So long as it passes the Check, nothing can be wrong here (no parameter required for vanilla)
-    return true;
+    return Event.Data.size() == 1 && Event.Data.front() == static_cast<int32>(CallType::Ron) &&
+           Event.Tiles.empty();
 }
 
 void Ron::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {

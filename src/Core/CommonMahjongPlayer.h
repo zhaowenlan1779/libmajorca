@@ -21,6 +21,10 @@ public:
 
     virtual void UpdateAllowedCalls();
 
+    bool HasMatchEnded() const {
+        return State == GameState::MatchEnd;
+    }
+
 protected:
     virtual int32 GetPickNumTiles() const {
         return 1;
@@ -52,6 +56,7 @@ protected:
         Playing,
         WallGameDeclarations,
         GameEnd,
+        MatchEnd,
     };
     GameState State = GameState::InitialDeal;
 

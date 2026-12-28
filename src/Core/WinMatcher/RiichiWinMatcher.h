@@ -187,7 +187,8 @@ private:
                                              const FTile& TargetTile) const override;
 
     // Huri-ten related
-    bool IsHuriTenByDiscard(int32 Player, const std::vector<FTile>& WaitingTiles) const;
+    bool IsHuriTenByDiscard(int32 Player, const std::vector<FTile>& WaitingTiles,
+                            std::span<const FTile> Discards = {}) const;
     bool HasRonOpportunitySince(int32 Player, const std::vector<FTile>& WaitingTiles,
                                 int32 Idx) const;
     bool IsHuriTenByRecentRound(int32 Player, const std::vector<FTile>& WaitingTiles) const;
@@ -195,6 +196,7 @@ private:
 
     bool IsRonAllowed(int32 Player, int32 Idx) const;
     virtual bool IsRonAllowed(int32 Player) const override;
+    bool IsTsumoAllowed(int32 Player) const override;
     bool HasPureFourteenCardinalsWait(const FHand& SortedHand,
                                       const std::vector<FTile>& WaitingTiles) const;
     bool IsHuriTen(int32 Player, bool bIsTsumo, const FTile& LastTile) const;
@@ -203,6 +205,10 @@ private:
 
     virtual bool CheckHuriTenForRiichi(int32 Player, const FHand& SortedHand,
                                        const std::vector<FTile>& WaitingTiles) const override;
+
+    bool CanDeclareRiichi(int32 Player, const FHand& SortedHand,
+                          const std::vector<FTile>& WaitingTiles,
+                          std::span<const FTile> Discards) const override;
 
     bool IsTileExhausted(const FTile& Tile, int32 Player) const;
     virtual bool IsTenPaiAtWallGame(int32 Player) const override;

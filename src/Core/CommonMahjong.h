@@ -40,11 +40,12 @@ protected:
 
     virtual bool HandleDiscard(int32 Player, FTranscriptEvent Event);
     virtual bool HandleCall(int32 Player, FTranscriptEvent Event);
-    virtual void HandlePass(int32 Player);
+    virtual bool HandlePass(int32 Player);
 
     struct AllowedCalls {
         std::vector<std::pair<int32, CallType>> Calls;
         bool bAllowSimultaneous = false;
+        std::vector<FTranscriptEvent> Responses;
     };
     virtual std::vector<AllowedCalls> GetAllowedCalls() const;
     virtual bool ValidateCall(const FTranscriptEvent& Event) const;
@@ -77,7 +78,6 @@ protected:
     GameState State = GameState::Charleston;
 
     std::vector<AllowedCalls> PendingCalls;
-    std::vector<std::vector<FTranscriptEvent>> PendingCallEvents;
 
     std::optional<FTranscriptEvent> PendingDelayedCall;
     bool bPendingDelayedCallCancelIfRon = false;

@@ -21,6 +21,7 @@ public:
     virtual void OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) override;
 
 private:
+    void AdvanceTurn(int32 Player);
     FExposure GetExposure(const FTranscriptEvent& Event) const;
 
     bool bAllowCallOnLastTile = false;

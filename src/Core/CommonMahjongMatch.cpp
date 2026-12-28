@@ -165,25 +165,29 @@ void CommonMahjongMatch::OnGameEnd(FTranscriptEvent Event) {
     RepeatType = Repeat;
 }
 
-void CommonMahjongMatch::EndMatch() {}
+void CommonMahjongMatch::EndMatch() {
+    bMatchEnded = true;
+    for (int32 Player = 0; Player < static_cast<int32>(Options.NumPlayers); ++Player) {
+        System.Server->SendEvent(Player, {.Type = TranscriptEventType::MatchEnd});
+    }
+}
 
 void CommonMahjongMatch::ProcessGameEnd(OyaRepeat Repeat) {
     bWaitingForGameEndOk = false;
     GameEndOkPlayers.clear();
 
     const auto MatchEnd = ShouldMatchEnd();
-    if (MatchEnd == MatchEnd::Always ||
-        (MatchEnd == MatchEnd::IfNoRepeat &&
-         (Repeat == OyaRepeat::Never || Repeat == OyaRepeat::Never_IncrementRepeat))) {
-        // Do something?
-        EndMatch();
-        return;
-    }
-
     MatchTranscript.emplace_back(FGameTranscript{
         .CommonData = Game->GameInfo.CommonData,
         .Transcript = std::move(Game->Transcript),
+        .FullTranscript = std::move(Game->FullTranscript),
     });
+    if (MatchEnd == MatchEnd::Always ||
+        (MatchEnd == MatchEnd::IfNoRepeat &&
+         (Repeat == OyaRepeat::Never || Repeat == OyaRepeat::Never_IncrementRepeat))) {
+        EndMatch();
+        return;
+    }
 
     FGameInfo GameInfo{
         .CommonData = std::move(Game->GameInfo.CommonData),
@@ -218,13 +222,12 @@ void CommonMahjongMatch::StartMatch() {
     std::vector<int32> PlayerSeats(Options.NumPlayers);
     std::iota(PlayerSeats.begin(), PlayerSeats.end(), 0);
 
-    std::uniform_int_distribution<std::size_t> Dist(0, PlayerSeats.size() - 1);
-    for (std::size_t i = 0; i < PlayerSeats.size(); ++i) {
-        std::size_t j = Dist(Gen);
-        if (i != j) {
-            std::swap(PlayerSeats[i], PlayerSeats[j]);
-        }
-    }
+    bMatchEnded = false;
+    bWaitingForGameEndOk = false;
+    GameEndOkPlayers.clear();
+    MatchTranscript.clear();
+    Gen.seed(Options.Seed ? *Options.Seed : std::random_device{}());
+    std::shuffle(PlayerSeats.begin(), PlayerSeats.end(), Gen);
 
     SPDLOG_INFO("Starting match, player seats={}", fmt::join(PlayerSeats, ", "));
 
@@ -248,14 +251,14 @@ void CommonMahjongMatch::StartMatch() {
 void CommonMahjongMatch::RotatePlayerSeats(std::vector<int32>& Seats) const {
     if (Options.SeatChange == CommonMahjongOptions::GameSeatChange::Rotation) {
         for (auto& Seat : Seats) {
-            Seat = (Seat + 1) % Seats.size();
+            Seat = (Seat + Seats.size() - 1) % Seats.size();
         }
         return;
     }
 
     const auto& LastTranscript = MatchTranscript.back().Transcript;
     int32 FirstWinner = -1;
-    for (const auto& Event : Game->Transcript) {
+    for (const auto& Event : LastTranscript) {
         if (Event.Type == TranscriptEventType::Win) {
             FirstWinner = Event.Player;
             break;
@@ -273,7 +276,8 @@ void CommonMahjongMatch::RotatePlayerSeats(std::vector<int32>& Seats) const {
 }
 
 bool CommonMahjongMatch::ProcessInput(int32 Player, FTranscriptEvent Event) {
-    if (Event.Player != Player) {
+    if (!Game || bMatchEnded || Event.Player != Player || Player < 0 ||
+        static_cast<std::size_t>(Player) >= Game->GameInfo.PlayerStates.size()) {
         return false;
     }
 
@@ -288,7 +292,8 @@ bool CommonMahjongMatch::ProcessInput(int32 Player, FTranscriptEvent Event) {
 }
 
 bool CommonMahjongMatch::HandleGameEndOk(const FTranscriptEvent& Event) {
-    if (GameEndOkPlayers.count(Event.Player)) {
+    if (GameEndOkPlayers.count(Event.Player) || !Event.Tiles.empty() || Event.Data.size() > 1 ||
+        (!Event.Data.empty() && Event.Data[0] != 0 && Event.Data[0] != 1)) {
         return false;
     }
 

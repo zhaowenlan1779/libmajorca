@@ -19,12 +19,17 @@ CommonMahjongPlayer::~CommonMahjongPlayer() = default;
 void CommonMahjongPlayer::ProcessEvent(FTranscriptEvent Event) {
     SPDLOG_INFO("Player {} processing event type={}", System.SelfPlayerIdx,
                 static_cast<int32>(Event.Type));
-    if (Event.Type == TranscriptEventType::GameStart) {
-        HandleGameStart(Event);
-    }
 
     switch (Event.Type) {
+    case TranscriptEventType::MatchEnd: {
+        State = GameState::MatchEnd;
+        CurrentAllowedCalls.clear();
+        System.Frontend->ProcessCommand(MahjongFrontend::Command::CancelReady);
+        System.Frontend->ProcessEvent(Event);
+        return;
+    }
     case TranscriptEventType::GameStart: {
+        HandleGameStart(Event);
         break;
     }
     case TranscriptEventType::Pick: {
@@ -78,11 +83,15 @@ void CommonMahjongPlayer::ProcessEvent(FTranscriptEvent Event) {
     }
     }
 
+    if (!ShouldEventBeInFullTranscript(Event)) {
+        System.Frontend->ProcessEvent(Event);
+        return;
+    }
     RecordEventAndScore(std::move(Event));
     System.Frontend->ProcessEvent(FullTranscript.back());
 
     if (State == GameState::InitialDeal) {
-        if (NextDiscardPlayer != -1 && GetNextPlayer(NextDiscardPlayer) == GetStartingPlayer()) {
+        if (NextDiscardPlayer == GetStartingPlayer()) {
             State = GameState::Charleston;
             OnCharlestonEnd();
         }
@@ -95,10 +104,27 @@ void CommonMahjongPlayer::ProcessEvent(FTranscriptEvent Event) {
         return;
     }
     if (State == GameState::GameEnd) {
+        MatchTranscript.emplace_back(FGameTranscript{
+            .CommonData = GameInfo.CommonData,
+            .Transcript = Transcript,
+            .FullTranscript = FullTranscript,
+        });
         System.Frontend->ProcessCommand(MahjongFrontend::Command::ReadyForGameEnd);
         return;
     }
 
+    const auto& Last = FullTranscript.back();
+    if (Last.Type == TranscriptEventType::RevealDora) {
+        return; // No change in turn ownership or available actions.
+    }
+    if (Last.Type == TranscriptEventType::Win || Last.Type == TranscriptEventType::Chonbo ||
+        (Last.Type == TranscriptEventType::Call &&
+         (Last.Data[0] == static_cast<int32>(CallType::Ron) ||
+          Last.Data[0] == static_cast<int32>(CallType::Tsumo)))) {
+        CurrentAllowedCalls.clear();
+        System.Frontend->ProcessCommand(MahjongFrontend::Command::CancelReady);
+        return;
+    }
     UpdateAllowedCalls();
     if (NextDiscardPlayer == System.SelfPlayerIdx) {
         System.Frontend->ProcessCommand(MahjongFrontend::Command::ReadyForDiscard);
@@ -115,6 +141,7 @@ void CommonMahjongPlayer::OnCharlestonEnd() {
     NextDiscardPlayer = GetStartingPlayer();
     NextPickPlayer = -1;
 
+    UpdateAllowedCalls();
     if (NextDiscardPlayer == System.SelfPlayerIdx) {
         System.Frontend->ProcessCommand(MahjongFrontend::Command::ReadyForDiscard);
     }
@@ -131,7 +158,7 @@ void CommonMahjongPlayer::HandleGameStart(const FTranscriptEvent& Event) {
     GameInfo.CommonData.SetIndex = Event.Data[0];
     GameInfo.CommonData.GameIndex = Event.Data[1];
     GameInfo.CommonData.GameRepeatIndex = Event.Data[2];
-    ++GameInfo.CommonData.TotalGameIndex;
+    GameInfo.CommonData.TotalGameIndex = static_cast<int32>(MatchTranscript.size()) + 1;
 
     GameInfo.CommonData.PlayerSeats.assign(Event.Data.begin() + 3, Event.Data.end());
 
@@ -140,20 +167,20 @@ void CommonMahjongPlayer::HandleGameStart(const FTranscriptEvent& Event) {
     FullTranscript.clear();
     WinSnapshot.clear();
     NextDiscardPlayer = -1;
-    NextPickPlayer = GetStartingPlayer();
+    NextPickPlayer = GetNextPlayer(GetStartingPlayer());
     bNextPickFromBack = false;
     CurrentAllowedCalls.clear();
     bHasPendingDelayedCall = false;
 }
 
 void CommonMahjongPlayer::HandleDiscard(const FTranscriptEvent& Event) {
-    for (const auto& Tile : Event.Tiles) {
-        RemoveTileFromUnknownPureHand(System.SelfPlayerIdx, Event.Player, Tile);
-    }
-
     std::vector<TileOrientation> TileOrientations(Event.Data.size());
     std::transform(Event.Data.begin(), Event.Data.end(), TileOrientations.begin(),
                    [](int32 Value) { return static_cast<TileOrientation>(Value); });
+
+    for (const auto& Tile : Event.Tiles) {
+        RemoveTileFromUnknownPureHand(System.SelfPlayerIdx, Event.Player, Tile);
+    }
 
     auto& Tiles = GameInfo.PlayerStates[Event.Player].Discards.Tiles;
     Tiles.insert(Tiles.end(), Event.Tiles.begin(), Event.Tiles.end());
@@ -161,9 +188,7 @@ void CommonMahjongPlayer::HandleDiscard(const FTranscriptEvent& Event) {
     auto& OutOrientations = GameInfo.PlayerStates[Event.Player].Discards.TileOrientations;
     OutOrientations.insert(OutOrientations.end(), TileOrientations.begin(), TileOrientations.end());
 
-    const auto Penal =
-        ValidateDiscards(Event.Player, Event.Tiles, TileOrientations, Event.bIsLastPickedTile);
-    if (Penal == Penalty{PenaltyType::ImmediateDisqualification}) {
+    if (Event.bDisqualifiesPlayer) {
         GameInfo.PlayerStates[Event.Player].bDisqualified = true;
     }
 
@@ -257,15 +282,7 @@ bool CommonMahjongPlayer::NeedWallGameDeclaration() const {
 void CommonMahjongPlayer::HandleGameEnd(const FTranscriptEvent& Event) {
     // For simplicity of handling in frontend, a snapshot is added for game end
     WinSnapshot.emplace_back(GameInfo, Transcript.size());
-    MatchTranscript.emplace_back(FGameTranscript{
-        .CommonData = GameInfo.CommonData,
-        .Transcript = Transcript,
-        .FullTranscript = FullTranscript,
-    });
     State = GameState::GameEnd;
-    // if (GameInfo.CommonData.PlayerSeats[System.SelfPlayerIdx] == 0 && Event.Data[1] != 0) {
-
-    // }
 }
 
 void CommonMahjongPlayer::HandleRevealDora(const FTranscriptEvent& Event) {

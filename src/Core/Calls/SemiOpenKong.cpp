@@ -128,8 +128,10 @@ void SemiOpenKong::ExecuteCall(CommonMahjong& Game, FTranscriptEvent Event) {
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
     Event.bIsLastPickedTile = std::find(LastPickedTiles.begin(), LastPickedTiles.end(),
                                         Event.Tiles[0]) != LastPickedTiles.end();
-    ApplyEvent(Game, std::move(Event));
+    // Until the upgrade commits, offer ron in seat order after the declarer.
+    Parent.NextPickPlayer = Parent.GetNextPlayer(Event.Player);
     Parent.NextDiscardPlayer = -1;
+    ApplyEvent(Game, std::move(Event));
 }
 
 void SemiOpenKong::ExecuteCallSecondPhase(CommonMahjong& Game, FTranscriptEvent Event) {
@@ -167,6 +169,7 @@ void SemiOpenKong::ExecuteCallSecondPhase(CommonMahjong& Game, FTranscriptEvent 
 
 void SemiOpenKong::OnEvent(int32 SelfPlayerIdx, const FTranscriptEvent& Event) {
     Parent.RemoveTileFromUnknownPureHand(SelfPlayerIdx, Event.Player, Event.Tiles[0]);
+    Parent.NextPickPlayer = Parent.GetNextPlayer(Event.Player);
     Parent.NextDiscardPlayer = -1;
 }
 

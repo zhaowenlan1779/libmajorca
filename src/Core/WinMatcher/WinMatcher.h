@@ -51,12 +51,17 @@ public:
 
     virtual std::vector<int32> GetChonboScoreChanges(int32 Player) const = 0;
 
-    // Returns true if Riichi is allowed, false otherwise. Should only check for huriten
-    // if huriten riichi is to be prohibited, and then should only return true if the player
-    // is actually in huriten.
+    // True when the player's previous discards permit riichi.
     virtual bool CheckHuriTenForRiichi(int32 Player, const FHand& SortedHand,
                                        const std::vector<FTile>& WaitingTiles) const {
         return true;
+    }
+
+    // Evaluate the proposed discard before it is added to the river.
+    virtual bool CanDeclareRiichi(int32 Player, const FHand& SortedHand,
+                                  const std::vector<FTile>& WaitingTiles,
+                                  std::span<const FTile> Discards) const {
+        return CheckHuriTenForRiichi(Player, SortedHand, WaitingTiles);
     }
 
     virtual bool IsRonAllowed(int32 Player) const = 0;
