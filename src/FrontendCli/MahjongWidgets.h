@@ -98,7 +98,7 @@ public:
                        const CursesRect& DiscardRect);
     virtual ~CallLabel() override;
 
-    void Update(CallType Type);
+    void Update(CallType Type, bool Announced = false, const std::vector<FTile>& Tiles = {});
 };
 
 struct CenterSquareOptions {
@@ -213,7 +213,13 @@ private:
     bool bLastDiscardWasPicked = false;
 
     static constexpr std::chrono::duration CallDisplayDuration = std::chrono::seconds{2};
-    std::vector<std::pair<CallType, std::chrono::system_clock::time_point>> PlayerLastCalls;
+    struct DisplayedCall {
+        CallType Type = CallType::None;
+        std::chrono::system_clock::time_point Time;
+        bool Announced = false;
+        std::vector<FTile> Tiles;
+    };
+    std::vector<DisplayedCall> PlayerLastCalls;
 
     friend class EventSelectionManager;
     friend class WinDialog;

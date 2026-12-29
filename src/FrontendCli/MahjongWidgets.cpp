@@ -706,8 +706,9 @@ void HandWindow::Update(const FHand& Hand, bool bWasLastPick,
 }
 
 static CursesRect GetCallLabelRect(const CursesRect& HandRect, const CursesRect& DiscardRect,
-                                   int32 DisplayPosition, int Width = 6) {
-
+                                   int32 DisplayPosition) {
+    const bool Side = DisplayPosition == 1 || DisplayPosition == 3;
+    const int Width = Side ? 6 : 20;
     int Y = 0;
     if (DisplayPosition == 1 || DisplayPosition == 3) {
         Y = LINES / 2;
@@ -727,7 +728,7 @@ static CursesRect GetCallLabelRect(const CursesRect& HandRect, const CursesRect&
     }
 
     return {
-        .height = 1,
+        .height = Side ? 3 : 1,
         .width = Width,
         .y = Y,
         .x = X - Width / 2,
@@ -740,12 +741,7 @@ CallLabel::CallLabel(int32 SelfDisplayPosition, const CursesRect& HandRect,
 
 CallLabel::~CallLabel() = default;
 
-void CallLabel::Update(CallType Type) {
-    werase(Window);
-    if (Type == CallType::None) {
-        return;
-    }
-
+static std::string_view CallShortName(CallType Type) {
     static const std::map<CallType, std::string_view> CallShortNames{{
         {CallType::Chow, "Chow"},
         {CallType::Pung, "Pung"},
@@ -762,11 +758,31 @@ void CallLabel::Update(CallType Type) {
         {CallType::DeclareNoGame, "NoGame"},
         {CallType::DeadHand, "Dead"},
     }};
-    assert(CallShortNames.count(Type));
+    return CallShortNames.at(Type);
+}
 
-    const auto Name = CallShortNames.at(Type);
-    const int X = (Dimensions.width - Name.size()) / 2;
-    mvwaddnstr(Window, 0, X, Name.data(), Name.size());
+void CallLabel::Update(CallType Type, bool Announced, const std::vector<FTile>& Tiles) {
+    werase(Window);
+    if (Type == CallType::None)
+        return;
+    const auto Name = CallShortName(Type);
+    std::vector<chtype> Text(Name.begin(), Name.end());
+    if (Announced)
+        Text.push_back('?');
+    const auto Proposed = GetPrettyString(Tiles, {});
+    if (Dimensions.height == 1 && !Proposed.empty()) {
+        Text.push_back(' ');
+        Text.insert(Text.end(), Proposed.begin(), Proposed.end());
+    }
+    const int Width = Dimensions.width;
+    const int Size = std::min(Width, static_cast<int>(Text.size()));
+    mvwaddchnstr(Window, 0, (Width - Size) / 2, Text.data(), Size);
+    for (int Row = 1; Row < Dimensions.height; ++Row) {
+        const int Offset = (Row - 1) * Width;
+        const int Count = std::min(Width, static_cast<int>(Proposed.size()) - Offset);
+        if (Count > 0)
+            mvwaddchnstr(Window, Row, (Width - Count) / 2, Proposed.data() + Offset, Count);
+    }
 }
 
 static CursesRect ComputeCenterRect(const CursesRect& ParentRect, int Height, int Width) {
@@ -985,6 +1001,8 @@ static void DrawScoreBox(WINDOW* Window, int Y, int X, int32 Seat, int32 InitSco
     }
 }
 
+static constexpr std::array SeatNames{"East", "South", "West", "North"};
+
 void WinDialog::UpdateCommon(const FGameInfo& GameInfo, const FTranscriptEvent& ScoreEvent) {
     StartTime = std::chrono::system_clock::now();
     werase(Window);
@@ -1020,9 +1038,36 @@ void WinDialog::UpdateCommon(const FGameInfo& GameInfo, const FTranscriptEvent& 
         DrawScoreBox(Window, Y, X, GameInfo.CommonData.PlayerSeats[i], GameInfo.PlayerPersistentStates[i].Score,
                      ScoreEvent.ScoreChanges.empty() ? 0 : ScoreEvent.ScoreChanges[i]);
     }
+
+    // A Ron dialog can cover the call labels before the next screen refresh.
+    // Show only announcements from the final response window that lost priority.
+    const auto& Log = Parent.GameView.FullTranscript;
+    std::set<int32> Accepted;
+    std::vector<chtype> Notices;
+    for (auto It = Log.rbegin(); It != Log.rend(); ++It) {
+        if (It->Type == TranscriptEventType::Discard || It->Type == TranscriptEventType::Pick ||
+            It->Type == TranscriptEventType::CallFirstPhase)
+            break;
+        if (It->Type == TranscriptEventType::Call)
+            Accepted.insert(It->Player);
+        if (It->Type != TranscriptEventType::CallAnnouncement || Accepted.contains(It->Player))
+            continue;
+        const auto Seat = GameInfo.CommonData.PlayerSeats[It->Player];
+        const auto Label =
+            fmt::format("{}{} {}", Notices.empty() ? "Preempted   " : "   ", SeatNames[Seat],
+                        CallShortName(static_cast<CallType>(It->Data.front())));
+        Notices.insert(Notices.end(), Label.begin(), Label.end());
+        if (!It->Tiles.empty()) {
+            const auto Tiles = GetPrettyString(It->Tiles, {});
+            Notices.push_back(' ');
+            Notices.insert(Notices.end(), Tiles.begin(), Tiles.end());
+        }
+    }
+    if (!Notices.empty())
+        mvwaddchnstr(Window, Dimensions.height - 2, 2, Notices.data(),
+                     std::min(Dimensions.width - 4, static_cast<int>(Notices.size())));
 }
 
-static constexpr std::array SeatNames{"East", "South", "West", "North"};
 static constexpr int WinningHandY = 10;
 static constexpr int PatternsY = WinningHandY + GetHeight(TileOrientation::Normal) + 1;
 
@@ -1408,9 +1453,9 @@ void GameScreen::Update() {
                 Hands[DisplayPosition]->Update(Hand, bWasLastPick);
             }
 
-            const auto& [Call, Time] = PlayerLastCalls[i];
-            if (Time + CallDisplayDuration >= std::chrono::system_clock::now()) {
-                CallLabels[DisplayPosition]->Update(Call);
+            const auto& Call = PlayerLastCalls[i];
+            if (Call.Time + CallDisplayDuration >= std::chrono::system_clock::now()) {
+                CallLabels[DisplayPosition]->Update(Call.Type, Call.Announced, Call.Tiles);
             } else {
                 CallLabels[DisplayPosition]->Update(CallType::None);
             }
@@ -1674,19 +1719,22 @@ void GameScreen::ProcessEvent(const FTranscriptEvent& Event) {
         break;
     }
     case TranscriptEventType::Call:
-    case TranscriptEventType::CallFirstPhase: {
+    case TranscriptEventType::CallFirstPhase:
+    case TranscriptEventType::CallAnnouncement: {
+        const bool Announced = Event.Type == TranscriptEventType::CallAnnouncement;
         PlayerLastCalls[Event.Player] = {
-            static_cast<CallType>(Event.Data[0]),
-            std::chrono::system_clock::now(),
+            .Type = static_cast<CallType>(Event.Data[0]),
+            .Time = std::chrono::system_clock::now(),
+            .Announced = Announced,
+            .Tiles = Announced ? Event.Tiles : std::vector<FTile>{},
         };
         break;
     }
     case TranscriptEventType::GameStart: {
         LastDiscardPlayer = -1;
         bLastDiscardWasPicked = false;
-        for (auto& [Type, Time] : PlayerLastCalls) {
-            Type = CallType::None;
-        }
+        for (auto& Call : PlayerLastCalls)
+            Call = {};
         break;
     }
     default: {

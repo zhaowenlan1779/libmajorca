@@ -251,6 +251,44 @@ TEST_CASE("Bots can pass immediately without consuming a real call", "[AI]") {
     }
 }
 
+TEST_CASE("A call announcement leaves a bot's prepared Ron and the discard intact", "[AI][Calls]") {
+    auto O = MakeOptions(MultiRon::AllowAll);
+    O.CommonOptions.bDisclosePreemptableCallsImmediately = true;
+    Table T(O);
+    T.PrepareTurn();
+    T.Hand(3).PureHand = ParseTilesSpec("23m456s234789p33z");
+    REQUIRE(T.DiscardOne());
+    auto& G = T.Game();
+    MahjongClientSystem Client;
+    Client.SelfPlayerIdx = 3;
+    RiichiMahjongPlayer V(O, Client);
+    V.GameInfo = G.GameInfo;
+    V.Transcript = G.Transcript;
+    V.NextPickPlayer = G.NextPickPlayer;
+    V.UpdateAllowedCalls();
+    Client.Frontend = std::make_unique<Frontend>(V, 3, O);
+    auto& AI = static_cast<Frontend&>(*Client.Frontend);
+    AI.ProcessCommand(MahjongFrontend::Command::ReadyForCall);
+    REQUIRE_FALSE(AI.TakePass());
+    REQUIRE(T.Match.ProcessInput(2, {.Type = Event::Call,
+                                     .Player = 2,
+                                     .Tiles = ParseTilesSpec("111m"),
+                                     .Data = {static_cast<int32>(CallType::Pung), 0, 1}}));
+    const auto Notice = G.FullTranscript.back();
+    REQUIRE(Notice.Type == Event::CallAnnouncement);
+    static_cast<MahjongPlayer&>(V).ProcessEvent(Notice);
+    CHECK(V.FullTranscript.back() == Notice);
+    CHECK(V.Transcript == G.Transcript);
+    CHECK(V.GameInfo.PlayerStates[2].Hand.Exposures.empty());
+    CHECK_FALSE(AI.TakePass());
+    auto Action = AI.TakeAction();
+    REQUIRE(Action);
+    REQUIRE(Action->Data.front() == static_cast<int32>(CallType::Ron));
+    REQUIRE(T.Match.ProcessInput(3, *Action));
+    CHECK(G.WinSnapshot.size() == 1);
+    CHECK(T.Hand(2).Exposures.empty());
+}
+
 TEST_CASE("The AI follows Riichi with a legal sideways tenpai discard", "[AI]") {
     Table T;
     T.PrepareTurn();

@@ -592,6 +592,8 @@ Frontend::Frontend(CommonMahjongPlayer& Player, int Seat, const RiichiMahjongOpt
     : View(Player), Self(Seat), Options(Rules), Strategy(Policy), Parameters(Tuning) {}
 
 void Frontend::ProcessEvent(const FTranscriptEvent& E) {
+    if (E.Type == Event::CallAnnouncement)
+        return; // An opponent's announcement leaves our response window open.
     PreparedCall.reset();
     if (E.Type != Event::RevealDora && E.Type != Event::RevealUraDora &&
         E.Type != Event::RevealWinSnapshot)

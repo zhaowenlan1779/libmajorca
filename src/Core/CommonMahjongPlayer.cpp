@@ -32,7 +32,7 @@ void CommonMahjongPlayer::ProcessEvent(FTranscriptEvent Event) {
     }
     ApplyEvent(Event, TileVisibility{System.SelfPlayerIdx});
     System.Frontend->ProcessEvent(Event);
-    if (!ShouldEventBeInFullTranscript(Event)) {
+    if (Event.Type == TranscriptEventType::CallAnnouncement || !ShouldEventBeInFullTranscript(Event)) {
         return;
     }
 

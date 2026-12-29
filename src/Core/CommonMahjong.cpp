@@ -331,19 +331,25 @@ bool CommonMahjong::HandleCall(int32 Player, FTranscriptEvent Event) {
         return true;
     }
 
+    bool HigherPriority = false;
     for (auto& Group : PendingCalls) {
         if (std::find(Group.Calls.begin(), Group.Calls.end(), std::pair{Player, Type}) ==
             Group.Calls.end()) {
+            // Choosing this call also waives the player's own higher-priority options.
+            HigherPriority |= !Group.Responses.empty() ||
+                              std::any_of(Group.Calls.begin(), Group.Calls.end(),
+                                          [Player](auto Choice) { return Choice.first != Player; });
             continue;
         }
         if (!ValidateCall(Event)) {
             return false;
         }
-        // Record the choice before consuming the player's other options. A queued
-        // response keeps its priority group alive while higher priorities resolve.
-        if (Group.Responses.empty() || Group.bAllowSimultaneous) {
-            Group.Responses.emplace_back(std::move(Event));
+        if (Options.bDisclosePreemptableCallsImmediately &&
+            (HigherPriority || (!Group.bAllowSimultaneous && !Group.Responses.empty()) ||
+             (Type == CallType::Ron && CanPreemptRon(Group, Player)))) {
+            AnnounceCall(Event);
         }
+        Group.Responses.emplace_back(std::move(Event));
         return HandlePass(Player);
     }
     return false;
@@ -352,7 +358,8 @@ bool CommonMahjong::HandleCall(int32 Player, FTranscriptEvent Event) {
 bool CommonMahjong::HandlePass(int32 Player) {
     bool bEligible = false;
     for (auto& Group : PendingCalls) {
-        if (std::erase_if(Group.Calls, [Player](const auto& Call) { return Call.first == Player; })) {
+        if (std::erase_if(Group.Calls,
+                          [Player](const auto& Call) { return Call.first == Player; })) {
             bEligible = true;
         }
     }
@@ -366,15 +373,44 @@ bool CommonMahjong::HandlePass(int32 Player) {
     if (!PendingCalls.empty()) {
         auto& First = PendingCalls.front();
         if (!First.Responses.empty() && (!First.bAllowSimultaneous || First.Calls.empty())) {
+            // The first response wins a non-simultaneous tie. Other groups
+            // can also have responses queued behind this one.
+            const auto Count = First.bAllowSimultaneous ? First.Responses.size() : 1u;
+            if (Options.ShouldDiscloseAfterResolution()) {
+                for (auto& Group : PendingCalls) {
+                    const auto Skip = &Group == &First ? Count : 0;
+                    for (std::size_t i = Skip; i < Group.Responses.size(); ++i)
+                        PreemptedCalls.push_back(std::move(Group.Responses[i]));
+                }
+            }
             auto Responses = std::move(First.Responses);
             PendingCalls.clear();
-            for (auto& Response : Responses) {
-                ExecuteCall(std::move(Response), false);
-            }
+            for (std::size_t i = 0; i < Count; ++i)
+                ExecuteCall(std::move(Responses[i]), false);
+            // ExecuteCall only queues Ron. ProcessPendingWins publishes the accepted
+            // declarations first, then announces all preempted calls together.
+            if (PendingWins.empty())
+                PublishPreemptedCalls();
             ResetPendingCalls();
         }
     }
     return true;
+}
+
+void CommonMahjong::AnnounceCall(const FTranscriptEvent& Call) {
+    // Whitelist the public fields. Even Data beyond the type can reveal a chow.
+    FTranscriptEvent Announcement{.Type = TranscriptEventType::CallAnnouncement,
+                                  .Player = Call.Player,
+                                  .Data = {Call.Data.front()}};
+    if (Options.bDiscloseProposedTiles)
+        Announcement.Tiles = Call.Tiles;
+    PublishEvent(Announcement);
+}
+
+void CommonMahjong::PublishPreemptedCalls() {
+    for (const auto& Call : PreemptedCalls)
+        AnnounceCall(Call);
+    PreemptedCalls.clear();
 }
 
 void CommonMahjong::ResetPendingCalls() {
@@ -521,32 +557,40 @@ void CommonMahjong::PlayerChonbo(int32 Player, ChonboReason Reason) {
         });
 }
 
-void CommonMahjong::ProcessPendingWins() {
-    if (PendingWins.size() > 1) {
-        std::sort(PendingWins.begin(), PendingWins.end(),
-                  [this](const FTranscriptEvent& A, const FTranscriptEvent& B) {
-                      if (A.Player == B.Player) {
-                          return false;
-                      }
-                      if (Parent.Options.WinOrdering ==
-                          CommonMahjongOptions::WinOrdering::OyaFirst) {
-                          return GameInfo.CommonData.PlayerSeats[A.Player] <
-                                 GameInfo.CommonData.PlayerSeats[B.Player];
-                      }
+bool CommonMahjong::WinPrecedes(int32 A, int32 B) const {
+    if (A == B)
+        return false;
+    if (Options.WinOrdering == CommonMahjongOptions::WinOrdering::OyaFirst)
+        return GameInfo.CommonData.PlayerSeats[A] < GameInfo.CommonData.PlayerSeats[B];
 
-                      int32 CurPlayer = NextPickPlayer;
-                      while (true) {
-                          if (CurPlayer == A.Player) {
-                              return Parent.Options.WinOrdering ==
-                                     CommonMahjongOptions::WinOrdering::NextSeatFirst;
-                          } else if (CurPlayer == B.Player) {
-                              return Parent.Options.WinOrdering ==
-                                     CommonMahjongOptions::WinOrdering::LastSeatFirst;
-                          }
-                          CurPlayer = GetNextPlayer(CurPlayer);
-                      }
-                  });
-    }
+    int32 Player = NextPickPlayer;
+    while (Player != A && Player != B)
+        Player = GetNextPlayer(Player);
+    return Options.WinOrdering == CommonMahjongOptions::WinOrdering::NextSeatFirst ? Player == A
+                                                                                   : Player == B;
+}
+
+bool CommonMahjong::CanPreemptRon(const AllowedCalls& Group, int32 Player) const {
+    // Both outstanding and submitted claims can take precedence, irrespective
+    // of the order in which the players answer.
+    const auto Total = Group.Calls.size() + Group.Responses.size();
+    if (Total < 2)
+        return false;
+    int32 Earlier = 0;
+    for (const auto& [Other, Type] : Group.Calls)
+        Earlier += WinPrecedes(Other, Player);
+    for (const auto& Response : Group.Responses)
+        Earlier += WinPrecedes(Response.Player, Player);
+
+    using MultiRon = CommonMahjongOptions::MultiRonOption;
+    return Earlier >= Options.MaxNumProcessedValidWinners ||
+           (Earlier > 0 && (Options.DoubleRon == MultiRon::AllowOne ||
+                            (Total >= 3 && Options.TripleRon == MultiRon::AllowOne)));
+}
+
+void CommonMahjong::ProcessPendingWins() {
+    std::sort(PendingWins.begin(), PendingWins.end(),
+              [this](const auto& A, const auto& B) { return WinPrecedes(A.Player, B.Player); });
 
     // All declarations in this batch refer to the same tile, even after earlier
     // winners have appended their settlements to the transcript.
@@ -579,11 +623,37 @@ void CommonMahjong::ProcessPendingWins() {
     }
 
     const auto AbortReason = Rules.NoGame ? Rules.NoGame->CheckRon(ValidRons) : std::nullopt;
-    const auto NumDeclarations = Options.bSendAllWinDeclarations ? PendingWins.size() : Wins.size();
-    for (std::size_t i = 0; i < NumDeclarations; ++i) {
-        PublishEvent(PendingWins[i]);
+    const auto Option = ValidRons >= 3   ? Options.TripleRon
+                        : ValidRons == 2 ? Options.DoubleRon
+                                         : MultiRon::AllowAll;
+    const bool OnlyFirst = !AbortReason && Option == MultiRon::AllowOne;
+    const bool AnnounceSuppressed = Options.ShouldDiscloseAfterResolution();
+
+    // A Chonbo is still adjudicated. A valid Ron displaced by priority, or
+    // a claim beyond the processing limit, is only an optional announcement.
+    const auto Processed = Wins.size();
+    if (OnlyFirst) {
+        bool AcceptedWin = false;
+        std::erase_if(Wins, [&](const auto& Result) {
+            if (!std::holds_alternative<WinningCombination>(Result.second))
+                return false;
+            if (!AcceptedWin) {
+                AcceptedWin = true;
+                return false;
+            }
+            if (AnnounceSuppressed)
+                PreemptedCalls.push_back(Result.first);
+            return true;
+        });
     }
+    if (AnnounceSuppressed) {
+        for (std::size_t i = Processed; i < PendingWins.size(); ++i)
+            PreemptedCalls.push_back(std::move(PendingWins[i]));
+    }
+    for (const auto& Result : Wins)
+        PublishEvent(Result.first);
     PendingWins.clear();
+    PublishPreemptedCalls();
 
     if (AbortReason) {
         Parent.OnGameEnd(
@@ -591,19 +661,9 @@ void CommonMahjong::ProcessPendingWins() {
         return;
     }
 
-    const auto Option = ValidRons >= 3   ? Options.TripleRon
-                        : ValidRons == 2 ? Options.DoubleRon
-                                         : MultiRon::AllowAll;
-    const int32 MaxAllowed = Option == MultiRon::AllowOne ? 1 : ValidWins;
-    int32 CountWinsHandled = 0;
     const int32 OldRepeatCount = GameInfo.CommonData.GameRepeatIndex;
     for (const auto& [Event, WinChonbo] : Wins) {
         if (const auto* Win = std::get_if<WinningCombination>(&WinChonbo)) {
-            if (CountWinsHandled >= MaxAllowed) {
-                continue;
-            }
-
-            ++CountWinsHandled;
             PublishEvent(
                 {
                     .Type = TranscriptEventType::Win,

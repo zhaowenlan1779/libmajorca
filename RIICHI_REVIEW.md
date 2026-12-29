@@ -22,6 +22,30 @@ responsibility list means the bots still see a threatening hand but add no
 separate liability cost. Set `WinOptions.YakumanResponsibility` using
 `ToPatternID` to enable those payments for the scorer and the bots.
 
+## Competing calls
+
+`CommonMahjongOptions` controls what players learn about a call that can lose
+priority. All three switches default to `false`.
+
+| Option | When enabled |
+| --- | --- |
+| `bDisclosePreemptableCallsImmediately` | Announce a validated call as soon as it is submitted if another player can preempt it. |
+| `bDisclosePreemptedCallsAfterResolution` | Announce losing calls after the accepted call. Immediate disclosure takes precedence. |
+| `bDiscloseProposedTiles` | Include the proposed tiles in an announcement. Otherwise only the caller and call type are public. |
+
+For example, if South calls Chow while West can Pung, immediate disclosure
+lets West see the Chow before deciding. Delayed disclosure shows the Chow
+only if West takes priority. If West passes, the Chow proceeds normally.
+
+The same timing applies to Ron claims suppressed by `AllowOne` or the winner
+processing limit. With delayed disclosure, accepted Ron declarations appear
+first, followed by all preempted calls, then settlement. Announcing a Ron
+never reveals the hand.
+
+The CLI marks proposals with `?`. A `CallAnnouncement` is recorded only in
+`FullTranscript`. It leaves the discard, pending responses, interruptions and
+scoring unchanged. The accepted call is recorded as usual.
+
 ## Regression cases
 
 - **Discards** — The CLI, AI and Riichi declaration check use

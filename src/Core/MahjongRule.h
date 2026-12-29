@@ -328,6 +328,9 @@ enum class TranscriptEventType : uint8 {
     RevealDora,
     RevealHand,
 
+    // Full transcript only. Data contains the call type, Tiles may be withheld.
+    CallAnnouncement,
+
     // Event only (not on transcript)
     RevealUraDora,
     RevealWinSnapshot,

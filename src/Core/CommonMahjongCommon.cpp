@@ -215,6 +215,10 @@ void CommonMahjongCommon::ApplyCall(const FTranscriptEvent& Event, TileVisibilit
 
 void CommonMahjongCommon::ApplyEvent(const FTranscriptEvent& Event, TileVisibility Visibility) {
     switch (Event.Type) {
+    case TranscriptEventType::CallAnnouncement:
+        // Visible in the replay, never part of play or a trigger for rules.
+        FullTranscript.push_back(Event);
+        return;
     case TranscriptEventType::GameStart:
         State = GameState::InitialDeal;
         Transcript.clear();

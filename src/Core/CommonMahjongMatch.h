@@ -68,7 +68,15 @@ struct CommonMahjongOptions {
     int32 MaxNumProcessedValidWinners = 3;
 
     bool bRepeatGameFeeOnlyOnFirstRon = false;
-    bool bSendAllWinDeclarations = false;
+    // A queued call can be announced before priority is resolved. Otherwise
+    // only announce losing claims after the accepted call has been published.
+    bool bDisclosePreemptableCallsImmediately = false;
+    bool bDisclosePreemptedCallsAfterResolution = false;
+    bool bDiscloseProposedTiles = false;
+
+    constexpr bool ShouldDiscloseAfterResolution() const {
+        return bDisclosePreemptedCallsAfterResolution && !bDisclosePreemptableCallsImmediately;
+    }
 
     enum class WinOrdering { OyaFirst, NextSeatFirst, LastSeatFirst };
     WinOrdering WinOrdering = WinOrdering::NextSeatFirst;

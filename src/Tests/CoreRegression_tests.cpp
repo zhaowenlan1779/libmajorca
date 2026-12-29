@@ -1,4 +1,5 @@
 #include <array>
+#include <catch2/generators/catch_generators.hpp>
 #include "Tests/CoreTestTable.h"
 
 TEST_CASE("A kong may sort after pungs in a scoring pattern", "[Core][Score]") {
@@ -884,6 +885,189 @@ TEST_CASE("Rejected inputs leave every pending response available", "[Core][Call
     CHECK(T.Game().Transcript == Before);
     REQUIRE(T.Match.ProcessInput(2, {.Type = Event::Pass, .Player = 2}));
     CHECK(T.Game().NextDiscardPlayer == 1);
+}
+
+TEST_CASE("Preemptable calls disclose only the selected information at the selected time",
+          "[Core][Calls]") {
+    auto O = MakeOptions(MultiRon::AllowAll);
+    auto& Rules = O.CommonOptions;
+    Rules.bDisclosePreemptableCallsImmediately = GENERATE(false, true);
+    Rules.bDisclosePreemptedCallsAfterResolution = GENERATE(false, true);
+    Rules.bDiscloseProposedTiles = GENERATE(false, true);
+    const bool Preempted = GENERATE(false, true);
+    Table T(O);
+    T.PrepareTurn();
+    T.Hand(1).PureHand = ParseTilesSpec("23m444m77s23466p1p");
+    REQUIRE(T.DiscardOne());
+    auto& G = T.Game();
+    const auto Before = G.Transcript;
+    auto& Seen = static_cast<RecordingServer&>(*T.System.Server).SeatZeroEvents;
+    Seen.clear();
+    const int Chow = static_cast<int>(CallType::Chow);
+    const int Pung = static_cast<int>(CallType::Pung);
+    FTranscriptEvent Attempt{
+        .Type = Event::Call, .Player = 1, .Tiles = ParseTilesSpec("123m"), .Data = {Chow, 0, 1}};
+    CHECK_FALSE(T.Call(1, CallType::Chow)); // malformed
+    CHECK_FALSE(
+        T.Match.ProcessInput(1, {.Type = Event::CallAnnouncement, .Player = 1, .Data = {Chow}}));
+    CHECK(Seen.empty());
+    REQUIRE(T.Match.ProcessInput(1, Attempt));
+    CHECK_FALSE(T.Match.ProcessInput(1, Attempt));
+    CHECK(Seen.size() == (Rules.bDisclosePreemptableCallsImmediately ? 1u : 0u));
+    CHECK(G.Transcript == Before);
+    CHECK(T.Hand(1).Exposures.empty());
+    if (Preempted) {
+        REQUIRE(T.Match.ProcessInput(2, {.Type = Event::Call,
+                                         .Player = 2,
+                                         .Tiles = ParseTilesSpec("111m"),
+                                         .Data = {Pung, 0, 1}}));
+    } else {
+        REQUIRE(T.Match.ProcessInput(2, {.Type = Event::Pass, .Player = 2}));
+    }
+    const bool Announced = Rules.bDisclosePreemptableCallsImmediately ||
+                           (Preempted && Rules.bDisclosePreemptedCallsAfterResolution);
+    REQUIRE(Seen.size() == (Announced ? 2u : 1u));
+    const auto& Accepted = Rules.bDisclosePreemptableCallsImmediately ? Seen.back() : Seen.front();
+    CHECK(Accepted.Type == Event::Call);
+    CHECK(Accepted.Data.front() == (Preempted ? Pung : Chow));
+    CHECK(G.Transcript.size() == Before.size() + 1);
+    CHECK(G.NextDiscardPlayer == (Preempted ? 2 : 1));
+    CHECK(T.Hand(1).Exposures.empty() == Preempted);
+    CHECK(T.Hand(2).Exposures.empty() != Preempted);
+    if (Announced) {
+        const auto& Notice =
+            Rules.bDisclosePreemptableCallsImmediately ? Seen.front() : Seen.back();
+        CHECK(Notice.Type == Event::CallAnnouncement);
+        CHECK(Notice.Player == 1);
+        CHECK(Notice.Data == std::vector<int32>{Chow});
+        CHECK(Notice.Tiles ==
+              (Rules.bDiscloseProposedTiles ? Attempt.Tiles : std::vector<FTile>{}));
+        CHECK(Notice.ScoreChanges.empty());
+        CHECK(std::count(G.FullTranscript.begin(), G.FullTranscript.end(), Notice) == 1);
+    }
+}
+
+TEST_CASE("Suppressed Ron follows disclosure settings without changing settlement",
+          "[Core][Calls]") {
+    auto O = MakeOptions(MultiRon::AllowOne);
+    auto& Rules = O.CommonOptions;
+    const bool Limit = GENERATE(false, true);
+    if (Limit) {
+        Rules.DoubleRon = Rules.TripleRon = MultiRon::AllowAll;
+        Rules.MaxNumProcessedValidWinners = 1;
+    }
+    const bool Reverse = GENERATE(false, true);
+    if (Reverse)
+        Rules.WinOrdering = CommonMahjongOptions::WinOrdering::LastSeatFirst;
+    const bool LowerFirst = GENERATE(false, true);
+    const bool Immediate = GENERATE(false, true);
+    const bool Delayed = GENERATE(false, true);
+    Rules.bDisclosePreemptableCallsImmediately = Immediate;
+    Rules.bDisclosePreemptedCallsAfterResolution = Delayed;
+    Table T(O);
+    T.PrepareTurn();
+    T.Hand(2).PureHand = ParseTilesSpec("23m456s234789p44z");
+    T.Hand(3).PureHand = ParseTilesSpec("23m456s234789p33z");
+    REQUIRE(T.DiscardOne());
+    const int Winner = Reverse ? 3 : 2;
+    const int Suppressed = Reverse ? 2 : 3;
+    auto& Seen = static_cast<RecordingServer&>(*T.System.Server).SeatZeroEvents;
+    Seen.clear();
+    REQUIRE(T.Call(LowerFirst ? Suppressed : Winner, CallType::Ron));
+    CHECK(Seen.size() == (LowerFirst && Immediate ? 1u : 0u));
+    REQUIRE(T.Call(LowerFirst ? Winner : Suppressed, CallType::Ron));
+    REQUIRE(Seen.size() >= 2);
+    const auto& Accepted = Immediate ? Seen[1] : Seen[0];
+    CHECK(Accepted.Type == Event::Call);
+    CHECK(Accepted.Player == Winner);
+    if (Immediate || Delayed) {
+        const auto& Notice = Immediate ? Seen[0] : Seen[1];
+        CHECK(Notice.Type == Event::CallAnnouncement);
+        CHECK(Notice.Player == Suppressed);
+        CHECK(Notice.Data == std::vector<int32>{static_cast<int32>(CallType::Ron)});
+        CHECK(Notice.Tiles.empty());
+        CHECK(Notice.WinSourceIndex == -1);
+    }
+    CHECK(std::count_if(Seen.begin(), Seen.end(), [](const auto& E) {
+              return E.Type == Event::CallAnnouncement;
+          }) == (Immediate || Delayed ? 1 : 0));
+    CHECK(std::none_of(T.Game().Transcript.begin(), T.Game().Transcript.end(),
+                       [Suppressed](const auto& E) {
+                           return E.Type == Event::CallAnnouncement ||
+                                  (E.Type == Event::Call && E.Player == Suppressed);
+                       }));
+    CHECK(T.Game().WinSnapshot.size() == 1);
+    CHECK(T.Game().GameInfo.PlayerPersistentStates[Suppressed].Score == 25000);
+    CHECK(T.Game().GameInfo.PlayerPersistentStates[Winner].Score > 25000);
+}
+
+TEST_CASE("Delayed disclosure follows the accepted Ron and precedes settlement", "[Core][Calls]") {
+    const bool SecondRon = GENERATE(false, true);
+    auto O = MakeOptions(MultiRon::AllowOne);
+    O.CommonOptions.WinOrdering = CommonMahjongOptions::WinOrdering::LastSeatFirst;
+    O.CommonOptions.bDisclosePreemptedCallsAfterResolution = true;
+    O.CommonOptions.bDiscloseProposedTiles = true;
+    Table T(O);
+    T.PrepareTurn();
+    T.Hand(1).PureHand = ParseTilesSpec("23m444m77s23466p1p");
+    if (SecondRon)
+        T.Hand(2).PureHand = ParseTilesSpec("23m456s234789p44z");
+    T.Hand(3).PureHand = ParseTilesSpec("23m456s234789p33z");
+    REQUIRE(T.DiscardOne());
+    auto& G = T.Game();
+    const auto Source = G.Transcript.size() - 1;
+    auto& Seen = static_cast<RecordingServer&>(*T.System.Server).SeatZeroEvents;
+    Seen.clear();
+    REQUIRE(T.Match.ProcessInput(1, {.Type = Event::Call,
+                                     .Player = 1,
+                                     .Tiles = ParseTilesSpec("123m"),
+                                     .Data = {static_cast<int>(CallType::Chow), 0, 1}}));
+    if (SecondRon) {
+        REQUIRE(T.Call(2, CallType::Ron));
+    } else {
+        REQUIRE(T.Match.ProcessInput(2, {.Type = Event::Call,
+                                         .Player = 2,
+                                         .Tiles = ParseTilesSpec("111m"),
+                                         .Data = {static_cast<int>(CallType::Pung), 0, 1}}));
+    }
+    CHECK(Seen.empty());
+    REQUIRE(T.Call(3, CallType::Ron));
+    REQUIRE(Seen.size() >= 4);
+    CHECK(Seen.front().Type == Event::Call);
+    CHECK(Seen.front().Player == 3);
+    CHECK(Seen[1].Type == Event::CallAnnouncement);
+    CHECK(Seen[2].Type == Event::CallAnnouncement);
+    CHECK(Seen[1].Player != Seen[2].Player);
+    for (int i : {1, 2}) {
+        const auto Type =
+            Seen[i].Player == 1 ? CallType::Chow : (SecondRon ? CallType::Ron : CallType::Pung);
+        CHECK(Seen[i].Data == std::vector<int32>{static_cast<int32>(Type)});
+        if (Type == CallType::Ron)
+            CHECK(Seen[i].Tiles.empty());
+        else
+            CHECK(Seen[i].Tiles == ParseTilesSpec(Seen[i].Player == 1 ? "123m" : "111m"));
+        CHECK(T.Hand(i).Exposures.empty());
+    }
+    CHECK(Seen[3].Type == Event::Win);
+    CHECK(Seen[3].WinSourceIndex == static_cast<int>(Source));
+    CHECK(G.Transcript[Source + 1].Type == Event::Call);
+    CHECK(G.Transcript[Source + 2].Type == Event::Win);
+}
+
+TEST_CASE("The disclosure rules do not suppress multiple accepted Ron claims", "[Core][Calls]") {
+    const bool Abort = GENERATE(false, true);
+    auto O = MakeOptions(Abort ? MultiRon::NoGame : MultiRon::AllowAll);
+    O.CommonOptions.bDisclosePreemptableCallsImmediately = true;
+    O.CommonOptions.bDisclosePreemptedCallsAfterResolution = true;
+    Table T(O);
+    T.DoubleRon();
+    const auto& Log = T.Game().FullTranscript;
+    CHECK(std::none_of(Log.begin(), Log.end(),
+                       [](const auto& E) { return E.Type == Event::CallAnnouncement; }));
+    CHECK(std::count_if(Log.begin(), Log.end(), [](const auto& E) {
+              return E.Type == Event::Call && E.Data.front() == static_cast<int>(CallType::Ron);
+          }) == 2);
+    CHECK(T.Game().WinSnapshot.size() == (Abort ? 0u : 2u));
 }
 
 TEST_CASE("A queued pung resolves after the ron candidate passes", "[Core][Calls]") {

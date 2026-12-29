@@ -50,6 +50,10 @@ protected:
     virtual bool ValidateCall(const FTranscriptEvent& Event) const;
     virtual void ExecuteCall(FTranscriptEvent Event, bool bIsSecondPhase);
     virtual void ResetPendingCalls();
+    bool WinPrecedes(int32 A, int32 B) const;
+    bool CanPreemptRon(const AllowedCalls& Group, int32 Player) const;
+    void AnnounceCall(const FTranscriptEvent& Call);
+    void PublishPreemptedCalls();
 
     virtual void OnWallGame();
     virtual void CheckWallGameAutoDeclaration();
@@ -71,6 +75,8 @@ protected:
 
     std::vector<AllowedCalls> PendingCalls;
 
+    // Ron declarations are published later, once the winners have been determined.
+    std::vector<FTranscriptEvent> PreemptedCalls;
     std::vector<FTranscriptEvent> PendingWins;
     std::vector<int32> TenPaiDeclarations;
     int32 WallGameDeclarationStartingPlayer = -1;
