@@ -111,6 +111,37 @@ TEST_CASE("ConcealedKong", "[Calls]") {
             CHECK(Call->GetAllowedEvents(0, Hand).Calls.empty());
         }
 
+        SECTION("A full wild can complete a dragon kong") {
+            Hand.PureHand = ParseTilesSpec("123m456s789p1z777zWw");
+            SortHand(Hand);
+            const auto Choices = Call->GetAllowedEvents(0, Hand);
+            REQUIRE(Choices.Calls.size() == 1);
+            const auto& Event = Choices.Calls.front().Event;
+            CHECK(Event.Data == std::vector<int32>{static_cast<int32>(CallType::ConcealedKong),
+                                                   static_cast<int32>(TileSuit::Symbols), 7});
+            CHECK(Event.Tiles == ParseTilesSpec("777zWw"));
+            REQUIRE(Call->ValidateCall(Event));
+            Call->ApplyCall(TileVisibility{}, Event);
+            REQUIRE(Hand.Exposures.size() == 1);
+            const auto& Kong = Hand.Exposures.front();
+            CHECK(Kong.OriginalTiles == Event.Tiles);
+            REQUIRE(Kong.Tiles.size() == 4);
+            CHECK(IsSameSuitRank(Kong.Tiles.back(), FTile{TileSuit::Symbols, 7}));
+            CHECK(IsWildAssigned(Kong.Tiles.back().Type));
+        }
+        SECTION("Honor kong after Riichi must use the drawn tile") {
+            GameView.GameInfo.PlayerStates[0].bRiichi = true;
+            Hand.PureHand = ParseTilesSpec("123m456s78p22m7777z");
+            SortHand(Hand);
+            GameView.Transcript.back().Tiles = ParseTilesSpec("7z");
+            const auto Choices = Call->GetAllowedEvents(0, Hand);
+            REQUIRE(Choices.Calls.size() == 1);
+            CHECK(Choices.bForceSelectLastPickedTile);
+            CHECK(Choices.Calls.front().Event.Tiles == ParseTilesSpec("7777z"));
+            GameView.Transcript.back().Tiles = ParseTilesSpec("2m");
+            CHECK(Call->GetAllowedEvents(0, Hand).Calls.empty());
+        }
+
         SECTION("Valid hand") {
             SECTION("Normal, last picked") {
                 CheckAllowedEventsPresent(Call->GetAllowedEvents(0, Hand));

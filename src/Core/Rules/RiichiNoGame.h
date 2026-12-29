@@ -30,6 +30,8 @@ public:
     bool CanOfferCall(const MahjongGameView& View, CallType Type, bool bPending) const override;
     std::optional<GameEndReason> CheckEvent(const MahjongGameView& View,
                                             const FTranscriptEvent& Event) const override;
+    std::vector<Reveal> GetReveals(const MahjongGameView& View, GameEndReason Reason,
+                                   const WinMatcher& Matcher) const override;
     std::optional<GameEndReason> CheckRon(int32 ValidRons) const override;
 
 private:

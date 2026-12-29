@@ -4,6 +4,7 @@
 #include "Core/MahjongRule.h"
 
 struct MahjongGameView;
+class WinMatcher;
 
 // A ruleset can support declarations, automatic draws, or both.
 class NoGameRules {
@@ -21,6 +22,17 @@ public:
     // Called after each resolved event has been applied to this view.
     virtual std::optional<GameEndReason> CheckEvent(const MahjongGameView& View,
                                                     const FTranscriptEvent& Event) const {
+        return {};
+    }
+
+    struct Reveal {
+        int32 Player;
+        ChonboReason Penalty = ChonboReason::None;
+    };
+
+    // Server only. Resolve all checks before publishing any hands or penalties.
+    virtual std::vector<Reveal> GetReveals(const MahjongGameView& View, GameEndReason Reason,
+                                           const WinMatcher& Matcher) const {
         return {};
     }
 

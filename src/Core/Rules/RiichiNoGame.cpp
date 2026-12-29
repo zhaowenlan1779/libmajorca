@@ -132,6 +132,28 @@ std::optional<GameEndReason> RiichiNoGameRules::CheckEvent(const MahjongGameView
     return {};
 }
 
+std::vector<NoGameRules::Reveal> RiichiNoGameRules::GetReveals(
+    const MahjongGameView& View, GameEndReason Reason, const WinMatcher& Matcher) const {
+    if (Reason == GameEndReason::NineNine)
+        return {{View.Transcript.back().Player}};
+    if (Reason != GameEndReason::FourRiichi)
+        return {};
+
+    std::vector<Reveal> Out;
+    const auto& Players = View.GameInfo.PlayerStates;
+    for (int32 P = 0; P < static_cast<int32>(Players.size()); ++P) {
+        // Use the same structural tenpai test as the Riichi discard. Exhausted
+        // waits and other wall-game restrictions do not invalidate a Riichi.
+        auto Hand = Players[P].Hand;
+        SortHand(Hand);
+        const bool NoTen = Players[P].bRiichi &&
+                           (Players[P].DelayedChonbo == ChonboReason::NoTenRiichi ||
+                            Matcher.GetWaitingTilesInForm(Hand).empty());
+        Out.push_back({P, NoTen ? ChonboReason::NoTenRiichi : ChonboReason::None});
+    }
+    return Out;
+}
+
 std::optional<GameEndReason> RiichiNoGameRules::CheckRon(int32 ValidRons) const {
     if ((ValidRons == 2 && bAbortOnDoubleRon) || (ValidRons >= 3 && bAbortOnTripleRon)) {
         return GameEndReason::MultiRon;

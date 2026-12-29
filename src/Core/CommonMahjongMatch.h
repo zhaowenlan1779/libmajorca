@@ -137,7 +137,7 @@ protected:
     };
     virtual MatchEnd ShouldMatchEnd() const;
     virtual bool IsAllLast() const;
-    virtual bool IsPlayerTop(int32 Player) const;
+    virtual bool IsPlayerTop(int32 Player, const std::vector<int32>& PendingScores) const;
 
     enum class OyaRepeat {
         Always,

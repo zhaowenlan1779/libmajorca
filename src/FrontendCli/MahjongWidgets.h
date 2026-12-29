@@ -188,6 +188,7 @@ protected:
     virtual void StartDiscard();
     virtual void StartCall(bool bStartDiscardIfCancelled = false);
     virtual void StartWinDialog();
+    void StartDeclaration(TranscriptEventType Type, bool AllowYes = true);
     virtual void CancelInteractive();
     virtual std::vector<chtype> GetCallEventName(const FTranscriptEvent& Event) const;
 
@@ -215,6 +216,7 @@ private:
     std::vector<std::pair<CallType, std::chrono::system_clock::time_point>> PlayerLastCalls;
 
     friend class EventSelectionManager;
+    friend class WinDialog;
 };
 
 class ScrollableMenu final : public CursesWindow, public Dialog {

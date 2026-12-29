@@ -110,5 +110,6 @@ else()
 endif()
 
 add_subdirectory(Core)
+add_subdirectory(AI)
 add_subdirectory(Tests)
 add_subdirectory(FrontendCli)

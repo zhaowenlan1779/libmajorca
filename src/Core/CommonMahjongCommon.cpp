@@ -207,7 +207,14 @@ void CommonMahjongCommon::ApplyEvent(const FTranscriptEvent& Event, TileVisibili
             NextPickPlayer = GetNextPlayer(NextPickPlayer);
         }
         break;
+    case TranscriptEventType::RevealHand: {
+        auto& Player = GameInfo.PlayerStates[Event.Player];
+        Player.Hand.PureHand = Event.Tiles;
+        Player.bHandRevealed = true;
+        break;
+    }
     case TranscriptEventType::WallGameDeclaration:
+        GameInfo.PlayerStates[Event.Player].DeclaredTenPai = Event.Data.front() != 0;
         NextPickPlayer = GetNextPlayer(Event.Player);
         break;
     case TranscriptEventType::GameEnd:

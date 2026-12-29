@@ -391,6 +391,52 @@ TEST_CASE("A queued pung resolves after the ron candidate passes", "[Core][Calls
     CHECK(T.Game().NextDiscardPlayer == 2);
 }
 
+TEST_CASE("Manual wall declarations and optional dealer repeat", "[Core][Match]") {
+    auto Options = MakeOptions(MultiRon::AllowAll);
+    Options.CommonOptions.bAutoDetermineTenPai = false;
+    Options.CommonOptions.bIsOyaRepeatOptional = true;
+    bool Repeat = false;
+    SECTION("Continue") {
+        Repeat = true;
+    }
+    SECTION("Rotate") {}
+    SECTION("Wall payments move the dealer into first on the last hand") {
+        Repeat = true;
+        auto& O = Options.CommonOptions;
+        O.bIsOyaRepeatOptional = false;
+        O.RegularNumSets = O.NumGamesPerSet = 1;
+        O.OyaEndGameOnLastTenPai = CommonMahjongOptions::OyaOption::OptionalIfTop;
+        O.StartScore = {28000, 30000, 21000, 21000};
+    }
+    Table T(Options);
+    T.PrepareTurn();
+    auto& G = T.Game();
+    T.Hand(0).PureHand = ParseTilesSpec("23m456s234789p44z1m");
+    T.Hand(2).PureHand = ParseTilesSpec("479m14578s1479p4z");
+    G.GameInfo.WallIndex += G.GetNumRemainingTiles();
+    REQUIRE(T.DiscardOne());
+    REQUIRE(G.FullTranscript.back().Type == Event::WallGame);
+    const auto Declare = [&](int P, int Value) {
+        return T.Match.ProcessInput(
+            P, {.Type = Event::WallGameDeclaration, .Player = P, .Data = {Value}});
+    };
+    CHECK_FALSE(Declare(1, 0));
+    REQUIRE(Declare(0, 1));
+    CHECK_FALSE(Declare(1, 1));
+    for (int P = 1; P < 4; ++P)
+        REQUIRE(Declare(P, 0));
+    REQUIRE(G.Transcript.back().Type == Event::GameEnd);
+    CHECK(G.Transcript.back().Data ==
+          std::vector<int32>{static_cast<int32>(GameEndReason::WallGame), 1});
+    CHECK(G.Transcript.back().ScoreChanges == std::vector<int32>{3000, -1000, -1000, -1000});
+    CHECK_FALSE(T.Match.ProcessInput(0, {.Type = Event::GameEndOk, .Player = 0}));
+    REQUIRE(T.Match.ProcessInput(0, {.Type = Event::GameEndOk, .Player = 0, .Data = {Repeat}}));
+    for (int P = 1; P < 4; ++P)
+        REQUIRE(T.Match.ProcessInput(P, {.Type = Event::GameEndOk, .Player = P}));
+    CHECK(T.Game().GetStartingPlayer() == (Repeat ? 0 : 1));
+    CHECK(T.Game().GameInfo.CommonData.GameRepeatIndex == (Repeat ? 1 : 0));
+}
+
 TEST_CASE("Dealer rotation uses the completed hand", "[Core][Match]") {
     auto Options = MakeOptions(MultiRon::AllowAll);
     int32 Expected = 1;
@@ -544,6 +590,38 @@ TEST_CASE("Ura-only reveals allocate hidden indicators", "[Core]") {
     CHECK(Events.back().Tiles.empty());
     CHECK(Events.back().Data == std::vector<int32>{1});
     CHECK(T.Game().GameInfo.UraDoraIndicators.size() == 1);
+}
+
+TEST_CASE("Clients can declare concealed wind and dragon kongs", "[Core][Calls]") {
+    for (auto Tile : ParseTilesSpec("1234567z")) {
+        CAPTURE(Tile.ToString());
+        Table T;
+        T.PrepareTurn();
+        auto& G = T.Game();
+        T.Hand(0).PureHand = ParseTilesSpec("123m456s78p22m");
+        T.Hand(0).PureHand.insert(T.Hand(0).PureHand.end(), 4, Tile);
+        G.Transcript.back().Tiles = {Tile};
+        MahjongClientSystem Client;
+        Client.SelfPlayerIdx = 0;
+        RiichiMahjongPlayer Local(T.Match.Rules, Client);
+        Local.GameInfo = G.GameInfo;
+        Local.Transcript = G.Transcript;
+        Local.NextDiscardPlayer = 0;
+        Local.UpdateAllowedCalls();
+        const auto Choices = Local.GetAllowedCalls();
+        auto Kong = std::find_if(Choices.begin(), Choices.end(), [](const auto& C) {
+            return C.first == CallType::ConcealedKong;
+        });
+        REQUIRE(Kong != Choices.end());
+        REQUIRE(Kong->second.Calls.size() == 1);
+        const auto& Choice = Kong->second.Calls.front();
+        CHECK(Choice.CalledTileIndex == -1);
+        CHECK(Choice.Event.Tiles == std::vector<FTile>(4, Tile));
+        REQUIRE(T.Match.ProcessInput(0, Choice.Event));
+        CHECK(T.Hand(0).CountKongs() == 1);
+        CHECK(T.Hand(0).PureHand.size() == 11);
+        CHECK(G.NextDiscardPlayer == 0);
+    }
 }
 
 TEST_CASE("Missing tiles can be substituted without invalid iterators", "[Core]") {

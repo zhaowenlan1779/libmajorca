@@ -1,4 +1,5 @@
 add_executable(tests
+    AI_tests.cpp
     Calls/CallTests.cpp
     Calls/CallTests.h
     Calls/ConcealedKong_tests.cpp
@@ -15,6 +16,6 @@ add_executable(tests
     SearchCombination_tests.cpp
 )
 
-target_link_libraries(tests PRIVATE majorca Catch2::Catch2WithMain)
+target_link_libraries(tests PRIVATE majorca_ai Catch2::Catch2WithMain)
 
 add_test(NAME tests COMMAND tests)

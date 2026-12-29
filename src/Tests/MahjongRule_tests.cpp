@@ -4,6 +4,16 @@
 #include <catch2/catch_test_macros.hpp>
 #include "Core/MahjongRule.h"
 
+TEST_CASE("Full, suited and ranked wilds have distinct targets", "[MahjongRule]") {
+    const FTile Full{TileSuit::Wild, -1};
+    for (const auto& Tile : ParseTilesSpec("123456789m123456789s123456789p1234567z12345678f")) {
+        CHECK(CanRepresent(Full, Tile));
+        CHECK(CanRepresent(FTile{TileSuit::Symbols, -1}, Tile) == (Tile.Suit == TileSuit::Symbols));
+        CHECK(CanRepresent(FTile{TileSuit::Wild, 7}, Tile) ==
+              (IsNumberedSuit(Tile.Suit) && Tile.Rank == 7));
+    }
+}
+
 TEST_CASE("ParseTilesSpec", "[MahjongRule]") {
     SECTION("parse uniform tiles") {
         const auto Tiles = ParseTilesSpec("1234567890m");

@@ -100,6 +100,16 @@ TEST_CASE("Nine nines is optional on an uninterrupted first turn", "[NoGame]") {
         REQUIRE(T.Call(0, CallType::DeclareNoGame));
         CheckEnd(T, GameEndReason::NineNine);
         CHECK(T.Game().WinSnapshot.empty());
+        const auto& Log = T.Game().FullTranscript;
+        REQUIRE(std::count_if(Log.begin(), Log.end(), [](const auto& E) {
+            return E.Type == Event::RevealHand;
+        }) == 1);
+        for (const auto& E : Log) {
+            if (E.Type == Event::RevealHand) {
+                CHECK(E.Player == 0);
+                CHECK(E.Tiles == T.Hand(0).PureHand);
+            }
+        }
         T.Acknowledge();
         CHECK(T.Game().GameInfo.CommonData.GameRepeatIndex == 1);
     } else {
@@ -547,7 +557,10 @@ TEST_CASE("A discard after the fourth kong still offers Ron but no melds", "[NoG
 TEST_CASE("Fourth Riichi takes effect only after its discard survives Ron", "[NoGame]") {
     auto Options = MakeOptions(MultiRon::AllowAll);
     bool bRon = false;
+    int Invalid = 0;
     SECTION("Successful") {}
+    SECTION("One no-ten Riichi") { Invalid = 1; }
+    SECTION("Two no-ten Riichis") { Invalid = 2; }
     SECTION("Ron on the declaration tile") {
         bRon = true;
     }
@@ -568,6 +581,10 @@ TEST_CASE("Fourth Riichi takes effect only after its discard survives Ron", "[No
     }
     T.Hand(0).PureHand = ParseTilesSpec("23m456s234789p44z1m");
     T.Hand(2).PureHand = ParseTilesSpec("23m456s234789p33z");
+    if (Invalid < 1)
+        T.Hand(1).PureHand = ParseTilesSpec("123m456s345p66z89s");
+    if (Invalid < 2)
+        T.Hand(3).PureHand = ParseTilesSpec("123s456m345p77z89p");
     REQUIRE(T.Call(0, CallType::Riichi));
     REQUIRE(T.Match.ProcessInput(0, {.Type = Event::Discard,
                                      .Player = 0,
@@ -584,7 +601,23 @@ TEST_CASE("Fourth Riichi takes effect only after its discard survives Ron", "[No
         CHECK(G.GameInfo.PlayerStates[0].bRiichi);
         CHECK(G.GameInfo.CommonData.RiichiAmount == 4000);
         if (Options.NoGame.bAbortOnFourRiichi) {
-            CheckEnd(T, GameEndReason::FourRiichi);
+            CheckEnd(T, Invalid ? GameEndReason::Chonbo : GameEndReason::FourRiichi);
+            int Reveals = 0, Penalties = 0;
+            for (const auto& E : G.FullTranscript) {
+                if (E.Type == Event::RevealHand) {
+                    CHECK(E.Tiles == T.Hand(E.Player).PureHand);
+                    ++Reveals;
+                } else if (E.Type == Event::Chonbo) {
+                    CHECK(Reveals == 4);
+                    CHECK(E.Data.front() == static_cast<int>(ChonboReason::NoTenRiichi));
+                    CHECK(E.ScoreChanges[E.Player] < 0);
+                    ++Penalties;
+                }
+            }
+            CHECK(Reveals == 4);
+            CHECK(Penalties == Invalid);
+            for (int P = 0; P < 4; ++P)
+                CHECK(G.GameInfo.PlayerStates[P].bHandRevealed);
         } else {
             CHECK(G.Transcript.back().Type == Event::Pick);
         }

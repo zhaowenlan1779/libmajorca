@@ -6,6 +6,7 @@
 #include <unordered_set>
 #include "Core/WinMatcher/Patterns/Pattern.h"
 #include "Core/WinMatcher/Patterns/RiichiPatterns.h"
+#include "Core/WinMatcher/RiichiShanten.h"
 #include "Core/WinMatcher/RiichiWinMatcher.h"
 
 RiichiWinMatcher::RiichiWinMatcher(MahjongGameView& InParent,
@@ -743,6 +744,25 @@ bool RiichiWinMatcher::CheckMinimumHan(int32 Player, const FHand& SortedHand,
     return false;
 }
 
+std::vector<FTile> RiichiWinMatcher::GetWaitingTilesInForm(const FHand& Hand) const {
+    // Most discard candidates are far from tenpai. Only prune ordinary hands,
+    // leaving wildcards, unusual layouts and the exact waits to the full search.
+    const int Melds = RiichiHand::MeldCount(Hand);
+    if (Melds <= 4 && Hand.PureHand.size() + 3 * Melds == 13) {
+        RiichiHand::Counts Counts{};
+        for (auto Tile : Hand.PureHand) {
+            const int I = RiichiHand::Index(Tile);
+            if (I < 0 || ++Counts[I] > 4) {
+                return WinMatcher::GetWaitingTilesInForm(Hand);
+            }
+        }
+        if (RiichiHand::Shanten(Counts, Melds) > 0) {
+            return {};
+        }
+    }
+    return WinMatcher::GetWaitingTilesInForm(Hand);
+}
+
 bool RiichiWinMatcher::IsFourKongsTsumoWithoutPair(int32 Player, const FHand& SortedHand) const {
     if (!RiichiOptions.bAllowFourKongsTsumoWithoutPair || SortedHand.PureHand.size() != 2 ||
         SortedHand.CountKongs() != 4 || !IsTsumoAllowed(Player)) {
@@ -1055,6 +1075,10 @@ bool RiichiWinMatcher::IsRonAutomaticChonbo(int32 Player) const {
 }
 
 bool RiichiWinMatcher::IsTsumoAutomaticChonbo(int32 Player) const {
+    if (!RiichiOptions.bTsumoHuriTenByDiscard && !RiichiOptions.bTsumoHuriTenByRecentRound &&
+        !RiichiOptions.bTsumoHuriTenByRiichi) {
+        return false;
+    }
     return IsHuriTen(Player, true, Transcript().back().Tiles.back());
 }
 

@@ -43,8 +43,17 @@ void CommonMahjongPlayer::ProcessEvent(FTranscriptEvent Event) {
         }
         return;
     }
+    if (Event.Type == TranscriptEventType::RevealHand) {
+        CurrentAllowedCalls.clear();
+        System.Frontend->ProcessCommand(MahjongFrontend::Command::CancelReady);
+        return;
+    }
     if (State == GameState::WallGameDeclarations) {
-        if (NextPickPlayer == System.SelfPlayerIdx &&
+        CurrentAllowedCalls.clear();
+        if ((Event.Type == TranscriptEventType::WallGame ||
+             Event.Type == TranscriptEventType::WallGameDeclaration) &&
+            NextPickPlayer == System.SelfPlayerIdx &&
+            !GameInfo.PlayerStates[NextPickPlayer].DeclaredTenPai.has_value() &&
             GetWallGameDeclaration(NextPickPlayer) == WallGameDeclaration::Manual) {
             System.Frontend->ProcessCommand(MahjongFrontend::Command::ReadyForWallGameDeclaration);
         }

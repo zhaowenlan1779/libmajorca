@@ -56,6 +56,8 @@ add_library(majorca STATIC
     WinMatcher/Patterns/Pattern.h
     WinMatcher/Patterns/RiichiPatterns.cpp
     WinMatcher/Patterns/RiichiPatterns.h
+    WinMatcher/RiichiShanten.cpp
+    WinMatcher/RiichiShanten.h
     WinMatcher/RiichiWinMatcher.cpp
     WinMatcher/RiichiWinMatcher.h
     WinMatcher/TemplateWinMatcher.cpp

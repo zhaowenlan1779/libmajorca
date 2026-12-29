@@ -6,6 +6,7 @@
 #include <cassert>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 #include "Core/Common.h"
@@ -119,16 +120,13 @@ std::vector<FTile> ParseTilesSpec(std::string_view Spec);
 
 // Does not check if the target tile actually exists
 constexpr bool CanRepresent(const FTile& RealTile, const FTile& TargetTile) {
-    if (RealTile.Suit != TileSuit::Wild && RealTile.Suit != TargetTile.Suit) {
-        return false;
+    if (RealTile.Suit == TileSuit::Wild) {
+        // Ww is unrestricted. A ranked wild such as 7w only matches numbered sevens.
+        return RealTile.Rank == -1 ||
+               (IsNumberedSuit(TargetTile.Suit) && RealTile.Rank == TargetTile.Rank);
     }
-    if (RealTile.Rank == TargetTile.Rank) {
-        return true;
-    }
-    if (RealTile.Rank == -1 && IsNumberedSuit(TargetTile.Suit)) {
-        return true;
-    }
-    return false;
+    return RealTile.Suit == TargetTile.Suit &&
+           (RealTile.Rank == -1 || RealTile.Rank == TargetTile.Rank);
 }
 
 enum class ExposureType : uint8 {
@@ -230,6 +228,8 @@ struct FPlayerInfo {
     bool bDisqualified = false;
     int32 WinMultiplier = 1;
     ChonboReason DelayedChonbo{};
+    bool bHandRevealed = false;
+    std::optional<bool> DeclaredTenPai;
 };
 
 struct FGameCommonData {
@@ -325,6 +325,7 @@ enum class TranscriptEventType : uint8 {
     GameEnd,
     CharlestonPick,
     RevealDora,
+    RevealHand,
 
     // Event only (not on transcript)
     RevealUraDora,

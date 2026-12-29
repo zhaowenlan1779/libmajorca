@@ -183,6 +183,7 @@ public:
                               const RiichiPatternOptions& RiichiPatternOptions,
                               const RiichiWinOptions& RiichiOptions);
     virtual ~RiichiWinMatcher() override;
+    std::vector<FTile> GetWaitingTilesInForm(const FHand& Hand) const override;
 
 private:
     virtual bool DoesConcealedKongChangeForm(int32 Player, const FHand& Hand,

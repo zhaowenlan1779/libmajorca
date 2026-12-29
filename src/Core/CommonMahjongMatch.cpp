@@ -11,16 +11,21 @@ CommonMahjongMatch::CommonMahjongMatch(MahjongServerSystem& InSystem,
     : System(InSystem), Options(std::move(InOptions)) {}
 CommonMahjongMatch::~CommonMahjongMatch() = default;
 
-bool CommonMahjongMatch::IsPlayerTop(int32 Player) const {
+bool CommonMahjongMatch::IsPlayerTop(int32 Player,
+                                     const std::vector<int32>& PendingScores) const {
     const auto& PlayerStates = Game->GameInfo.PlayerPersistentStates;
+    // Wall payments are applied when GameEnd is published, after the repeat decision.
+    const auto Score = [&](std::size_t i) {
+        return PlayerStates[i].Score + (PendingScores.empty() ? 0 : PendingScores[i]);
+    };
     for (std::size_t i = 0; i < PlayerStates.size(); ++i) {
         if (static_cast<int32>(i) == Player) {
             continue;
         }
-        if (PlayerStates[i].Score > PlayerStates[Player].Score) {
+        if (Score(i) > Score(Player)) {
             return false;
         }
-        if (PlayerStates[i].Score == PlayerStates[Player].Score &&
+        if (Score(i) == Score(Player) &&
             (!Options.bTopGoesToFirstPlayer || static_cast<int32>(i) < Player)) {
             return false;
         }
@@ -35,7 +40,7 @@ CommonMahjongMatch::OyaRepeat CommonMahjongMatch::CheckOyaRepeat(
     const auto& PlayerSeats = Game->GameInfo.CommonData.PlayerSeats;
     const int32 OyaPlayer =
         std::find(PlayerSeats.begin(), PlayerSeats.end(), 0) - PlayerSeats.begin();
-    const bool bIsTop = IsPlayerTop(OyaPlayer);
+    const bool bIsTop = IsPlayerTop(OyaPlayer, Event.ScoreChanges);
 
     std::vector<int32> Winners;
     std::vector<int32> Chonbos;

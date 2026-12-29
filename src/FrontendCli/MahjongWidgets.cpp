@@ -473,8 +473,9 @@ void DiscardsWindow::Update(const FDiscards& Discards, bool bIsLastDiscard, bool
         }
         Rows.emplace_back(Row);
     }
-    auto& LastRow = Rows.back();
-    if (bIsLastDiscard && Discards.TileOrientations.back() != TileOrientation::Taken) {
+    if (bIsLastDiscard && !Rows.empty() &&
+        Discards.TileOrientations.back() != TileOrientation::Taken) {
+        auto& LastRow = Rows.back();
         LastRow.Highlight.resize(LastRow.Tiles.size(), HighlightType::Normal);
         LastRow.Highlight.back() = bIsPicked ? HighlightType::Selected : HighlightType::Active;
     }
@@ -986,6 +987,7 @@ static void DrawScoreBox(WINDOW* Window, int Y, int X, int32 Seat, int32 InitSco
 
 void WinDialog::UpdateCommon(const FGameInfo& GameInfo, const FTranscriptEvent& ScoreEvent) {
     StartTime = std::chrono::system_clock::now();
+    werase(Window);
     box(Window, 0, 0);
 
     // Draw game info state
@@ -1209,8 +1211,37 @@ void WinDialog::UpdateNoGame(const FGameInfo& GameInfo, const FTranscriptEvent& 
     };
     assert(NoGameEvent.Type == TranscriptEventType::GameEnd);
 
-    const auto& Title = GameEndReasonText.at(static_cast<GameEndReason>(NoGameEvent.Data[0]));
+    const auto Reason = static_cast<GameEndReason>(NoGameEvent.Data[0]);
+    const auto& Title = GameEndReasonText.at(Reason);
     mvwaddnstr(Window, 2, Dimensions.width / 2 - Title.size() / 2, Title.data(), Title.size());
+
+    constexpr std::array Seats{"East", "South", "West", "North"};
+    for (std::size_t P = 0; P < GameInfo.PlayerStates.size(); ++P) {
+        const auto& State = GameInfo.PlayerStates[P];
+        const auto Seat = GameInfo.CommonData.PlayerSeats[P];
+        const auto Y = 7 + Seat * 3;
+        if (State.bHandRevealed) {
+            auto Hand = State.Hand;
+            SortHand(Hand);
+            const auto Tiles = GetPrettyString(Hand.PureHand, {});
+            mvwaddstr(Window, Y, 4, Seats[Seat]);
+            mvwaddchnstr(Window, Y, 12, Tiles.data(), Tiles.size());
+        } else if (State.DeclaredTenPai.has_value()) {
+            mvwaddstr(Window, Y, 4, Seats[Seat]);
+            mvwaddstr(Window, Y, 12, *State.DeclaredTenPai ? "Tenpai" : "No-ten");
+        }
+    }
+    if (Reason == GameEndReason::Chonbo) {
+        for (const auto& E : Parent.GameView.Transcript) {
+            if (E.Type != TranscriptEventType::Chonbo)
+                continue;
+            const auto Seat = GameInfo.CommonData.PlayerSeats[E.Player];
+            mvwaddstr(Window, 7 + Seat * 3, 4, Seats[Seat]);
+            mvwaddstr(Window, 7 + Seat * 3, 44,
+                      E.Data.front() == static_cast<int32>(ChonboReason::NoTenRiichi)
+                          ? "No-ten Riichi" : "Chonbo");
+        }
+    }
 }
 
 void WinDialog::NextPage() {
@@ -1436,7 +1467,7 @@ void GameScreen::StartCall(bool bStartDiscardIfCancelled) {
         {CallType::Flower, "Flower"},
         {CallType::Riichi, "Riichi"},
         {CallType::JokerExchange, "Joker Exchange"},
-        {CallType::DeclareNoGame, "No Game"},
+        {CallType::DeclareNoGame, "No Game (Nine Nines)"},
         {CallType::DeadHand, "Dead Hand"},
     }};
     std::vector<std::vector<chtype>> Choices;
@@ -1469,9 +1500,12 @@ void GameScreen::StartCall(bool bStartDiscardIfCancelled) {
                     EventSelector.reset();
                 },
                 false, true, /*isMultiple*/ AllowedCalls[Item].first != CallType::Chow);
-            EventSelector->Initialize();
-            if (EventSelector) {
-                App.AddDialog(EventSelector);
+            // Completing a call can synchronously replace the selector on a
+            // replacement draw. Keep this one alive until Initialize returns.
+            auto Selector = EventSelector;
+            Selector->Initialize();
+            if (EventSelector == Selector) {
+                App.AddDialog(Selector);
             }
         },
         std::move(OnCancel));
@@ -1534,14 +1568,52 @@ void GameScreen::StartDiscard() {
     }
 }
 
+// Both decisions use Data[0] == 1 for yes. Escape keeps the required
+// decision open rather than silently declaring no-ten or passing the deal.
+void GameScreen::StartDeclaration(TranscriptEventType Type, bool AllowYes) {
+    CancelInteractive();
+    const bool Wall = Type == TranscriptEventType::WallGameDeclaration;
+    std::vector<std::vector<chtype>> Choices;
+    const auto Add = [&](std::string_view Text) { Choices.emplace_back(Text.begin(), Text.end()); };
+    if (!Wall || AllowYes)
+        Add(Wall ? "Declare tenpai" : "Continue as dealer");
+    Add(Wall ? "Declare no-ten" : "Do not repeat");
+    const auto& Hand = Hands[0]->GetDimensions();
+    const auto Rect = GetMenuRect(Hand.y, Hand.x + Hand.width, Choices);
+    Menu = std::make_shared<ScrollableMenu>(
+        Rect, std::move(Choices),
+        [this, Type, AllowYes](int32 Item) {
+            CancelInteractive();
+            System.Client->SendInput(
+                {.Type = Type, .Player = System.SelfPlayerIdx, .Data = {AllowYes && Item == 0}});
+        },
+        [] {});
+    Menu->Update();
+    App.AddChild(Menu);
+    App.AddDialog(Menu);
+}
+
 void GameScreen::StartWinDialog() {
     const auto& LastEvent = GameView.Transcript.back();
     assert(LastEvent.Type == TranscriptEventType::GameEnd);
 
     std::vector<WinDialog::Page> Pages;
     if (LastEvent.Data[0] != static_cast<int32>(GameEndReason::Normal)) {
-        const auto& [LastGameInfo, _] = GameView.WinSnapshot.back();
-        Pages.emplace_back(WinDialog::NoGamePage{LastEvent}, LastGameInfo);
+        auto Info = GameView.WinSnapshot.back().first;
+        auto Result = LastEvent;
+        if (LastEvent.Data.front() == static_cast<int32>(GameEndReason::Chonbo)) {
+            // Chonbo scores were already applied before the final snapshot.
+            Result.ScoreChanges.assign(Info.PlayerStates.size(), 0);
+            for (const auto& E : GameView.Transcript) {
+                if (E.Type != TranscriptEventType::Chonbo)
+                    continue;
+                for (std::size_t P = 0; P < E.ScoreChanges.size(); ++P) {
+                    Info.PlayerPersistentStates[P].Score -= E.ScoreChanges[P];
+                    Result.ScoreChanges[P] += E.ScoreChanges[P];
+                }
+            }
+        }
+        Pages.emplace_back(std::move(Result), std::move(Info));
     }
     for (std::size_t i = 0; i < GameView.WinSnapshot.size() - 1; ++i) {
         const auto& [WinGameInfo, EventIdx] = GameView.WinSnapshot[i];
@@ -1559,13 +1631,18 @@ void GameScreen::StartWinDialog() {
 
         Pages.emplace_back(WinDialog::WinPage{*Win, GameView.Transcript[j], WinEvent}, WinGameInfo);
     }
-    WinnerDialog = std::make_shared<WinDialog>(*this, WinDialogOptions{}, std::move(Pages), [this] {
-        System.Client->SendInput({
-            .Type = TranscriptEventType::GameEndOk,
-            .Player = System.SelfPlayerIdx,
+    const bool AskDealer = LastEvent.Data.at(1) &&
+                           GameView.GameInfo.CommonData.PlayerSeats[System.SelfPlayerIdx] == 0;
+    WinnerDialog = std::make_shared<WinDialog>(*this, WinDialogOptions{}, std::move(Pages),
+        [this, AskDealer] {
+            WinnerDialog.reset();
+            if (AskDealer) {
+                StartDeclaration(TranscriptEventType::GameEndOk);
+            } else {
+                System.Client->SendInput({.Type = TranscriptEventType::GameEndOk,
+                                          .Player = System.SelfPlayerIdx});
+            }
         });
-        WinnerDialog.reset();
-    });
     App.AddChild(WinnerDialog);
     App.AddDialog(WinnerDialog);
 }
@@ -1615,6 +1692,11 @@ void GameScreen::ProcessCommand(Command Cmd) {
     }
     case Command::ReadyForDiscard: {
         StartCall(true);
+        break;
+    }
+    case Command::ReadyForWallGameDeclaration: {
+        StartDeclaration(TranscriptEventType::WallGameDeclaration,
+                         WinMatch.IsTenPaiAtWallGame(System.SelfPlayerIdx));
         break;
     }
     case Command::ReadyForGameEnd: {
@@ -1987,8 +2069,10 @@ static std::vector<FTile> TryAutoAssign(const std::vector<FTile>& Target,
                                         const std::vector<FTile>& PureHand,
                                         const std::vector<FTile>& SelectedTiles, bool bIsMultiple) {
 
-    std::map<FTile, std::size_t> TargetTileCount;
-    std::map<FTile, std::vector<FTile>> AssignedTiles;
+    // A red five belongs to the same group as the other three fives.
+    // Keep the actual tile types when submitting the selection.
+    std::map<FTile, std::size_t, TileComparatorSuitRank> TargetTileCount;
+    std::map<FTile, std::vector<FTile>, TileComparatorSuitRank> AssignedTiles;
     for (const auto& Tile : Target) {
         ++TargetTileCount[Tile];
     }
@@ -1997,8 +2081,7 @@ static std::vector<FTile> TryAutoAssign(const std::vector<FTile>& Target,
     std::sort(Hand.begin(), Hand.end());
     for (const auto& Tile : SelectedTiles) {
         EraseSingle(Hand, Tile);
-        const FTile Key{.Suit = Tile.Suit, .Rank = Tile.Rank};
-        AssignedTiles[Key].emplace_back(Tile);
+        AssignedTiles[Tile].emplace_back(Tile);
     }
 
     const TileComparatorSuitRank TileCmp;
@@ -2012,14 +2095,14 @@ static std::vector<FTile> TryAutoAssign(const std::vector<FTile>& Target,
         const auto NumTilesInHand = static_cast<std::size_t>(End - Begin);
         // There are multiple possible tiles. If the order does not matter (bIsMultiple), this
         // is permissible if we take all the tiles
-        if (*Begin != *(End - 1) && (!bIsMultiple || Remainder < NumTilesInHand)) {
+        if (Remainder > NumTilesInHand ||
+            (*Begin != *(End - 1) && (!bIsMultiple || Remainder < NumTilesInHand))) {
             return {};
         }
-        assert(Remainder <= NumTilesInHand);
         AssignedTiles[Tile].insert(AssignedTiles[Tile].end(), Begin, Begin + Remainder);
     }
 
-    std::map<FTile, std::size_t> TileIndices;
+    std::map<FTile, std::size_t, TileComparatorSuitRank> TileIndices;
     std::vector<FTile> Out;
     for (const auto& Tile : Target) {
         assert(TileIndices[Tile] < AssignedTiles[Tile].size());

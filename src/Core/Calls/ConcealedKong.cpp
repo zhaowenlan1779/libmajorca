@@ -1,7 +1,7 @@
 // Copyright 2024 Pengfei Zhu
 // Refer to LICENSE file included.
 
-#include <map>
+#include <algorithm>
 #include "Core/Calls/ConcealedKong.h"
 #include "Core/Calls/Exposure.h"
 #include "Core/CommonMahjongCommon.h"
@@ -18,40 +18,14 @@ AllowedEvents ConcealedKong::GetAllowedEvents(int32 Player, const FHand& SortedH
     if (!CheckBasic(Player)) {
         return {};
     }
-    if (!Parent.GameInfo.PlayerStates[Player].bRiichi) {
-        auto CandidateCalls = FindCalls(SortedHand, {.Suit = TileSuit::Wild, .Rank = -1},
-                                        ExposureType::ConcealedKong, Parent.AllTiles());
-        return ToAllowedEvents(CallType::ConcealedKong, Player, std::move(CandidateCalls), false);
-    }
-
-    auto CandidateCalls = FindCalls(SortedHand, {.Suit = TileSuit::Wild, .Rank = -1},
-                                    ExposureType::ConcealedKong, Parent.AllTiles());
-    std::vector<AllowedCall> Out{};
-    for (auto& Call : CandidateCalls) {
-        // Assign actual tiles according to the Call
-        auto Hand = Parent.GameInfo.PlayerStates[Player].Hand.PureHand;
-        std::vector<FTile> TilesAssigned;
-        for (const auto& Tile : Call.Tiles) {
-            auto It = std::find_if(Hand.begin(), Hand.end(),
-                                   [&Tile](const FTile& It) { return IsSameSuitRank(It, Tile); });
-            assert(It != Hand.end());
-            TilesAssigned.emplace_back(*It);
-            Hand.erase(It);
-        }
-
-        const FTranscriptEvent CandidateEvent{
-            .Type = TranscriptEventType::Call,
-            .Player = Player,
-            .Tiles = std::move(TilesAssigned),
-            .Data = {static_cast<int32>(CallType::ConcealedKong),
-                     static_cast<int32>(Call.FirstTile.Suit), Call.FirstTile.Rank},
-        };
-        if (ValidateCall(CandidateEvent)) {
-            Out.emplace_back(std::move(Call));
-        }
-    }
-
-    return ToAllowedEvents(CallType::ConcealedKong, Player, std::move(Out), true);
+    // A full wild enumerates every target without supplying a tile to the kong.
+    auto Calls = FindCalls(SortedHand, {.Suit = TileSuit::Wild, .Rank = -1},
+                           ExposureType::ConcealedKong, Parent.AllTiles());
+    const bool ForceLast =
+        Parent.GameInfo.PlayerStates[Player].bRiichi && !Options.bAllowSlideAfterRiichi;
+    auto Out = ToAllowedEvents(CallType::ConcealedKong, Player, std::move(Calls), ForceLast);
+    std::erase_if(Out.Calls, [this](const auto& Choice) { return !ValidateCall(Choice.Event); });
+    return Out;
 }
 
 bool ConcealedKong::CheckBasic(int32 Player) const {

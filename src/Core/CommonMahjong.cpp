@@ -129,8 +129,21 @@ bool CommonMahjong::ProcessInput(int32 Player, FTranscriptEvent Event) {
         ResetPendingCalls();
     }
     if (PendingCalls.empty() && PendingNoGame) {
+        auto Reason = *PendingNoGame;
+        const auto Reveals = Rules.NoGame->GetReveals(*this, Reason, GetWinMatcher());
+        for (const auto& R : Reveals) {
+            PublishEvent({.Type = TranscriptEventType::RevealHand,
+                          .Player = R.Player,
+                          .Tiles = GameInfo.PlayerStates[R.Player].Hand.PureHand});
+        }
+        for (const auto& R : Reveals) {
+            if (R.Penalty != ChonboReason::None) {
+                PlayerChonbo(R.Player, R.Penalty);
+                Reason = GameEndReason::Chonbo;
+            }
+        }
         Parent.OnGameEnd({.Type = TranscriptEventType::GameEnd,
-                          .Data = {static_cast<int32>(*PendingNoGame)}});
+                          .Data = {static_cast<int32>(Reason)}});
         return true;
     }
     if (PendingCalls.empty() && NextPickPlayer != -1) {
