@@ -10,10 +10,10 @@ using namespace RiichiAI;
 int Id(std::string_view Text) {
     return Index(ParseTilesSpec(Text).front());
 }
-int Distance(std::string_view Text, int Melds = 0) {
-    return Shanten(CountTiles(ParseTilesSpec(Text)), Melds);
+int Distance(std::string_view Text, int NumExposures = 0) {
+    return Shanten(CountTiles(ParseTilesSpec(Text)), NumExposures);
 }
-FExposure Meld(ExposureType Type, std::string_view Text) {
+FExposure MakeExposure(ExposureType Type, std::string_view Text) {
     auto Tiles = ParseTilesSpec(Text);
     return {.Type = Type, .Tiles = Tiles, .OriginalTiles = Tiles};
 }
@@ -24,7 +24,7 @@ Opponent ReadThreat(Table& T) {
 }
 } // namespace
 
-TEST_CASE("Riichi hand distance includes open melds and special forms", "[AI]") {
+TEST_CASE("Riichi hand distance includes exposures and special forms", "[AI]") {
     // Open-hand positions from the original ComputeShanTen tests.
     CHECK(Distance("23m407s", 3) == 1);
     CHECK(Distance("238m13s16z", 2) == 2);
@@ -82,7 +82,7 @@ TEST_CASE("The shanten prefilter preserves exact waits", "[AI]") {
         if (I % 7 == 0)
             H.PureHand = ParseTilesSpec("112233p44s1155z1m");
         if (I % 9 == 0) {
-            H.Exposures = {Meld(ExposureType::Chow, "123m")};
+            H.Exposures = {MakeExposure(ExposureType::Chow, "123m")};
             H.PureHand = ParseTilesSpec("456s234789p4z");
         }
         SortHand(H);
@@ -99,7 +99,7 @@ TEST_CASE("AI counts physical tiles once and ignores private information", "[AI]
     G.UraDoraIndicators = ParseTilesSpec("5m");
     G.DoraIndicators = ParseTilesSpec("2m");
     G.PlayerStates[2].Discards = {ParseTilesSpec("2m"), {TileOrientation::Taken}};
-    T.Hand(3).Exposures = {Meld(ExposureType::Chow, "123m")};
+    T.Hand(3).Exposures = {MakeExposure(ExposureType::Chow, "123m")};
     auto Left = Unseen(G, 0, T.Match.Rules.CommonOptions.WallTiles);
     CHECK(Left[Id("2m")] == 2);
     CHECK(Left[Id("5m")] == 3);
@@ -133,7 +133,8 @@ TEST_CASE("Genbutsu can still incur responsibility", "[AI]") {
     Table T;
     T.PrepareTurn();
     T.Hand(0).PureHand = ParseTilesSpec("7z");
-    T.Hand(1).Exposures = {Meld(ExposureType::Pung, "555z"), Meld(ExposureType::Pung, "666z")};
+    T.Hand(1).Exposures = {MakeExposure(ExposureType::Pung, "555z"),
+                           MakeExposure(ExposureType::Pung, "666z")};
     T.Game().GameInfo.PlayerStates[1].Discards.Tiles = ParseTilesSpec("7z");
     REQUIRE(ReadThreat(T).Danger[Id("7z")].Responsibility == 0);
     T.Match.Rules.WinOptions.YakumanResponsibility = {ToPatternID(RiichiPatterns::MajorDragons)};
@@ -151,8 +152,8 @@ TEST_CASE("Exposures constrain the opponent's possible yaku", "[AI]") {
     T.Hand(0).PureHand.clear();
     auto& Sets = T.Hand(1).Exposures;
     SECTION("Four simple sets require a simple pair") {
-        Sets = {Meld(ExposureType::Chow, "234m"), Meld(ExposureType::Chow, "456p"),
-                Meld(ExposureType::Chow, "678s"), Meld(ExposureType::Chow, "345m")};
+        Sets = {MakeExposure(ExposureType::Chow, "234m"), MakeExposure(ExposureType::Chow, "456p"),
+                MakeExposure(ExposureType::Chow, "678s"), MakeExposure(ExposureType::Chow, "345m")};
         auto O = ReadThreat(T);
         CHECK(O.Tanyao);
         CHECK(O.Danger[Id("1m")].Ron == 0);
@@ -161,21 +162,21 @@ TEST_CASE("Exposures constrain the opponent's possible yaku", "[AI]") {
         CHECK(ReadThreat(T).Danger[Id("5p")].Ron == 0);
     }
     SECTION("Outside sets") {
-        Sets = {Meld(ExposureType::Chow, "123m"), Meld(ExposureType::Chow, "789p"),
-                Meld(ExposureType::Pung, "999s")};
+        Sets = {MakeExposure(ExposureType::Chow, "123m"), MakeExposure(ExposureType::Chow, "789p"),
+                MakeExposure(ExposureType::Pung, "999s")};
         auto O = ReadThreat(T);
         CHECK(O.Cardinals);
         CHECK(O.Danger[Id("5s")].Ron < O.Danger[Id("2s")].Ron);
     }
     SECTION("Flush") {
-        Sets = {Meld(ExposureType::Chow, "123p"), Meld(ExposureType::Chow, "789p")};
+        Sets = {MakeExposure(ExposureType::Chow, "123p"), MakeExposure(ExposureType::Chow, "789p")};
         auto O = ReadThreat(T);
         CHECK(O.FlushSuit == 2);
         CHECK(O.Danger[Id("2p")].Ron > O.Danger[Id("2s")].Ron);
     }
     SECTION("Only yakuhai back is plausible") {
-        Sets = {Meld(ExposureType::Chow, "123m"), Meld(ExposureType::Chow, "456p"),
-                Meld(ExposureType::Chow, "678s")};
+        Sets = {MakeExposure(ExposureType::Chow, "123m"), MakeExposure(ExposureType::Chow, "456p"),
+                MakeExposure(ExposureType::Chow, "678s")};
         T.Hand(0).PureHand = ParseTilesSpec("1122556677z");
         auto O = ReadThreat(T);
         CHECK(O.YakuhaiBack);
@@ -283,6 +284,38 @@ TEST_CASE("The AI follows Riichi with a legal sideways tenpai discard", "[AI]") 
     CHECK_FALSE(AI.TakeAction().has_value());
 }
 
+TEST_CASE("The AI can discard the last tile in hand after immediate exposed Riichi", "[AI]") {
+    auto O = MakeOptions(MultiRon::AllowAll);
+    O.Riichi.bAllowRiichiAfterExposure = true;
+    O.Riichi.bAllowRiichiImmediatelyAfterExposure = true;
+    Table T(O);
+    T.PrepareTurn();
+    T.Hand(1).PureHand = ParseTilesSpec("23m444m77s23466p7z");
+    REQUIRE(T.DiscardOne());
+    REQUIRE(T.Match.ProcessInput(2, {.Type = Event::Pass, .Player = 2}));
+    REQUIRE(T.Match.ProcessInput(1, {.Type = Event::Call,
+                                     .Player = 1,
+                                     .Tiles = ParseTilesSpec("123m"),
+                                     .Data = {static_cast<int>(CallType::Chow), 0, 1}}));
+    auto& G = T.Game();
+    MahjongClientSystem Client;
+    Client.SelfPlayerIdx = 1;
+    RiichiMahjongPlayer V(O, Client);
+    V.GameInfo = G.GameInfo;
+    V.Transcript = G.Transcript;
+    V.NextDiscardPlayer = 1;
+    Client.Frontend = std::make_unique<Frontend>(V, 1, O);
+    REQUIRE(T.Call(1, CallType::Riichi));
+    static_cast<MahjongPlayer&>(V).ProcessEvent(G.Transcript.back());
+    const auto Discard = static_cast<Frontend&>(*Client.Frontend).TakeAction();
+    REQUIRE(Discard);
+    REQUIRE(Discard->Type == Event::Discard);
+    CHECK(Discard->Tiles == ParseTilesSpec("7z"));
+    CHECK_FALSE(Discard->bIsLastPickedTile);
+    CHECK(Discard->Data.front() == static_cast<int>(TileOrientation::Sideways));
+    CHECK(T.Match.ProcessInput(1, *Discard));
+}
+
 TEST_CASE("Dora support and three-run patterns only use attainable tiles", "[AI]") {
     Counts Left{}, Bonus{};
     Left.fill(4);
@@ -355,6 +388,143 @@ TEST_CASE("A blocked sequence improves ease without adding copies", "[AI]") {
     CHECK(WaitQuality(P.Improvements, Left) < Normal);
     Left[Id("8s")] = 0;
     CHECK(Analyze(Hand, 0, Left).Ukeire == 0);
+}
+
+TEST_CASE("Projected Ron waits use the table's furiten rules", "[AI][Variants]") {
+    Table T;
+    T.PrepareTurn();
+    auto& O = T.Match.Rules;
+    bool BlockAll = false, BlockOne = false;
+    SECTION("A discard blocks the whole wait") { BlockAll = true; }
+    SECTION("Only one side is blocked") {
+        O.WinOptions.bPartialHuriTen = true;
+        BlockOne = true;
+    }
+    SECTION("Discards do not create furiten") { O.WinOptions.bHuriTenByDiscard = false; }
+    MahjongClientSystem Client;
+    Client.SelfPlayerIdx = 0;
+    RiichiMahjongPlayer V(O, Client);
+    V.GameInfo = T.Game().GameInfo;
+    V.Transcript = T.Game().Transcript;
+    V.Transcript.back().Tiles = ParseTilesSpec("7z");
+    V.NextDiscardPlayer = 0;
+    auto& Mine = V.GameInfo.PlayerStates[0];
+    Mine.Hand.PureHand = ParseTilesSpec("23m456s234789p44z7z");
+    Mine.Discards.Tiles = ParseTilesSpec("1m");
+    const auto Ranked = RankDiscards(V, 0, O, Style::Balanced);
+    const auto It = std::find_if(Ranked.begin(), Ranked.end(), [](const auto& Move) {
+        return Move.Discard.Tiles == ParseTilesSpec("7z");
+    });
+    REQUIRE(It != Ranked.end());
+    CHECK(It->Furiten == BlockAll);
+    CHECK(It->HasYaku == !BlockAll);
+    CHECK(It->WaitQuality == (BlockAll ? 0. : BlockOne ? 3.4 : 3.4 + 3 * 1.15));
+    CHECK(Mine.Discards.Tiles == ParseTilesSpec("1m"));
+}
+
+TEST_CASE("Bots consider declaration costs and winning requirements", "[AI][Variants]") {
+    Table T;
+    T.PrepareTurn();
+    auto& O = T.Match.Rules;
+    std::string_view Hand = "123m24s234789p44z7z";
+    bool Declare = false;
+    SECTION("Ordinary riichi supplies the missing yaku") { Declare = true; }
+    SECTION("One han is insufficient") { O.WinOptions.MinRequiredHan = 2; }
+    SECTION("A costly riichi on an already scoring hand") {
+        Hand = "23m456s234789p44z7z";
+        O.Riichi.Price = 5000;
+    }
+    SECTION("A fourth riichi ends the hand") {
+        for (int i : {1, 2, 3})
+            T.Game().GameInfo.PlayerStates[i].bRiichi = true;
+    }
+    SECTION("The same fourth riichi can continue") {
+        O.NoGame.bAbortOnFourRiichi = false;
+        for (int i : {1, 2, 3})
+            T.Game().GameInfo.PlayerStates[i].bRiichi = true;
+        Declare = true;
+    }
+    MahjongClientSystem Client;
+    Client.SelfPlayerIdx = 0;
+    RiichiMahjongPlayer V(O, Client);
+    V.GameInfo = T.Game().GameInfo;
+    V.Transcript = {{.Type = Event::Discard, .Player = 0, .Tiles = ParseTilesSpec("9s")},
+                    {.Type = Event::Pick, .Player = 0, .Tiles = ParseTilesSpec("7z")}};
+    V.NextDiscardPlayer = 0;
+    V.GameInfo.PlayerStates[0].Hand.PureHand = ParseTilesSpec(Hand);
+    V.UpdateAllowedCalls();
+    const auto Move = Decide(V, 0, O, Style::Attack, MahjongFrontend::Command::ReadyForDiscard);
+    CHECK(Move.Type == (Declare ? Event::Call : Event::Discard));
+    if (Declare)
+        CHECK(Move.Data.front() == static_cast<int>(CallType::Riichi));
+}
+
+TEST_CASE("Four kongs tactics and responsibility depend on a replacement draw",
+          "[AI][Variants]") {
+    Table T;
+    T.PrepareTurn();
+    auto& O = T.Match.Rules;
+    O.WinOptions.bAllowFourKongsTsumoWithoutPair = true;
+    O.WinOptions.YakumanResponsibility = {ToPatternID(RiichiPatterns::FourKongs)};
+    O.NoGame.FourKongs = NoGameOptions::FourKongsTiming::Immediately;
+    bool Draw = false;
+    SECTION("Same-player exception") { Draw = true; }
+    SECTION("Even one player's four kongs abort") {
+        O.NoGame.FourKongsBySamePlayer = NoGameOptions::SamePlayerRule::NoException;
+    }
+    SECTION("Fourth kong replacement before the draw") {
+        O.NoGame.FourKongsBySamePlayer = NoGameOptions::SamePlayerRule::NoException;
+        O.NoGame.FourKongs = NoGameOptions::FourKongsTiming::AfterDiscard;
+        Draw = true;
+    }
+    auto& H = T.Hand(1);
+    H.Exposures = {MakeExposure(ExposureType::OpenKong, "1111p"),
+                   MakeExposure(ExposureType::OpenKong, "2222p"),
+                   MakeExposure(ExposureType::OpenKong, "3333p")};
+    H.PureHand = ParseTilesSpec("111m7z");
+    T.Hand(0).PureHand = ParseTilesSpec("1m");
+    const auto Danger = ReadThreat(T).Danger[Id("1m")];
+    CHECK((Danger.Responsibility > 0) == Draw);
+    CHECK((Danger.Call >= 3) == Draw);
+
+    MahjongClientSystem Client;
+    Client.SelfPlayerIdx = 1;
+    RiichiMahjongPlayer V(O, Client);
+    V.GameInfo = T.Game().GameInfo;
+    V.Transcript = {{.Type = Event::Discard, .Player = 0, .Tiles = ParseTilesSpec("1m")}};
+    V.NextPickPlayer = 1;
+    V.GameInfo.PlayerStates[3].bRiichi = true;
+    V.UpdateAllowedCalls();
+    const auto Move = Decide(V, 1, O, Style::Balanced, MahjongFrontend::Command::ReadyForCall);
+    CHECK(Move.Type == (Draw ? Event::Call : Event::Pass));
+    if (Draw)
+        CHECK(Move.Data.front() == static_cast<int>(CallType::OpenKong));
+}
+
+TEST_CASE("An optional dealer repeat accounts for extensions", "[AI][Variants]") {
+    Table T;
+    T.PrepareTurn();
+    auto& O = T.Match.Rules;
+    O.CommonOptions.bIsOyaRepeatOptional = true;
+    MahjongClientSystem Client;
+    Client.SelfPlayerIdx = 0;
+    RiichiMahjongPlayer V(O, Client);
+    V.GameInfo = T.Game().GameInfo;
+    auto& G = V.GameInfo;
+    auto Repeat = [&] {
+        return Decide(V, 0, O, Style::Balanced, MahjongFrontend::Command::ReadyForGameEnd).Data[0];
+    };
+    G.CommonData.SetIndex = O.CommonOptions.RegularNumSets;
+    G.CommonData.GameIndex = O.CommonOptions.NumGamesPerSet;
+    G.PlayerPersistentStates[0].Score = 28000;
+    CHECK(Repeat() == 1);
+    G.PlayerPersistentStates[0].Score = 31000;
+    CHECK(Repeat() == 0);
+    G.PlayerPersistentStates[0].Score = 28000;
+    G.CommonData.SetIndex = O.CommonOptions.MaxNumSets;
+    CHECK(Repeat() == 0);
+    G.PlayerPersistentStates[1].Score = 29000;
+    CHECK(Repeat() == 1);
 }
 
 TEST_CASE("Riichi weighs improving draws against winning now", "[AI]") {
@@ -527,7 +697,7 @@ TEST_CASE("Release lone honors early before they become dangerous", "[AI]") {
         G.PlayerStates[1].bRiichi = true;
         CHECK(Score("5z").EarlyHonor == 0);
         G.PlayerStates[1].bRiichi = false;
-        G.PlayerStates[1].Hand.Exposures = {Meld(ExposureType::Pung, "999m")};
+        G.PlayerStates[1].Hand.Exposures = {MakeExposure(ExposureType::Pung, "999m")};
         CHECK(Score("5z").EarlyHonor == 0);
     }
     SECTION("Pung risk returns over the first five discards") {

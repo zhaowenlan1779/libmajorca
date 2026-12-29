@@ -9,11 +9,14 @@ namespace RiichiAI {
 using RiichiHand::Counts;
 using RiichiHand::CountTiles;
 using RiichiHand::Index;
-using RiichiHand::MeldCount;
+using RiichiHand::ExposureCount;
 using RiichiHand::Shanten;
 using RiichiHand::TileAt;
 Counts Unseen(const FGameInfo& Game, int Self, std::span<const FTile> Wall);
-bool ValueHonor(int Tile, int Seat, int Round);
+int ValueHonorHan(int Tile, int Seat, int Round);
+inline bool ValueHonor(int Tile, int Seat, int Round) {
+    return ValueHonorHan(Tile, Seat, Round) != 0;
+}
 int Dora(int Indicator);
 
 struct Progress {
@@ -22,7 +25,7 @@ struct Progress {
     Counts Improvements{};
 };
 
-Progress Analyze(Counts Hand, int Melds, const Counts& Remaining);
+Progress Analyze(Counts Hand, int NumExposures, const Counts& Remaining);
 
 // Small shape preferences, measured separately from physical ukeire.
 double SequencePotential(const FHand& Hand, const Counts& Pure, const Counts& Left);

@@ -1051,16 +1051,16 @@ static void DrawWinningHand(WINDOW* Window, int Width, const FHand& Hand,
     if (!Tiles.empty())
         X += 2;
     Add(Winner, TileOrientation::Normal, HighlightType::Selected);
-    for (const auto& Meld : Hand.Exposures) {
-        if (Meld.Type == ExposureType::Flowers)
+    for (const auto& Exposure : Hand.Exposures) {
+        if (Exposure.Type == ExposureType::Flowers)
             continue;
         X += 2;
-        for (std::size_t i = 0; i < Meld.Tiles.size(); ++i) {
-            const bool Called = static_cast<int32>(i) == Meld.CalledTileIndex;
-            const auto Original = i < Meld.OriginalTiles.size()
-                                      ? std::optional{Meld.OriginalTiles[i]}
+        for (std::size_t i = 0; i < Exposure.Tiles.size(); ++i) {
+            const bool Called = static_cast<int32>(i) == Exposure.CalledTileIndex;
+            const auto Original = i < Exposure.OriginalTiles.size()
+                                      ? std::optional{Exposure.OriginalTiles[i]}
                                       : std::nullopt;
-            Add(Meld.Tiles[i], Called ? TileOrientation::Sideways : TileOrientation::Normal,
+            Add(Exposure.Tiles[i], Called ? TileOrientation::Sideways : TileOrientation::Normal,
                 HighlightType::Normal, Original);
         }
     }
@@ -1400,18 +1400,7 @@ void GameScreen::Update() {
                                               LastDiscardPlayer == static_cast<int32>(i),
                                               bLastDiscardWasPicked);
 
-            bool bWasLastPick = false;
-            if (!GameView.Transcript.empty() &&
-                GameView.Transcript.back().Player == static_cast<int32>(i)) {
-                const auto& LastEvent = GameView.Transcript.back();
-                if (LastEvent.Type == TranscriptEventType::Pick) {
-                    bWasLastPick = true;
-                }
-                if (LastEvent.Type == TranscriptEventType::CallFirstPhase &&
-                    LastEvent.Data[0] == static_cast<int32>(CallType::Riichi)) {
-                    bWasLastPick = true;
-                }
-            }
+            const bool bWasLastPick = GameView.HasDrawnTile(static_cast<int32>(i));
             const auto& Hand = GetHand(static_cast<int32>(i));
             if (static_cast<std::size_t>(DisplayPosition) < HighlightInfo.size()) {
                 Hands[DisplayPosition]->Update(Hand, bWasLastPick, HighlightInfo[DisplayPosition]);
@@ -1564,36 +1553,15 @@ void GameScreen::StartCall(bool bStartDiscardIfCancelled) {
 }
 
 void GameScreen::StartDiscard() {
-    const auto& Hand = GetHand();
-
-    const auto& LastEvent = GameView.Transcript.back();
-    const bool bRiichi = GameView.GameInfo.PlayerStates[System.SelfPlayerIdx].bRiichi;
-    AllowedEvents Discards{.bForceSelectLastPickedTile = bRiichi};
-    auto& Player = dynamic_cast<CommonMahjongPlayer&>(*System.Player);
-    const auto HandleTile = [this, &Player, &Discards](const FTile& Tile, bool bIsLastPicked) {
-        for (const auto Orien : {TileOrientation::Normal, TileOrientation::Sideways}) {
-            if (Player.ValidateDiscards(System.SelfPlayerIdx, {Tile}, {Orien}, bIsLastPicked) !=
-                Penalty{PenaltyType::Disallowed}) {
-                Discards.Calls.emplace_back(
-                    AllowedEvent{.Event = {.Type = TranscriptEventType::Discard,
-                                           .Player = System.SelfPlayerIdx,
-                                           .Tiles = {Tile},
-                                           .Data = {static_cast<int32>(Orien)}}});
-                return;
-            }
-        }
-    };
-    if (bRiichi) {
-        HandleTile(Player.GetLastPickedTiles().back(), true);
-    } else {
-        std::set<FTile, TileComparatorSuitRank> TileSet;
-        for (std::size_t i = 0; i < Hand.PureHand.size(); ++i) {
-            if (TileSet.count(Hand.PureHand[i])) {
-                continue;
-            }
-            TileSet.emplace(Hand.PureHand[i]);
-            HandleTile(Hand.PureHand[i], i == Hand.PureHand.size() - 1);
-        }
+    const auto& Player = dynamic_cast<CommonMahjongPlayer&>(*System.Player);
+    auto Choices = Player.GetValidDiscards(System.SelfPlayerIdx);
+    AllowedEvents Discards{.bForceSelectLastPickedTile =
+                               Choices.size() == 1 && Choices.front().Event.bIsLastPickedTile};
+    // The selector substitutes the exact physical copy chosen by the player.
+    std::set<FTile, TileComparatorSuitRank> Seen;
+    for (auto& Choice : Choices) {
+        if (Seen.insert(Choice.Event.Tiles.front()).second)
+            Discards.Calls.push_back({.Event = std::move(Choice.Event)});
     }
 
     EventSelector = std::make_shared<EventSelectionManager>(
@@ -2466,6 +2434,7 @@ static std::vector<FTranscriptEvent> GetCallCandidates(const AllowedEvents& Allo
 
 void EventSelectionManager::CompleteSelection(std::vector<FTile> Tiles) {
     const bool bIsLastPickedTile =
+        Parent.GameView.HasDrawnTile(Parent.System.SelfPlayerIdx) &&
         !CurrentSelectedTiles.empty() &&
         CurrentSelectedTiles.back().TileIdx == Parent.GetHand().PureHand.size() - 1;
 

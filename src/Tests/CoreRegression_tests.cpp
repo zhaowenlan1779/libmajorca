@@ -1,9 +1,496 @@
 #include <array>
 #include "Tests/CoreTestTable.h"
 
+TEST_CASE("A kong may sort after pungs in a scoring pattern", "[Core][Score]") {
+    Table T;
+    T.PrepareTurn();
+    auto& G = T.Game();
+    auto& Hand = T.Hand(1);
+    RiichiPatterns Expected;
+    std::string_view Kong;
+    SECTION("Three suits") {
+        Kong = "2222m";
+        Hand.PureHand = ParseTilesSpec("222s222p456m77z");
+        Expected = RiichiPatterns::ThreeSuitPungs;
+    }
+    SECTION("Big three dragons") {
+        Kong = "5555z";
+        Hand.PureHand = ParseTilesSpec("666777z456m77s");
+        Expected = RiichiPatterns::MajorDragons;
+    }
+    SECTION("Big four winds") {
+        Kong = "1111z";
+        Hand.PureHand = ParseTilesSpec("222333444z77s");
+        Expected = RiichiPatterns::MajorWinds;
+    }
+    auto Tiles = ParseTilesSpec(Kong);
+    Hand.Exposures = {{.Type = ExposureType::OpenKong, .Tiles = Tiles, .OriginalTiles = Tiles}};
+    G.Transcript = {{.Type = Event::Discard, .Player = 1},
+                    {.Type = Event::Pick, .Player = 1, .Tiles = {Hand.PureHand.back()}}};
+    const auto Win = G.GetWinMatcher().ScoreWin(1);
+    REQUIRE(Win);
+    CHECK(std::any_of(Win->Patterns.begin(), Win->Patterns.end(),
+                      [&](auto P) { return P.PatternId == ToPatternID(Expected); }));
+}
+
+TEST_CASE("Waits can count physical copies in the pure hand or the whole hand", "[Core]") {
+    auto O = MakeOptions(MultiRon::AllowAll);
+    auto& Limits = O.WinOptions.WaitOptions;
+    bool TenPai = false;
+    SECTION("Riichi counts the whole hand by default") {}
+    SECTION("Counting only the pure hand allows the wait") {
+        Limits.LimitNumRealTilesInHand = -1;
+        TenPai = true;
+    }
+    SECTION("The whole-hand limit works independently") {
+        Limits.LimitNumRealTilesInPureHand = -1;
+    }
+
+    Table T(O);
+    T.PrepareTurn();
+    auto& H = T.Hand(1);
+    H.PureHand = ParseTilesSpec("123m456s789p5z");
+    H.Exposures = {{.Type = ExposureType::Pung, .Tiles = ParseTilesSpec("555z")}};
+    const auto& Matcher = T.Game().GetWinMatcher();
+    CHECK(Matcher.IsTenPaiAtWallGame(1) == TenPai);
+    H.Exposures.front().Tiles = ParseTilesSpec("666z");
+    CHECK(Matcher.IsTenPaiAtWallGame(1));
+    H.Exposures.clear();
+    H.PureHand = ParseTilesSpec("123m456s789p5555z");
+    CHECK_FALSE(Matcher.IsTenPaiAtWallGame(1));
+}
+
+TEST_CASE("A concealed kong counts all four copies including red fives", "[Core]") {
+    auto O = MakeOptions(MultiRon::AllowAll);
+    O.WinOptions.bNoRemainingTileCountsAsTenPai = false;
+    SECTION("Count the kong in the hand") {}
+    SECTION("Count only the pure hand") {
+        O.WinOptions.WaitOptions.LimitNumRealTilesInHand = -1;
+    }
+    Table T(O);
+    T.PrepareTurn();
+    auto& H = T.Hand(1);
+    H.PureHand = ParseTilesSpec("46m123s789p11z");
+    H.Exposures = {{.Type = ExposureType::ConcealedKong, .Tiles = ParseTilesSpec("5555m")}};
+    H.Exposures.front().Tiles.back().Type = TileType::Aka;
+    const auto& Matcher = T.Game().GetWinMatcher();
+    CHECK(Matcher.GetWaitingTilesInForm(H).empty() ==
+          (O.WinOptions.WaitOptions.LimitNumRealTilesInHand == 4));
+    CHECK_FALSE(Matcher.IsTenPaiAtWallGame(1));
+}
+
+TEST_CASE("Virtual waits affect only the assigned copy count", "[Core]") {
+    auto O = MakeOptions(MultiRon::AllowAll);
+    auto& Limits = O.WinOptions.WaitOptions;
+    SECTION("The hypothetical tile is excluded") {}
+    SECTION("The hypothetical tile counts as an assignment") {
+        Limits.bWaitingInFormUsesVirtualTiles = false;
+    }
+    Table T(O);
+    T.PrepareTurn();
+    auto& H = T.Hand(1);
+    H.PureHand = ParseTilesSpec("123m456s789p5z");
+    H.Exposures = {{.Type = ExposureType::Pung, .Tiles = ParseTilesSpec("555z")}};
+    auto& Pung = H.Exposures.front();
+    const auto& Matcher = T.Game().GetWinMatcher();
+    CHECK(Matcher.GetWaitingTilesInForm(H).empty());
+    Pung.OriginalTiles = Pung.Tiles;
+    Pung.OriginalTiles.back() = {TileSuit::Wild, -1};
+    Pung.Tiles.back().Type = TileType::WildAssigned;
+    const auto Expected =
+        Limits.bWaitingInFormUsesVirtualTiles ? ParseTilesSpec("5z") : std::vector<FTile>{};
+    CHECK(Matcher.GetWaitingTilesInForm(H) == Expected);
+    auto Completed = H;
+    Completed.PureHand.push_back(H.PureHand.back());
+    SortHand(Completed);
+    CHECK_FALSE(Matcher.IsWinningInForm(Completed));
+    Pung.OriginalTiles.clear();
+    CHECK(Matcher.GetWaitingTilesInForm(H) == Expected);
+}
+
+TEST_CASE("Disabling both physical limits permits a purely structural wait", "[Core]") {
+    auto O = MakeOptions(MultiRon::AllowAll);
+    O.WinOptions.WaitOptions.LimitNumRealTilesInHand = -1;
+    O.WinOptions.WaitOptions.LimitNumRealTilesInPureHand = -1;
+    Table T(O);
+    T.PrepareTurn();
+    T.Hand(1).PureHand = ParseTilesSpec("123m456s789p5555z");
+    CHECK(T.Game().GetWinMatcher().GetWaitingTilesInForm(T.Hand(1)) == ParseTilesSpec("5z"));
+}
+
+TEST_CASE("A chow has to leave a legal discard", "[Core][Calls]") {
+    auto O = MakeOptions(MultiRon::AllowAll);
+    bool Allowed = false;
+    SECTION("No kuikae") {}
+    SECTION("A penalized discard is still possible") {
+        O.GeneralOptions.ChowSlideInExposure = PenaltyType::ImmediateChonbo;
+        Allowed = true;
+    }
+    SECTION("Allow sliding the chow") {
+        O.GeneralOptions.ChowSlideInExposure = PenaltyType::Allowed;
+        Allowed = true;
+    }
+    Table T(O);
+    T.PrepareTurn();
+    auto& H = T.Hand(1);
+    H.PureHand = ParseTilesSpec("2344m");
+    for (auto S : {"456s", "789p", "123s"})
+        H.Exposures.push_back({.Type = ExposureType::Chow, .Tiles = ParseTilesSpec(S)});
+    REQUIRE(T.DiscardOne());
+    MahjongClientSystem Client;
+    Client.SelfPlayerIdx = 1;
+    RiichiMahjongPlayer V(O, Client);
+    V.GameInfo = T.Game().GameInfo;
+    V.Transcript = T.Game().Transcript;
+    V.NextPickPlayer = 1;
+    const auto& Chow = V.GetCall(CallType::Chow);
+    CHECK(Chow.CheckCall(1, H) == Allowed);
+    CHECK(Chow.GetAllowedEvents(1, H).Calls.size() == (Allowed ? 1 : 0));
+    REQUIRE(T.Match.ProcessInput(2, {.Type = Event::Pass, .Player = 2}));
+    if (!Allowed)
+        CHECK(T.Game().NextDiscardPlayer == 1);
+    CHECK(T.Match.ProcessInput(1, {.Type = Event::Call, .Player = 1,
+                                   .Tiles = ParseTilesSpec("123m"),
+                                   .Data = {static_cast<int>(CallType::Chow),
+                                            static_cast<int>(TileSuit::Characters), 1}}) == Allowed);
+    if (Allowed) {
+        const auto Choices = T.Game().GetValidDiscards(1);
+        REQUIRE(Choices.size() == 1);
+        CHECK(Choices.front().Event.Tiles == ParseTilesSpec("4m"));
+        CHECK((Choices.front().Consequence == Penalty{PenaltyType::Allowed}) ==
+              (O.GeneralOptions.ChowSlideInExposure == PenaltyType::Allowed));
+        REQUIRE(T.Match.ProcessInput(1, Choices.front().Event));
+        CHECK(T.Game().GameInfo.PlayerPersistentStates[1].Chonbo ==
+              (O.GeneralOptions.ChowSlideInExposure == PenaltyType::ImmediateChonbo));
+    }
+}
+
+TEST_CASE("Filter each chow separately when the only remaining tiles are restricted",
+          "[Core][Calls]") {
+    Table T;
+    T.PrepareTurn();
+    T.Hand(0).PureHand.back() = ParseTilesSpec("3m").front();
+    T.Game().Transcript.back().Tiles = ParseTilesSpec("3m");
+    auto& H = T.Hand(1);
+    H.PureHand = ParseTilesSpec("346m");
+    H.PureHand.push_back({TileSuit::Wild, -1});
+    for (auto S : {"456s", "789p", "123s"})
+        H.Exposures.push_back({.Type = ExposureType::Chow, .Tiles = ParseTilesSpec(S)});
+    REQUIRE(T.Match.ProcessInput(0, {.Type = Event::Discard, .Player = 0,
+                                   .Tiles = ParseTilesSpec("3m"), .Data = {0},
+                                   .bIsLastPickedTile = true}));
+    MahjongClientSystem Client;
+    Client.SelfPlayerIdx = 1;
+    RiichiMahjongPlayer V(T.Match.Rules, Client);
+    V.GameInfo = T.Game().GameInfo;
+    V.Transcript = T.Game().Transcript;
+    V.NextPickPlayer = 1;
+    const auto& Chow = V.GetCall(CallType::Chow);
+    const auto Choices = Chow.GetAllowedEvents(1, H);
+    // 345 leaves only 3 and 6, both illegal. 234 can discard 6.
+    REQUIRE(Choices.Calls.size() == 1);
+    const auto& Legal = Choices.Calls.front().Event;
+    CHECK(Legal.Data.back() == 2);
+    auto Blocked = Legal;
+    Blocked.Data.back() = 3;
+    Blocked.Tiles = {Legal.Tiles[1], Legal.Tiles[2], Legal.Tiles[0]};
+    CHECK_FALSE(Chow.ValidateCall(Blocked));
+    CHECK_FALSE(T.Match.ProcessInput(1, Blocked));
+    CHECK(T.Match.ProcessInput(1, Legal));
+}
+
+TEST_CASE("Exposed Riichi normally requires a draw after a chow",
+          "[Core][Calls]") {
+    auto O = MakeOptions(MultiRon::AllowAll);
+    O.Riichi.bAllowRiichiAfterExposure = true;
+    Table T(O);
+    T.PrepareTurn();
+    auto& G = T.Game();
+    T.Hand(1).PureHand = ParseTilesSpec("23m444m77s23466p1p");
+    REQUIRE(T.DiscardOne());
+    REQUIRE(T.Match.ProcessInput(2, {.Type = Event::Pass, .Player = 2}));
+    REQUIRE(T.Match.ProcessInput(1, {.Type = Event::Call, .Player = 1,
+                                     .Tiles = ParseTilesSpec("123m"),
+                                     .Data = {static_cast<int>(CallType::Chow), 0, 1}}));
+    CHECK_FALSE(T.Call(1, CallType::Riichi));
+    CHECK_FALSE(T.Match.ProcessInput(1, {.Type = Event::Discard, .Player = 1,
+                                        .Tiles = ParseTilesSpec("1p"), .Data = {0},
+                                        .bIsLastPickedTile = true}));
+    CHECK_FALSE(T.Match.ProcessInput(1, {.Type = Event::Discard, .Player = 1,
+                                        .Tiles = ParseTilesSpec("4m"), .Data = {0}}));
+    G.Transcript.push_back({.Type = Event::Pick, .Player = 1, .Tiles = ParseTilesSpec("1p")});
+    REQUIRE(T.Call(1, CallType::Riichi));
+}
+
+TEST_CASE("Immediate exposed Riichi requires a legal declaration discard", "[Core][Calls]") {
+    auto O = MakeOptions(MultiRon::AllowAll);
+    O.Riichi.bAllowRiichiAfterExposure = true;
+    O.Riichi.bAllowRiichiImmediatelyAfterExposure = true;
+    bool Allowed = true;
+    bool Pung = false;
+    auto Tiles = ParseTilesSpec("234m123s5z");
+    SECTION("Chow with an optional slide and a legal alternative") {}
+    SECTION("Pung") {
+        Pung = true;
+        Tiles = ParseTilesSpec("11m456s78p55z9s");
+    }
+    SECTION("Only sliding the chow would leave tenpai") {
+        Tiles = ParseTilesSpec("234m23s55z");
+        Allowed = false;
+    }
+    SECTION("Disabling exposed Riichi takes priority") {
+        O.Riichi.bAllowRiichiAfterExposure = false;
+        Allowed = false;
+    }
+    Table T(O);
+    T.PrepareTurn();
+    auto& G = T.Game();
+    auto& H = T.Hand(1);
+    H.PureHand = Tiles;
+    H.Exposures.push_back({.Type = ExposureType::Chow, .Tiles = ParseTilesSpec("123p")});
+    if (!Pung)
+        H.Exposures.push_back({.Type = ExposureType::Chow, .Tiles = ParseTilesSpec("789p")});
+    REQUIRE(T.DiscardOne());
+    REQUIRE(T.Match.ProcessInput(2, {.Type = Event::Pass, .Player = 2}));
+    REQUIRE(
+        T.Match.ProcessInput(1, {.Type = Event::Call,
+                                 .Player = 1,
+                                 .Tiles = ParseTilesSpec(Pung ? "111m" : "123m"),
+                                 .Data = {static_cast<int>(Pung ? CallType::Pung : CallType::Chow),
+                                          static_cast<int>(TileSuit::Characters), 1}}));
+    MahjongClientSystem Client;
+    Client.SelfPlayerIdx = 1;
+    RiichiMahjongPlayer V(O, Client);
+    V.GameInfo = G.GameInfo;
+    V.Transcript = G.Transcript;
+    V.NextDiscardPlayer = 1;
+    const auto Before = V.GetValidDiscards(1);
+    REQUIRE_FALSE(Before.empty());
+    for (const auto& Choice : Before) {
+        CHECK_FALSE(Choice.Event.bIsLastPickedTile);
+        if (!Pung)
+            CHECK(Choice.Event.Tiles != ParseTilesSpec("4m"));
+    }
+    CHECK(V.GetCall(CallType::Riichi).GetAllowedEvents(1, H).Calls.size() == (Allowed ? 1 : 0));
+    REQUIRE(T.Call(1, CallType::Riichi) == Allowed);
+    if (!Allowed)
+        return;
+
+    V.Transcript = G.Transcript;
+    CHECK_FALSE(G.HasDrawnTile(1));
+    CHECK_FALSE(V.HasDrawnTile(1));
+    const auto Sideways = static_cast<int>(TileOrientation::Sideways);
+    const auto Discard = [&](std::string_view Spec, bool Picked = false) {
+        return T.Match.ProcessInput(1, {.Type = Event::Discard,
+                                        .Player = 1,
+                                        .Tiles = ParseTilesSpec(Spec),
+                                        .Data = {Sideways},
+                                        .bIsLastPickedTile = Picked});
+    };
+    if (!Pung) {
+        CHECK_FALSE(Discard("4m")); // Kuikae, even though the hand would be tenpai.
+        CHECK_FALSE(Discard("2s")); // Legal after the chow alone, but no-ten.
+        CHECK(V.ValidateDiscards(1, ParseTilesSpec("4m"), {TileOrientation::Sideways}, false) ==
+              Penalty{PenaltyType::Disallowed});
+    }
+    const auto Legal = Pung ? "9s" : "5z";
+    const auto After = V.GetValidDiscards(1);
+    REQUIRE(After.size() == 1);
+    CHECK(After.front().Event.Tiles == ParseTilesSpec(Legal));
+    CHECK(After.front().Event.Data == std::vector<int32>{Sideways});
+    CHECK_FALSE(Discard(Legal, true));
+    REQUIRE(Discard(Legal));
+    CHECK(G.GameInfo.PlayerStates[1].bRiichi);
+    CHECK(G.GameInfo.CommonData.RiichiAmount == O.Riichi.Price);
+}
+
+TEST_CASE("Strict post-Riichi kongs preserve both the waits and the decompositions", "[Core]") {
+    auto O = MakeOptions(MultiRon::AllowAll);
+    O.ConcealedKong.bDisallowChangingWaitAfterRiichi = false;
+    bool Allowed = false;
+    auto Tiles = ParseTilesSpec("222333444p77m67s2p");
+    auto Kong = ParseTilesSpec("2222p");
+    SECTION("Same waits but the alternative three chows disappear") {}
+    SECTION("Wait-only rules permit the loss of three chows") {
+        O.ConcealedKong.bDisallowChangingWaitAfterRiichi = true;
+        O.ConcealedKong.bDisallowChangingFormAfterRiichi = false;
+        Allowed = true;
+    }
+    SECTION("The strict rule alone rejects a change of waits") {
+        Tiles = ParseTilesSpec("11123m456s789p55z1m");
+        Kong = ParseTilesSpec("1111m");
+    }
+    SECTION("A fixed pung unrelated to the waits is safe") {
+        Tiles = ParseTilesSpec("111m456s789p5566z1m");
+        Kong = ParseTilesSpec("1111m");
+        Allowed = true;
+    }
+    Table T(O);
+    T.PrepareTurn();
+    T.Hand(0).PureHand = Tiles;
+    T.Game().Transcript.back().Tiles = {Kong.front()};
+    T.Game().GameInfo.PlayerStates[0].bRiichi = true;
+    CHECK(T.Match.ProcessInput(
+              0, {.Type = Event::Call,
+                  .Player = 0,
+                  .Tiles = Kong,
+                  .Data = {static_cast<int>(CallType::ConcealedKong),
+                           static_cast<int>(Kong.front().Suit), Kong.front().Rank}}) == Allowed);
+}
+
+TEST_CASE("Temporary furiten expires on the next draw, Riichi furiten persists", "[Core]") {
+    Table T;
+    T.PrepareTurn();
+    auto& G = T.Game();
+    T.Hand(1).PureHand = ParseTilesSpec("23m456s234789p44z");
+    bool Locked = false;
+    SECTION("No Riichi") {}
+    SECTION("Passed after Riichi") {
+        Locked = true;
+    }
+    G.GameInfo.PlayerStates[1].bRiichi = Locked;
+    if (Locked)
+        G.Transcript.push_back(
+            {.Type = Event::Call, .Player = 1, .Data = {static_cast<int>(CallType::Riichi)}});
+    G.Transcript.push_back({.Type = Event::Discard, .Player = 2, .Tiles = ParseTilesSpec("4m")});
+    G.Transcript.push_back({.Type = Event::Discard, .Player = 3, .Tiles = ParseTilesSpec("1m")});
+    CHECK(G.GetWinMatcher().IsRonAutomaticChonbo(1));
+    G.Transcript.push_back({.Type = Event::Pick, .Player = 1, .Tiles = ParseTilesSpec("9m")});
+    G.Transcript.push_back({.Type = Event::Discard, .Player = 1, .Tiles = ParseTilesSpec("9m")});
+    G.Transcript.push_back({.Type = Event::Discard, .Player = 2, .Tiles = ParseTilesSpec("1m")});
+    CHECK(G.GetWinMatcher().IsRonAutomaticChonbo(1) == Locked);
+}
+
+TEST_CASE("Optional temporary Tsumo furiten looks just before the winning draw", "[Core]") {
+    auto O = MakeOptions(MultiRon::AllowAll);
+    bool Replacement = false;
+    SECTION("Default rules permit Tsumo after passing Ron") {}
+    SECTION("The optional restriction applies on the next draw") {
+        O.WinOptions.bTsumoHuriTenByRecentRound = true;
+    }
+    SECTION("A completed open kong starts a fresh interval before the replacement") {
+        O.WinOptions.bTsumoHuriTenByRecentRound = true;
+        Replacement = true;
+    }
+    Table T(O);
+    T.PrepareTurn();
+    auto& G = T.Game();
+    auto& H = T.Hand(1);
+    H.PureHand = ParseTilesSpec("11123m456s789p44z4m");
+    G.Transcript = {{.Type = Event::Discard, .Player = 1, .Tiles = ParseTilesSpec("7z")},
+                    {.Type = Event::Discard, .Player = 2, .Tiles = ParseTilesSpec("4m")}};
+    if (Replacement) {
+        const auto Kong = ParseTilesSpec("1111m");
+        H.PureHand = ParseTilesSpec("23m456s789p44z4m");
+        H.Exposures = {{.Type = ExposureType::OpenKong, .Tiles = Kong, .OriginalTiles = Kong}};
+        G.Transcript.push_back(
+            {.Type = Event::Discard, .Player = 3, .Tiles = ParseTilesSpec("1m")});
+        G.Transcript.push_back({.Type = Event::Call,
+                                .Player = 1,
+                                .Tiles = Kong,
+                                .Data = {static_cast<int>(CallType::OpenKong), 0, 1}});
+    }
+    G.Transcript.push_back({.Type = Event::Pick, .Player = 1, .Tiles = ParseTilesSpec("4m")});
+    CHECK(G.GetWinMatcher().IsTsumoAutomaticChonbo(1) ==
+          (O.WinOptions.bTsumoHuriTenByRecentRound && !Replacement));
+}
+
+TEST_CASE("Valid discards distinguish the draw, held copies, and red fives", "[Core][Calls]") {
+    Table T;
+    T.PrepareTurn();
+    auto& G = T.Game();
+    T.Hand(0).PureHand = ParseTilesSpec("123s123p44z11z5555m");
+    T.Hand(0).PureHand[10].Type = TileType::Aka;
+    G.Transcript.back().Tiles = ParseTilesSpec("5m");
+    CHECK(G.GetValidDiscards(1).empty());
+    int Drawn = 0, Held = 0, Red = 0;
+    for (const auto& Choice : G.GetValidDiscards(0)) {
+        const auto& Tile = Choice.Event.Tiles.front();
+        if (IsSameSuitRank(Tile, G.Transcript.back().Tiles.front())) {
+            if (Choice.Event.bIsLastPickedTile)
+                ++Drawn;
+            else if (IsAka(Tile.Type))
+                ++Red;
+            else
+                ++Held;
+        }
+    }
+    CHECK(Drawn == 1);
+    CHECK(Held == 1);
+    CHECK(Red == 1);
+    auto& Mine = G.GameInfo.PlayerStates[0];
+    Mine.bRiichi = true;
+    Mine.Discards.Tiles = ParseTilesSpec("9s");
+    Mine.Discards.TileOrientations = {TileOrientation::Sideways};
+    const auto Locked = G.GetValidDiscards(0);
+    REQUIRE(Locked.size() == 1);
+    CHECK(Locked.front().Event.bIsLastPickedTile);
+    CHECK(Locked.front().Event.Tiles == ParseTilesSpec("5m"));
+    CHECK(T.Match.ProcessInput(0, Locked.front().Event));
+}
+
+TEST_CASE("Only the first surviving riichi marker is sideways", "[Core][Calls]") {
+    Table T;
+    T.PrepareTurn();
+    auto& G = T.Game();
+    auto& Mine = G.GameInfo.PlayerStates[0];
+    Mine.bRiichi = true;
+    Mine.Discards.Tiles = ParseTilesSpec("7s");
+    Mine.Discards.TileOrientations = {TileOrientation::Sideways};
+    const auto Allowed = [&](TileOrientation Orientation) {
+        return G.ValidateDiscards(0, ParseTilesSpec("1m"), {Orientation}, true) ==
+               Penalty{PenaltyType::Allowed};
+    };
+    CHECK(Allowed(TileOrientation::Normal));
+    CHECK_FALSE(Allowed(TileOrientation::Sideways));
+    Mine.Discards.TileOrientations[0] = TileOrientation::Taken;
+    CHECK_FALSE(Allowed(TileOrientation::Normal));
+    CHECK(Allowed(TileOrientation::Sideways));
+}
+
+TEST_CASE("A completed riichi immediately before the final draw does not cancel haitei",
+          "[Core][Score]") {
+    Table T;
+    T.PrepareTurn();
+    auto& G = T.Game();
+    G.GameInfo.WallIndex += G.GetNumRemainingTiles();
+    T.Hand(1).PureHand = ParseTilesSpec("23m456s234789p44z1m");
+    G.Transcript = {{.Type = Event::Discard, .Player = 1},
+                    {.Type = Event::Call, .Player = 0, .Data = {static_cast<int>(CallType::Riichi)}},
+                    {.Type = Event::Pick, .Player = 1, .Tiles = ParseTilesSpec("1m")}};
+    const auto Win = G.GetWinMatcher().ScoreWin(1);
+    REQUIRE(Win);
+    CHECK(std::any_of(Win->Patterns.begin(), Win->Patterns.end(), [](const auto& P) {
+        return P.PatternId == ToPatternID(RiichiPatterns::LastTsumo);
+    }));
+}
+
+TEST_CASE("Dora cannot supply the common yaku across all waits", "[Core][Score]") {
+    auto O = MakeOptions(MultiRon::AllowAll);
+    O.WinOptions.bRequireCommonYakuForAllWaits = true;
+    Table T(O);
+    T.PrepareTurn();
+    auto& G = T.Game();
+    G.GameInfo.DoraIndicators = ParseTilesSpec("6m");
+    T.Hand(1).PureHand = ParseTilesSpec("234777m789p5566z");
+    G.Transcript = {{.Type = Event::Discard, .Player = 0, .Tiles = ParseTilesSpec("6z")}};
+    CHECK_FALSE(G.GetWinMatcher().ScoreWin(1));
+}
+
+TEST_CASE("Tsumo furiten checks the waits before drawing the winning tile", "[Core]") {
+    auto O = MakeOptions(MultiRon::AllowAll);
+    O.WinOptions.bTsumoHuriTenByDiscard = true;
+    Table T(O);
+    T.PrepareTurn();
+    auto& G = T.Game();
+    T.Hand(0).PureHand = ParseTilesSpec("23m456s234789p44z1m");
+    G.GameInfo.PlayerStates[0].Discards.Tiles = ParseTilesSpec("4m");
+    CHECK(G.GetWinMatcher().IsTsumoAutomaticChonbo(0));
+}
+
 namespace {
 // Compare each delivered event with the already-applied authoritative state.
-// This hand uses ordinary tiles, public discards and open melds.
+// This hand uses ordinary tiles, public discards and exposures.
 struct CheckingServer final : MahjongServer {
     TestMatch& Match;
     std::array<MahjongClientSystem, 4> Clients;
@@ -215,7 +702,7 @@ TEST_CASE("Parameterless calls validate their own payloads", "[Core][Calls]") {
 
 TEST_CASE("Enum validation precedes narrowing event integers", "[Core][Calls]") {
     static_assert(IsSuitValid(TileSuit::Wild));
-    static_assert(!IsValidMeldSuit(static_cast<int32>(TileSuit::Wild)));
+    static_assert(!IsValidExposureSuit(static_cast<int32>(TileSuit::Wild)));
     static_assert(!IsValidEnumValue<TileSuit>(-1));
     static_assert(!IsValidEnumValue<CallType>(static_cast<int32>(CallType::Count)));
     static_assert(!IsValid(TileOrientation::Count));

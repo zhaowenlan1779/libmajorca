@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <functional>
 #include "Core/Calls/Call.h"
 
 class ExposureCall : public MahjongCall {
@@ -19,7 +20,15 @@ public:
     virtual bool ValidateCall(const FTranscriptEvent& Event) const override;
     void ApplyCall(TileVisibility Visibility, const FTranscriptEvent& Event) override;
 
+    bool RequiresDiscardAfterExposure() const override {
+        return GetExposureType() != ExposureType::OpenKong;
+    }
+
+    // Some games restrict the discard immediately following an exposure.
+    std::function<bool(const FExposure&, const FTile&)> CanDiscardAfter;
+
 private:
+    bool HasFollowUp(const FTranscriptEvent& Event) const;
     void AdvanceTurn(int32 Player);
     FExposure GetExposure(const FTranscriptEvent& Event) const;
 

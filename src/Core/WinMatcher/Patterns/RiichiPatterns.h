@@ -95,7 +95,7 @@ struct RiichiPatternOptions {
 };
 
 struct Combination;
-bool IsTwoSidedWait(const Combination& Meld, int32 LastTileIndex);
+bool IsTwoSidedWait(const Combination& Comb, int32 LastTileIndex);
 
 class WinMatcher;
 class PatternMatcher;

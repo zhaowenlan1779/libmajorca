@@ -12,18 +12,20 @@ ExposureCall::ExposureCall(MahjongGameView& Parent, bool InAllowCallOnLastTile)
 ExposureCall::~ExposureCall() = default;
 
 bool ExposureCall::CheckCall(int32 Player, const FHand& SortedHand) const {
-    if (!bAllowCallOnLastTile && Parent.GameInfo.GetNumRemainingTiles() == 0) {
-        return false;
+    return !GetAllowedEvents(Player, SortedHand).Calls.empty();
+}
+
+bool ExposureCall::HasFollowUp(const FTranscriptEvent& Event) const {
+    if (!CanDiscardAfter)
+        return true;
+    const auto Exposure = GetExposure(Event);
+    auto Remaining = Parent.GameInfo.PlayerStates[Event.Player].Hand.PureHand;
+    for (int32 i = 0; i < static_cast<int32>(Event.Tiles.size()); ++i) {
+        if (i != Exposure.CalledTileIndex && !EraseSingle(Remaining, Event.Tiles[i]))
+            return false;
     }
-    if (Parent.GameInfo.PlayerStates[Player].bRiichi) {
-        return false;
-    }
-    const auto Event = GetEventToCall();
-    if (!Event || Event->Player == Player) {
-        return false;
-    }
-    return !FindCalls(SortedHand, Event->Tiles.back(), GetExposureType(), Parent.AllTiles())
-                .empty();
+    return std::any_of(Remaining.begin(), Remaining.end(),
+                       [&](const FTile& Tile) { return CanDiscardAfter(Exposure, Tile); });
 }
 
 AllowedEvents ExposureCall::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
@@ -37,15 +39,18 @@ AllowedEvents ExposureCall::GetAllowedEvents(int32 Player, const FHand& SortedHa
     if (!Event || Event->Player == Player) {
         return {};
     }
-    return ToAllowedEvents(
+    auto Out = ToAllowedEvents(
         GetCallType(), Player,
         FindCalls(SortedHand, Event->Tiles.back(), GetExposureType(), Parent.AllTiles()), false);
+    if (CanDiscardAfter)
+        std::erase_if(Out.Calls, [&](const auto& Call) { return !HasFollowUp(Call.Event); });
+    return Out;
 }
 
 bool ExposureCall::ValidateCall(const FTranscriptEvent& Event) const {
     const auto Source = GetEventToCall();
     if (!Source || Source->Tiles.empty() || Event.Data.size() != 3 ||
-        !IsValidMeldSuit(Event.Data[1]) || Event.Data[2] < 1 || Event.Data[2] > 9 ||
+        !IsValidExposureSuit(Event.Data[1]) || Event.Data[2] < 1 || Event.Data[2] > 9 ||
         !HasInHand(Event.Player, {Source->Tiles.back()}, Event.Tiles)) {
         return false;
     }
@@ -78,7 +83,7 @@ bool ExposureCall::ValidateCall(const FTranscriptEvent& Event) const {
             }
         }
     }
-    return true;
+    return HasFollowUp(Event);
 }
 
 FExposure ExposureCall::GetExposure(const FTranscriptEvent& Event) const {
@@ -108,7 +113,7 @@ FExposure ExposureCall::GetExposure(const FTranscriptEvent& Event) const {
 }
 
 void ExposureCall::AdvanceTurn(int32 Player) {
-    if (GetExposureType() == ExposureType::OpenKong) {
+    if (!RequiresDiscardAfterExposure()) {
         SetNextPick(Player, 1, true);
     } else {
         Parent.NextPickPlayer = -1;

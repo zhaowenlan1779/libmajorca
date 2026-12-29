@@ -65,25 +65,45 @@ int32 WinMatcher::GetNumRemainingTiles() const {
     return GameInfo().GetNumRemainingTiles();
 }
 
-std::vector<FTile> WinMatcher::GetWaitingTilesInForm(const FHand& Hand) const {
-    std::map<std::pair<TileSuit, int32>, int32> CountInPureHand;
-    for (const auto& Tile : Hand.PureHand) {
-        ++CountInPureHand[{Tile.Suit, Tile.Rank}];
+FTile WinMatcher::TileForFormCheck(FTile Tile) const {
+    if (Options.bWaitingInFormUsesVirtualTiles) {
+        Tile.Type = TileType::Virtual;
     }
+    return Tile;
+}
+
+std::vector<FTile> WinMatcher::GetWaitingTilesInForm(const FHand& Hand) const {
+    struct Copies {
+        int32 Pure = 0;
+        int32 InExposures = 0;
+    };
+    std::map<FTile, Copies, TileComparatorSuitRank> Counts;
+    for (const auto& Tile : Hand.PureHand) {
+        if (!IsWildAssigned(Tile.Type) && Tile.Type != TileType::Virtual) {
+            ++Counts[Tile].Pure;
+        }
+    }
+    if (Options.LimitNumRealTilesInHand > 0) {
+        for (const auto& Exposure : Hand.Exposures) {
+            const auto& Tiles =
+                Exposure.OriginalTiles.empty() ? Exposure.Tiles : Exposure.OriginalTiles;
+            for (const auto& Tile : Tiles) {
+                if (!IsWildAssigned(Tile.Type) && Tile.Type != TileType::Virtual) {
+                    ++Counts[Tile].InExposures;
+                }
+            }
+        }
+    }
+
     std::vector<FTile> Out;
     for (const auto& Tile : AllTiles()) {
-        if (Options.LimitNumRealTilesInPureHand > 0 &&
-            CountInPureHand[{Tile.Suit, Tile.Rank}] >= Options.LimitNumRealTilesInPureHand) {
+        const auto It = Counts.find(Tile);
+        if (It != Counts.end() &&
+            !Options.AllowsAnotherRealTile(It->second.Pure, It->second.InExposures)) {
             continue;
         }
         auto NewHand = Hand;
-
-        auto TileToAdd = Tile;
-        if (Options.bWaitingInFormUsesVirtualTiles) {
-            TileToAdd.Type = TileType::Virtual;
-        }
-        NewHand.PureHand.emplace_back(TileToAdd);
-
+        NewHand.PureHand.emplace_back(TileForFormCheck(Tile));
         SortHand(NewHand);
         if (IsWinningInForm(NewHand)) {
             Out.emplace_back(Tile);

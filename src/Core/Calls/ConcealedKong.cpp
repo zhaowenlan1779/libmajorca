@@ -51,7 +51,7 @@ bool ConcealedKong::ValidateCall(const FTranscriptEvent& Event) const {
         return false;
     }
 
-    if (Event.Data.size() != 3 || Event.Tiles.size() != 4 || !IsValidMeldSuit(Event.Data[1]) ||
+    if (Event.Data.size() != 3 || Event.Tiles.size() != 4 || !IsValidExposureSuit(Event.Data[1]) ||
         !HasInHand(Event.Player, {}, Event.Tiles)) {
         return false;
     }
@@ -101,7 +101,8 @@ bool ConcealedKong::ValidateCall(const FTranscriptEvent& Event) const {
                                                  FirstTile)) {
             return false;
         }
-    } else if (Options.bDisallowChangingWaitAfterRiichi) {
+    }
+    if (Options.bDisallowChangingWaitAfterRiichi || Options.bDisallowChangingFormAfterRiichi) {
         const auto OldWaits = WinMatch.GetWaitingTilesInForm(OldHand);
 
         auto NewHand = PlayerStates[Event.Player].Hand;

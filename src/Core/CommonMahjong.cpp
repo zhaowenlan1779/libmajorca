@@ -173,14 +173,11 @@ bool CommonMahjong::HandleDiscard(int32 Player, FTranscriptEvent Event) {
         return false;
     }
 
-    const bool bShouldCheckLastPickedTile =
-        Transcript.back().Player == Player &&
-        (Transcript.back().Type == TranscriptEventType::Pick ||
-         (Transcript.back().Type == TranscriptEventType::CallFirstPhase &&
-          Transcript.back().Data[0] == static_cast<int32>(CallType::Riichi)));
-
-    if (bShouldCheckLastPickedTile && Event.bIsLastPickedTile) {
-        const auto& LastPickedTiles = GetLastPickedTiles(CallType::Riichi);
+    const auto* Source = GetDiscardSource(Player);
+    const auto LastPickedTiles = Source && Source->Type == TranscriptEventType::Pick
+                                     ? std::span<const FTile>{Source->Tiles}
+                                     : std::span<const FTile>{};
+    if (Event.bIsLastPickedTile) {
         if (std::find(LastPickedTiles.begin(), LastPickedTiles.end(), Event.Tiles.back()) ==
             LastPickedTiles.end()) {
             return false;
@@ -195,8 +192,8 @@ bool CommonMahjong::HandleDiscard(int32 Player, FTranscriptEvent Event) {
         }
     }
     // NewHand must still contain a copy of the last tile
-    if (bShouldCheckLastPickedTile && !Event.bIsLastPickedTile &&
-        std::find(NewHand.begin(), NewHand.end(), GetLastPickedTiles(CallType::Riichi).back()) ==
+    if (!LastPickedTiles.empty() && !Event.bIsLastPickedTile &&
+        std::find(NewHand.begin(), NewHand.end(), LastPickedTiles.back()) ==
             NewHand.end()) {
         return false;
     }

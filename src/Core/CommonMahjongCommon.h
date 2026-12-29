@@ -36,6 +36,13 @@ struct MahjongGameView {
         return GameInfo.GetNumRemainingTiles();
     }
 
+    // A pending Riichi declaration does not change what led to the discard.
+    const FTranscriptEvent* GetDiscardSource(int32 Player) const;
+    bool HasDrawnTile(int32 Player) const {
+        const auto* Source = GetDiscardSource(Player);
+        return Source && Source->Type == TranscriptEventType::Pick;
+    }
+
     std::vector<FTile> GetLastPickedTiles(CallType SkipCallType = CallType::None) const {
         if (Transcript.empty()) {
             return {};
@@ -89,6 +96,11 @@ enum class PenaltyType {
 
 using Penalty = std::variant<PenaltyType, std::pair<PenaltyType, ChonboReason>>;
 
+struct ValidDiscard {
+    FTranscriptEvent Event;
+    Penalty Consequence;
+};
+
 class CommonMahjongCommon : public MahjongGameView {
 public:
     explicit CommonMahjongCommon(CommonMahjongOptions Options);
@@ -100,12 +112,16 @@ public:
     CommonMahjongCommon(CommonMahjongCommon&&) = delete;
     CommonMahjongCommon& operator=(CommonMahjongCommon&&) = delete;
 
+    // Single-tile discards for this turn, including permitted moves carrying a penalty.
+    std::vector<ValidDiscard> GetValidDiscards(int32 Player) const;
+    const FExposure* GetDiscardExposure(int32 Player) const;
+
     virtual bool CanDiscardNumTiles(int32 Num) const {
         return Num == 1;
     }
     virtual Penalty ValidateDiscards(int32 Player, const std::vector<FTile>& Tiles,
                                      const std::vector<TileOrientation>& Orientations,
-                                     bool bIsLastPickedTile) {
+                                     bool bIsLastPickedTile) const {
         if (std::all_of(Orientations.begin(), Orientations.end(), [](TileOrientation Orien) {
                 return Orien == TileOrientation::Normal || Orien == TileOrientation::UpsideDown;
             })) {

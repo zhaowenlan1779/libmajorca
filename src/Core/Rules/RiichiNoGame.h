@@ -20,6 +20,9 @@ struct NoGameOptions {
     // NoException applies the selected timing even if one player owns all four.
     enum class SamePlayerRule { NoException, ForbidFurtherKongs, AbortOnFifth };
     SamePlayerRule FourKongsBySamePlayer = SamePlayerRule::ForbidFurtherKongs;
+
+    // Pass a player to evaluate a prospective successful kong.
+    FourKongsTiming KongDrawTiming(const FGameInfo& Game, int32 NextPlayer = -1) const;
 };
 
 class RiichiNoGameRules final : public NoGameRules {

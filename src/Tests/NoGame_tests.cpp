@@ -530,6 +530,9 @@ TEST_CASE("The fifth kong can be forbidden or end play without a draw", "[NoGame
     auto Options = MakeOptions(MultiRon::AllowAll);
     bool bAllowed = false;
     SECTION("No further kongs") {}
+    SECTION("Disabling the abortive draw still caps replacement draws at four") {
+        Options.NoGame.FourKongs = Timing::Disabled;
+    }
     SECTION("End on fifth") {
         bAllowed = true;
         Options.NoGame.FourKongsBySamePlayer = SamePlayer::AbortOnFifth;
@@ -598,12 +601,12 @@ TEST_CASE("A fourth or fifth kong only counts after the Ron window closes", "[No
                                          .Data = {static_cast<int32>(CallType::SemiOpenKong), 0}}));
     }
     REQUIRE(T.Game().Transcript.back().Type == Event::CallFirstPhase);
-    const auto& Melds = T.Hand(0).Exposures;
+    const auto& Exposures = T.Hand(0).Exposures;
     SECTION("Pass") {
         REQUIRE(Pass(T, 2));
         CheckEnd(T, GameEndReason::FourKongs);
-        REQUIRE(Melds.size() == 1);
-        CHECK(Melds.front().Type ==
+        REQUIRE(Exposures.size() == 1);
+        CHECK(Exposures.front().Type ==
               (bConcealed ? ExposureType::ConcealedKong : ExposureType::SemiOpenKong));
     }
     SECTION("Ron") {
@@ -611,17 +614,17 @@ TEST_CASE("A fourth or fifth kong only counts after the Ron window closes", "[No
         CheckEnd(T, GameEndReason::Normal);
         CHECK(T.Game().WinSnapshot.size() == 1);
         if (bConcealed) {
-            CHECK(Melds.empty());
+            CHECK(Exposures.empty());
         } else {
-            REQUIRE(Melds.size() == 1);
-            CHECK(Melds.front().Type == ExposureType::Pung);
+            REQUIRE(Exposures.size() == 1);
+            CHECK(Exposures.front().Type == ExposureType::Pung);
         }
     }
     CHECK(T.Game().GameInfo.WallIndexBack == 0);
     CHECK(T.Game().GameInfo.DoraIndicators.empty());
 }
 
-TEST_CASE("A discard after the fourth kong still offers Ron but no melds", "[NoGame]") {
+TEST_CASE("A discard after the fourth kong still offers Ron but no exposures", "[NoGame]") {
     Table T;
     T.PrepareTurn();
     AddKongs(T, 3, 3);

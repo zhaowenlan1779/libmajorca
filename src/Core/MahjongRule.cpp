@@ -86,9 +86,10 @@ std::vector<FTile> ParseTilesSpec(std::string_view Spec) {
 
 int32 FHand::CountKongs() const {
     return static_cast<int32>(
-        std::count_if(Exposures.begin(), Exposures.end(), [](const auto& Meld) {
-            return Meld.Type == ExposureType::OpenKong || Meld.Type == ExposureType::SemiOpenKong ||
-                   Meld.Type == ExposureType::ConcealedKong;
+        std::count_if(Exposures.begin(), Exposures.end(), [](const auto& Exposure) {
+            return Exposure.Type == ExposureType::OpenKong ||
+                   Exposure.Type == ExposureType::SemiOpenKong ||
+                   Exposure.Type == ExposureType::ConcealedKong;
         }));
 }
 

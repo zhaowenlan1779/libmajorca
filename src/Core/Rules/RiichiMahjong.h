@@ -54,15 +54,16 @@ class RiichiDiscardRules {
 public:
     explicit RiichiDiscardRules(const RiichiMahjongOptions& Options);
 
-    Penalty Validate(const MahjongGameView& View, const WinMatcher& Matcher, int32 Player,
+    Penalty Validate(const CommonMahjongCommon& View, int32 Player,
                      const std::vector<FTile>& Tiles,
                      const std::vector<TileOrientation>& Orientations,
                      bool bIsLastPickedTile) const;
 
+    Penalty ValidateDiscardAfterExposure(const FExposure& Exposure, const FTile& Tile) const;
+
 private:
     Penalty ValidateDiscardsAfterRiichi(const WinMatcher& Matcher, int32 Player, FHand Hand,
                                         const std::vector<FTile>& Tiles) const;
-    Penalty ValidateDiscardsAfterExposure(const FHand& Hand, const std::vector<FTile>& Tiles) const;
 
     PenaltyType NoTenRiichi;
     PenaltyType HuriTenRiichi;
@@ -78,7 +79,7 @@ public:
 
     Penalty ValidateDiscards(int32 Player, const std::vector<FTile>& Tiles,
                              const std::vector<TileOrientation>& Orientations,
-                             bool bIsLastPickedTile) override;
+                             bool bIsLastPickedTile) const override;
     void AddDoras(int32 NumDoras, int32 NumUraDoras);
 
 private:
@@ -100,7 +101,7 @@ public:
 
     Penalty ValidateDiscards(int32 Player, const std::vector<FTile>& Tiles,
                              const std::vector<TileOrientation>& Orientations,
-                             bool bIsLastPickedTile) override;
+                             bool bIsLastPickedTile) const override;
 
 private:
     RiichiDiscardRules DiscardRules;

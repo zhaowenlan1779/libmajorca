@@ -10,7 +10,8 @@ using Counts = std::array<int, 34>;
 int Index(FTile Tile);
 FTile TileAt(int Index);
 Counts CountTiles(std::span<const FTile> Tiles);
-int MeldCount(const FHand& Hand);
+// Excludes flowers, which do not fill a group in the hand.
+int ExposureCount(const FHand& Hand);
 // -1 for a complete hand, 0 for tenpai. Does not consider yaku or tile visibility.
-int Shanten(const Counts& Hand, int Melds = 0);
+int Shanten(const Counts& Hand, int NumExposures = 0);
 } // namespace RiichiHand

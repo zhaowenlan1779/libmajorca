@@ -8,6 +8,9 @@
 struct RiichiPatternOptions;
 
 struct RiichiWinOptions {
+    // Set LimitNumRealTilesInHand to -1 to count only the pure hand.
+    WinMatcherOptions WaitOptions{.LimitNumRealTilesInHand = 4};
+
     // ====== Riichi
 
     // Always true when partial huri-ten is on.

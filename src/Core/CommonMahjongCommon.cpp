@@ -7,6 +7,16 @@
 
 MahjongGameView::~MahjongGameView() = default;
 
+const FTranscriptEvent* MahjongGameView::GetDiscardSource(int32 Player) const {
+    auto It = Transcript.rbegin();
+    if (It != Transcript.rend() && It->Player == Player &&
+        It->Type == TranscriptEventType::CallFirstPhase && !It->Data.empty() &&
+        It->Data.front() == static_cast<int32>(CallType::Riichi)) {
+        ++It;
+    }
+    return It != Transcript.rend() && It->Player == Player ? &*It : nullptr;
+}
+
 bool MahjongGameView::ShouldEventBeInTranscript(const FTranscriptEvent& Event) const {
     return Event.Type == TranscriptEventType::Pick || Event.Type == TranscriptEventType::Discard ||
            Event.Type == TranscriptEventType::Call ||
@@ -78,6 +88,46 @@ MahjongCall* MahjongRules::FindCall(CallType Type) const {
         }
     }
     return nullptr;
+}
+
+const FExposure* CommonMahjongCommon::GetDiscardExposure(int32 Player) const {
+    const auto* Source = GetDiscardSource(Player);
+    if (!Source || Source->Type != TranscriptEventType::Call || Source->Data.empty())
+        return nullptr;
+    const auto* Call = Rules.FindCall(static_cast<CallType>(Source->Data.front()));
+    const auto& Exposures = GameInfo.PlayerStates[Player].Hand.Exposures;
+    return Call && Call->RequiresDiscardAfterExposure() && !Exposures.empty() ? &Exposures.back() : nullptr;
+}
+
+std::vector<ValidDiscard> CommonMahjongCommon::GetValidDiscards(int32 Player) const {
+    if (Player < 0 || Player != NextDiscardPlayer || !CanDiscardNumTiles(1))
+        return {};
+
+    const auto& Tiles = GameInfo.PlayerStates[Player].Hand.PureHand;
+    const auto HeldBegin =
+        HasDrawnTile(Player) && !Tiles.empty() ? Tiles.rbegin() + 1 : Tiles.rbegin();
+    std::vector<ValidDiscard> Out;
+    Out.reserve(Tiles.size());
+    // The draw is appended to the hand. Keep it distinct from an identical
+    // tile already held, since only the draw can be discarded after Riichi.
+    for (auto It = Tiles.rbegin(); It != Tiles.rend(); ++It) {
+        const bool Drawn = It < HeldBegin;
+        if (!Drawn && std::find(HeldBegin, It, *It) != It)
+            continue;
+        FTranscriptEvent Event{.Type = TranscriptEventType::Discard,
+                               .Player = Player,
+                               .Tiles = {*It},
+                               .bIsLastPickedTile = Drawn};
+        for (auto Orientation : {TileOrientation::Normal, TileOrientation::Sideways}) {
+            const auto Result = ValidateDiscards(Player, Event.Tiles, {Orientation}, Drawn);
+            if (Result != Penalty{PenaltyType::Disallowed}) {
+                Event.Data = {static_cast<int32>(Orientation)};
+                Out.push_back({std::move(Event), Result});
+                break;
+            }
+        }
+    }
+    return Out;
 }
 
 CommonMahjongCommon::CommonMahjongCommon(CommonMahjongOptions InOptions)

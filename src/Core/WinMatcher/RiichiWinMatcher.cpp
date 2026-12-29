@@ -14,9 +14,7 @@ RiichiWinMatcher::RiichiWinMatcher(MahjongGameView& InParent,
                                    const RiichiWinOptions& InRiichiOptions)
     : CombinationWinMatcher(
           InParent,
-          WinMatcherOptions{
-              .LimitNumRealTilesInPureHand = 4,
-          },
+          InRiichiOptions.WaitOptions,
           CombinationWinOptions{
               .Combinations = {{CombinationType::ChowPungKong, CombinationType::ChowPungKong,
                                 CombinationType::ChowPungKong, CombinationType::ChowPungKong,
@@ -24,7 +22,8 @@ RiichiWinMatcher::RiichiWinMatcher(MahjongGameView& InParent,
                                {CombinationType::Pair, CombinationType::Pair, CombinationType::Pair,
                                 CombinationType::Pair, CombinationType::Pair, CombinationType::Pair,
                                 CombinationType::Pair}},
-              .DisallowIdenticalPairs = true}),
+              .DisallowIdenticalPairs = true,
+              .LimitNumAssignedTiles = 4}),
       RiichiOptions(InRiichiOptions) {
 
     auto PatternsMap = CreateRiichiPatterns(*this, RiichiPatternOptions);
@@ -55,7 +54,7 @@ int32 RiichiWinMatcher::GetBaseValue(int32 Player, const Combination& Combinatio
         }
 
         int32 Total = 0;
-        if (Combination.Tiles[0].Rank == GameInfo().CommonData.SetIndex) {
+        if (Combination.Tiles[0].Rank == (GameInfo().CommonData.SetIndex - 1) % 4 + 1) {
             Total += 2;
         }
         if (Combination.Tiles[0].Rank == GameInfo().CommonData.PlayerSeats[Player] + 1) {
@@ -132,7 +131,7 @@ std::optional<FPattern> RiichiWinMatcher::FindPattern(int32 Player, const FHand&
                        .BaseScore = Han,
                        .bIsWholeHand = Pattern.GetTargetCombinations().empty()};
 
-    auto Match = RunPatternMatcher(Player, Pattern, Combinations, true);
+    auto Match = RunPatternMatcher(Player, Pattern, Combinations, !bIgnoreAtoTsuke);
     if (Match.empty()) {
         return {};
     }
@@ -196,7 +195,6 @@ std::optional<WinningCombination> RiichiWinMatcher::ScoreWinCommonPatternsOnly(
     const auto Waits = GetWaitingTilesInForm(WaitingHand);
     const auto& mAllTiles = AllTiles();
     std::vector<std::pair<FHand, std::vector<CombinationSearchResult>>> Results;
-    int32 RealLastTileIndex = -1;
     for (std::size_t i = 0; i < Waits.size(); ++i) {
         const auto& Wait = Waits[i];
         if (IsSameSuitRank(Wait, LastTile)) {
@@ -209,7 +207,8 @@ std::optional<WinningCombination> RiichiWinMatcher::ScoreWinCommonPatternsOnly(
         std::vector<CombinationSearchResult> Out;
         for (const auto& Combinations : CombOptions.Combinations) {
             auto Combs = SearchCombinations(Hand, Combinations, mAllTiles, Wait, false,
-                                            CombOptions.DisallowIdenticalPairs);
+                                            CombOptions.DisallowIdenticalPairs,
+                                            CombOptions.LimitNumAssignedTiles);
             Out.insert(Out.end(), std::make_move_iterator(Combs.begin()),
                        std::make_move_iterator(Combs.end()));
         }
@@ -220,7 +219,8 @@ std::optional<WinningCombination> RiichiWinMatcher::ScoreWinCommonPatternsOnly(
 
     for (const auto& Combinations : CombOptions.Combinations) {
         const auto Combs = SearchCombinations(OriginalHand, Combinations, mAllTiles, LastTile,
-                                              false, CombOptions.DisallowIdenticalPairs);
+                                              false, CombOptions.DisallowIdenticalPairs,
+                                              CombOptions.LimitNumAssignedTiles);
         for (const auto& Result : Combs) {
             std::vector<FPattern> Out;
             bool bIsYakuman = false;
@@ -269,6 +269,9 @@ std::optional<WinningCombination> RiichiWinMatcher::ScoreWinCommonPatternsOnly(
                 }
                 Out.emplace_back(std::move(*PatternCandidate));
             }
+            // Check the common yaku before ScorePatterns adds bonus tiles.
+            if (!CheckMinimumHan(Out))
+                continue;
             auto Win = ScorePatterns(Player, Result, Out);
             if (!BestWin.has_value() || BestWin < Win) {
                 BestWin = std::move(Win);
@@ -444,7 +447,7 @@ std::optional<CombinationSearchResult> RiichiWinMatcher::ValidateSpecial(
 
 std::pair<int32, int32> RiichiWinMatcher::ComputeResponsibility(
     int32 Player, const WinningCombination& Win) const {
-    if (Win.BaseScore < 8000) {
+    if (Win.BaseScore < RiichiOptions.YakumanBaseScore) {
         return {-1, 0};
     }
 
@@ -680,10 +683,11 @@ bool RiichiWinMatcher::IsAtoTsuke(int32 Player, const FHand& SortedHand,
     std::vector<int32> Exposures;
     for (const int32 Idx : Match) {
         const auto& Combination = Combinations.Combinations[Idx];
-        if (Combination.Exposure == ExposureType::Win &&
-            RiichiOptions.bLastTileIsExposureForAtoTsuke) {
-            Exposures.emplace_back(-1);
-        } else if (Combination.Exposure != ExposureType::None) {
+        if (Combination.Exposure == ExposureType::Win) {
+            if (RiichiOptions.bLastTileIsExposureForAtoTsuke)
+                Exposures.emplace_back(-1);
+        } else if (Combination.Exposure != ExposureType::None &&
+                   Combination.Exposure != ExposureType::ConcealedKong) {
             Exposures.emplace_back(Combination.ExposureIdx);
         }
     }
@@ -732,7 +736,8 @@ bool RiichiWinMatcher::CheckMinimumHan(int32 Player, const FHand& SortedHand,
     const auto& mAllTiles = AllTiles();
     for (const auto& Combinations : CombOptions.Combinations) {
         const auto Combs = SearchCombinations(SortedHand, Combinations, mAllTiles, LastTile, false,
-                                              CombOptions.DisallowIdenticalPairs);
+                                              CombOptions.DisallowIdenticalPairs,
+                                              CombOptions.LimitNumAssignedTiles);
         for (const auto& Result : Combs) {
             const auto CombPatterns =
                 FindPatterns(Player, SortedHand, Result, RiichiOptions.bRequireNonAtoTsukeMinHan);
@@ -747,8 +752,8 @@ bool RiichiWinMatcher::CheckMinimumHan(int32 Player, const FHand& SortedHand,
 std::vector<FTile> RiichiWinMatcher::GetWaitingTilesInForm(const FHand& Hand) const {
     // Most discard candidates are far from tenpai. Only prune ordinary hands,
     // leaving wildcards, unusual layouts and the exact waits to the full search.
-    const int Melds = RiichiHand::MeldCount(Hand);
-    if (Melds <= 4 && Hand.PureHand.size() + 3 * Melds == 13) {
+    const int NumExposures = RiichiHand::ExposureCount(Hand);
+    if (NumExposures <= 4 && Hand.PureHand.size() + 3 * NumExposures == 13) {
         RiichiHand::Counts Counts{};
         for (auto Tile : Hand.PureHand) {
             const int I = RiichiHand::Index(Tile);
@@ -756,7 +761,12 @@ std::vector<FTile> RiichiWinMatcher::GetWaitingTilesInForm(const FHand& Hand) co
                 return WinMatcher::GetWaitingTilesInForm(Hand);
             }
         }
-        if (RiichiHand::Shanten(Counts, Melds) > 0) {
+        // Shanten assumes a concealed quadruplet cannot wait on a fifth copy.
+        if (Options.AllowsAnotherRealTile(4, 0) &&
+            std::find(Counts.begin(), Counts.end(), 4) != Counts.end()) {
+            return WinMatcher::GetWaitingTilesInForm(Hand);
+        }
+        if (RiichiHand::Shanten(Counts, NumExposures) > 0) {
             return {};
         }
     }
@@ -814,15 +824,9 @@ std::optional<WinningCombination> RiichiWinMatcher::ScoreWin(
         if (!LastTile.has_value()) {
             return {};
         }
-        auto Hand = SortedHand;
-        EraseSingle(Hand.PureHand, *LastTile);
-
         const auto CommonWin = ScoreWinCommonPatternsOnly(Player, SortedHand, *LastTile,
                                                           RiichiOptions.bRequireNonAtoTsukeMinHan);
         if (!CommonWin.has_value()) {
-            return {};
-        }
-        if (!CheckMinimumHan(CommonWin->Patterns)) {
             return {};
         }
         if (RiichiOptions.bIgnoreNonCommonYakuInScoring) {
@@ -854,7 +858,8 @@ std::optional<WinningCombination> RiichiWinMatcher::ScoreWin(
 
     for (const auto& Combinations : CombOptions.Combinations) {
         const auto Combs = SearchCombinations(SortedHand, Combinations, mAllTiles, LastTile, false,
-                                              CombOptions.DisallowIdenticalPairs);
+                                              CombOptions.DisallowIdenticalPairs,
+                                              CombOptions.LimitNumAssignedTiles);
         for (const auto& Result : Combs) {
             auto CombPatterns = FindPatterns(Player, SortedHand, Result,
                                              RiichiOptions.bIgnoreAtoTsukeYakuInScoring);
@@ -998,10 +1003,20 @@ bool RiichiWinMatcher::HasRonOpportunitySince(int32 Player, const std::vector<FT
 
 bool RiichiWinMatcher::IsHuriTenByRecentRound(int32 Player,
                                               const std::vector<FTile>& WaitingTiles) const {
-    const auto& mTranscript = Transcript();
+    auto mTranscript = Transcript();
+    // The optional Tsumo check asks whether the player was furiten immediately
+    // before this draw. The draw resets temporary furiten for subsequent events.
+    if (!mTranscript.empty() && mTranscript.back().Player == Player &&
+        mTranscript.back().Type == TranscriptEventType::Pick) {
+        mTranscript = mTranscript.first(mTranscript.size() - 1);
+    }
     const auto It = std::find_if(
         mTranscript.rbegin(), mTranscript.rend(), [Player](const FTranscriptEvent& Event) {
-            return Event.Type == TranscriptEventType::Discard && Event.Player == Player;
+            return Event.Player == Player &&
+                   (Event.Type == TranscriptEventType::Discard ||
+                    Event.Type == TranscriptEventType::Pick ||
+                    (Event.Type == TranscriptEventType::Call &&
+                     IsKongCall(static_cast<CallType>(Event.Data.front()))));
         });
     const int32 LastIdx = It == mTranscript.rend() ? 0 : (&*It) - mTranscript.data();
     return HasRonOpportunitySince(Player, WaitingTiles, LastIdx);
@@ -1018,8 +1033,8 @@ bool RiichiWinMatcher::IsHuriTenByRiichi(int32 Player,
             return Event.Type == TranscriptEventType::Call && Event.Player == Player &&
                    static_cast<CallType>(Event.Data[0]) == CallType::Riichi;
         });
-    const int32 LastIdx = It == mTranscript.rend() ? 0 : (&*It) - mTranscript.data();
-    return HasRonOpportunitySince(Player, WaitingTiles, LastIdx);
+    return It != mTranscript.rend() &&
+           HasRonOpportunitySince(Player, WaitingTiles, static_cast<int32>(&*It - mTranscript.data()));
 }
 
 bool RiichiWinMatcher::HasPureFourteenCardinalsWait(const FHand& SortedHand,
@@ -1043,7 +1058,9 @@ bool RiichiWinMatcher::HasPureFourteenCardinalsWait(const FHand& SortedHand,
 }
 
 bool RiichiWinMatcher::IsHuriTen(int32 Player, bool bIsTsumo, const FTile& LastTile) const {
-    const auto& Hand = GameInfo().PlayerStates[Player].Hand;
+    auto Hand = GameInfo().PlayerStates[Player].Hand;
+    if (bIsTsumo)
+        EraseSingle(Hand.PureHand, LastTile);
     auto WaitingTiles = GetWaitingTilesInForm(Hand);
     if (RiichiOptions.bPartialHuriTen) {
         WaitingTiles = {LastTile};
@@ -1107,9 +1124,8 @@ bool RiichiWinMatcher::CanDeclareRiichi(int32 Player, const FHand& SortedHand,
 
 bool RiichiWinMatcher::IsTileExhausted(const FTile& TargetTile, int32 Player) const {
     const auto& mWallTiles = WallTiles();
-    const auto [Start, End] = std::equal_range(mWallTiles.begin(), mWallTiles.end(), TargetTile,
-                                               TileComparatorSuitRank{});
-    std::size_t NumRemaining = End - Start;
+    std::size_t NumRemaining = std::count_if(mWallTiles.begin(), mWallTiles.end(),
+        [&](const FTile& Tile) { return IsSameSuitRank(Tile, TargetTile); });
     if (NumRemaining == 0) {
         return true;
     }
@@ -1124,8 +1140,11 @@ bool RiichiWinMatcher::IsTileExhausted(const FTile& TargetTile, int32 Player) co
             }
         }
         for (const auto& Exposure : PlayerStates[i].Hand.Exposures) {
-            for (const auto& Tile : Exposure.OriginalTiles) {
-                if (IsSameSuitRank(Tile, TargetTile) && --NumRemaining == 0) {
+            const auto& Tiles =
+                Exposure.OriginalTiles.empty() ? Exposure.Tiles : Exposure.OriginalTiles;
+            for (const auto& Tile : Tiles) {
+                if (!IsWildAssigned(Tile.Type) && Tile.Type != TileType::Virtual &&
+                    IsSameSuitRank(Tile, TargetTile) && --NumRemaining == 0) {
                     return true;
                 }
             }
@@ -1206,11 +1225,6 @@ bool RiichiWinMatcher::DoesConcealedKongChangeForm(int32 Player, const FHand& Ha
                                                    const std::vector<FTile>& KongTiles,
                                                    const FTile& TargetTile) const {
 
-    std::map<std::pair<TileSuit, int32>, int32> CountInPureHand;
-    for (const auto& Tile : Hand.PureHand) {
-        ++CountInPureHand[{Tile.Suit, Tile.Rank}];
-    }
-
     const auto& mAllTiles = AllTiles();
 
     const auto ChuRenPatternIt =
@@ -1218,13 +1232,9 @@ bool RiichiWinMatcher::DoesConcealedKongChangeForm(int32 Player, const FHand& Ha
             return std::get<0>(Pattern) == ToPatternID(RiichiPatterns::ChuRen);
         });
 
-    for (const auto& Tile : mAllTiles) {
-        if (Options.LimitNumRealTilesInPureHand > 0 &&
-            CountInPureHand[{Tile.Suit, Tile.Rank}] >= Options.LimitNumRealTilesInPureHand) {
-            continue;
-        }
+    for (const auto& Tile : GetWaitingTilesInForm(Hand)) {
         auto NewHand = Hand;
-        NewHand.PureHand.emplace_back(Tile);
+        NewHand.PureHand.emplace_back(TileForFormCheck(Tile));
         SortHand(NewHand);
         for (const auto& Combinations : CombOptions.Combinations) {
             const auto Combs = SearchCombinations(NewHand, Combinations, mAllTiles, {}, false,

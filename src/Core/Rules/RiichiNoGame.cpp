@@ -21,9 +21,9 @@ struct KongCount {
     int32 Players = 0;
 };
 
-KongCount CountKongs(const MahjongGameView& View) {
+KongCount CountKongs(const FGameInfo& Game) {
     KongCount Count;
-    for (const auto& Player : View.GameInfo.PlayerStates) {
+    for (const auto& Player : Game.PlayerStates) {
         const auto Kongs = Player.Hand.CountKongs();
         Count.Total += Kongs;
         Count.Players += Kongs > 0;
@@ -31,6 +31,22 @@ KongCount CountKongs(const MahjongGameView& View) {
     return Count;
 }
 } // namespace
+
+NoGameOptions::FourKongsTiming NoGameOptions::KongDrawTiming(const FGameInfo& Game,
+                                                             int32 NextPlayer) const {
+    if (FourKongs == Timing::Disabled)
+        return Timing::Disabled;
+    auto [Total, Players] = CountKongs(Game);
+    if (NextPlayer >= 0) {
+        ++Total;
+        Players += Game.PlayerStates[NextPlayer].Hand.CountKongs() == 0;
+    }
+    if (Total > 4)
+        return Timing::Immediately;
+    if (Total == 4 && (Players > 1 || FourKongsBySamePlayer == SamePlayer::NoException))
+        return FourKongs;
+    return Timing::Disabled;
+}
 
 RiichiNoGameRules::RiichiNoGameRules(const RiichiMahjongOptions& InOptions)
     : Options(InOptions.NoGame), bAbortOnDoubleRon(InOptions.CommonOptions.DoubleRon ==
@@ -82,11 +98,12 @@ bool RiichiNoGameRules::CanOfferCall(const MahjongGameView& View, CallType Type,
         // Only Ron can interrupt a draw triggered by a discard.
         return Type == CallType::Ron && View.Transcript.back().Type == TranscriptEventType::Discard;
     }
-    if (!IsKongCall(Type) || Options.FourKongs == Timing::Disabled) {
+    if (!IsKongCall(Type)) {
         return true;
     }
-    const auto [Total, Players] = CountKongs(View);
-    return Total < 4 || (Total == 4 && Players == 1 &&
+    const auto [Total, Players] = CountKongs(View.GameInfo);
+    // Disabling the draw does not add replacement tiles to the dead wall.
+    return Total < 4 || (Total == 4 && Players == 1 && Options.FourKongs != Timing::Disabled &&
                          Options.FourKongsBySamePlayer == SamePlayer::AbortOnFifth);
 }
 
@@ -121,14 +138,9 @@ std::optional<GameEndReason> RiichiNoGameRules::CheckEvent(const MahjongGameView
         return {};
     }
 
-    const auto [Total, Players] = CountKongs(View);
-    if (Total > 4) {
+    const auto TimingForHand = Options.KongDrawTiming(View.GameInfo);
+    if (TimingForHand == (bDiscard ? Timing::AfterDiscard : Timing::Immediately))
         return GameEndReason::FourKongs;
-    }
-    if (Total == 4 && (Players > 1 || Options.FourKongsBySamePlayer == SamePlayer::NoException) &&
-        (bDiscard || Options.FourKongs == Timing::Immediately)) {
-        return GameEndReason::FourKongs;
-    }
     return {};
 }
 

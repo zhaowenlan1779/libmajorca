@@ -16,8 +16,8 @@ Counts Unseen(const FGameInfo& Game, int Self, std::span<const FTile> Wall) {
         for (auto T : State.Hand.PureHand)
             if (P == Self || IsTransparent(T.Type))
                 See(T);
-        for (const auto& M : State.Hand.Exposures)
-            for (auto T : M.OriginalTiles.empty() ? M.Tiles : M.OriginalTiles)
+        for (const auto& Exposure : State.Hand.Exposures)
+            for (auto T : Exposure.OriginalTiles.empty() ? Exposure.Tiles : Exposure.OriginalTiles)
                 See(T);
         const auto& River = State.Discards;
         for (std::size_t I = 0; I < River.Tiles.size(); ++I) {
@@ -29,8 +29,10 @@ Counts Unseen(const FGameInfo& Game, int Self, std::span<const FTile> Wall) {
     return Left;
 }
 
-bool ValueHonor(int T, int Seat, int Round) {
-    return T >= 31 || T == 27 + Seat || T == 27 + (Round - 1) % 4;
+int ValueHonorHan(int T, int Seat, int Round) {
+    if (T >= 31)
+        return 1;
+    return (T == 27 + Seat) + (T == 27 + (Round - 1) % 4);
 }
 int Dora(int I) {
     if (I < 0)
@@ -40,13 +42,13 @@ int Dora(int I) {
     return I == 30 ? 27 : I == 33 ? 31 : I + 1;
 }
 
-Progress Analyze(Counts Hand, int Melds, const Counts& Remaining) {
-    Progress Out{Shanten(Hand, Melds)};
+Progress Analyze(Counts Hand, int NumExposures, const Counts& Remaining) {
+    Progress Out{Shanten(Hand, NumExposures)};
     for (int I = 0; I < 34; ++I) {
         if (Remaining[I] <= 0 || Hand[I] >= 4)
             continue;
         ++Hand[I];
-        if (Shanten(Hand, Melds) < Out.Shanten) {
+        if (Shanten(Hand, NumExposures) < Out.Shanten) {
             Out.Improvements[I] = Remaining[I];
             Out.Ukeire += Remaining[I];
         }
@@ -55,17 +57,17 @@ Progress Analyze(Counts Hand, int Melds, const Counts& Remaining) {
     return Out;
 }
 // Score only the best sanshoku or straight. A fixed chow counts for its
-// actual sequence only, and unrelated exposures consume available melds.
+// actual sequence only, and each unrelated exposure leaves less room for the pattern.
 double SequencePotential(const FHand& Hand, const Counts& Pure, const Counts& Left) {
     Counts Runs{};
-    for (const auto& M : Hand.Exposures) {
-        if (M.Type == ExposureType::Chow && !M.Tiles.empty()) {
-            const int I = Index(M.Tiles.front());
+    for (const auto& Exposure : Hand.Exposures) {
+        if (Exposure.Type == ExposureType::Chow && !Exposure.Tiles.empty()) {
+            const int I = Index(Exposure.Tiles.front());
             if (I >= 0 && I < 27)
                 Runs[I] = 1;
         }
     }
-    const int Melds = MeldCount(Hand);
+    const int NumExposures = ExposureCount(Hand);
     int Best = 0;
     auto Check = [&](int Start, int Stride) {
         int Fixed = 0, Present = 0;
@@ -81,7 +83,7 @@ double SequencePotential(const FHand& Hand, const Counts& Pure, const Counts& Le
                 Present += Pure[J] > 0;
             }
         }
-        if (Melds - Fixed <= 1)
+        if (NumExposures - Fixed <= 1)
             Best = std::max(Best, Present);
     };
     for (int Start = 0; Start < 7; ++Start)
@@ -110,7 +112,7 @@ double DoraSupport(const Counts& Pure, const Counts& Left, const Counts& Bonus) 
 }
 
 // Count bonuses known to be out of opponents' hands. A called discard
-// belongs to the meld, so it no longer counts as a discarded bonus.
+// belongs to the exposure, so it no longer counts as a discarded bonus.
 int UnavailableDora(const FGameInfo& Game, int Self, const Counts& Bonus) {
     int Total = 0;
     auto Add = [&](FTile T) {
@@ -119,8 +121,8 @@ int UnavailableDora(const FGameInfo& Game, int Self, const Counts& Bonus) {
     };
     for (auto T : Game.PlayerStates[Self].Hand.PureHand)
         Add(T);
-    for (const auto& M : Game.PlayerStates[Self].Hand.Exposures)
-        for (auto T : M.Tiles)
+    for (const auto& Exposure : Game.PlayerStates[Self].Hand.Exposures)
+        for (auto T : Exposure.Tiles)
             Add(T);
     for (const auto& P : Game.PlayerStates) {
         const auto& River = P.Discards;

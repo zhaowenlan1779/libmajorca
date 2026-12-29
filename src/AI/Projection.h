@@ -8,7 +8,8 @@ namespace RiichiAI {
 class Projection final : public MahjongGameView {
 public:
     Projection(const MahjongGameView& Source, const RiichiMahjongOptions& Rules)
-        : Base(Source), Matcher(*this, Rules.PatternOptions, Rules.WinOptions) {
+        : UseSuji(Rules.WinOptions.bHuriTenByDiscard && !Rules.WinOptions.bPartialHuriTen),
+          Base(Source), Matcher(*this, Rules.PatternOptions, Rules.WinOptions) {
         GameInfo = Source.GameInfo;
         GameInfo.UraDoraIndicators.clear();
         Transcript = Source.Transcript;
@@ -22,6 +23,8 @@ public:
     const WinMatcher& Scorer() const {
         return Matcher;
     }
+
+    const bool UseSuji;
 
 private:
     const MahjongGameView& Base;

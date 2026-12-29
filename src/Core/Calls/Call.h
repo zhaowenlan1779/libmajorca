@@ -46,6 +46,10 @@ public:
     virtual void ApplyCall(TileVisibility Visibility, const FTranscriptEvent& Event) {}
     virtual void ApplyCallSecondPhase(TileVisibility Visibility, const FTranscriptEvent& Event) {}
 
+    virtual bool RequiresDiscardAfterExposure() const {
+        return false;
+    }
+
     // Calls that are declared and then only executed in full once the tile has been checked
     // for a Ron call.
     virtual bool HasPriorityOverDelayExecution() const {

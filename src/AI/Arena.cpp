@@ -262,7 +262,7 @@ int main(int argc, char** argv) try {
     std::cout << "seed=" << Seed << " seeds=" << Groups
               << " rotations=4 mode=" << (Short ? "hand" : "match") << " red=" << Red << "\n"
               << "style,entries,hands,avg_place,avg_points,first_pct,last_pct,wins_pct,ron_losses_"
-                 "per_100,riichi_pct,melds_per_100\n";
+                 "per_100,riichi_pct,exposures_per_100\n";
     std::cout << std::fixed << std::setprecision(2);
     for (int I = 0; I < 4; ++I) {
         const auto& S = Scores[I];

@@ -37,7 +37,7 @@ automatically and follows its usual dealer repeat rules.
 | `balanced` | 1.00 | Uses the standard push and fold thresholds. |
 | `defensive` | 1.45 | Folds more often and sometimes stays dama to keep the option to change waits or fold. |
 
-During the first five discards, before any meld or riichi, the three profiles
+During the first five discards, before any exposure or Riichi, the three profiles
 prefer to release lone winds and dragons while opponents are less likely to
 have a pair. The opening bonus favors winds that have no value to the player.
 It skips dora, pairs and discards that leave tenpai. The normal call penalty
@@ -71,9 +71,10 @@ reproduce a result. Use fresh seeds to evaluate changes after tuning.
 - `entries` counts seats played by that style across all matches. `hands` counts their
   individual hands. A style occupying two seats has twice the entries.
 - Lower average placement is better. Average points are changes from the starting score.
-  Ron losses count each winning claim, so a double Ron can count twice. Melds count
-  Chow, Pung and open Kong calls. The final comparison is relative to the first style,
-  with standard error calculated from paired placement differences across seeds.
+  Ron losses count each winning claim, so a double Ron can count twice.
+  `exposures_per_100` counts Chow, Pung and open Kong calls per 100 hands.
+  The final comparison is relative to the first style, with standard error
+  calculated from paired placement differences across seeds.
 - `--trace P` prints the ranked discards for player index P (0 to 3) to stderr.
   The asterisk marks the selected tile and an `r` suffix marks a red five.
   Value, danger and utility use heuristic units. `wait` weights winning copies
@@ -105,7 +106,7 @@ See [the tuning results](Tuning.md) for the lineups, seed ranges and replay scri
 ## Policies
 
 **Efficiency** takes wins and pursues shanten and ukeire while staying closed.
-**Attack** also considers hand value, wait quality, melds and the choice between
+**Attack** also considers hand value, wait quality, exposures and the choice between
 Riichi and dama. **Balanced** adds opponent threats and adjusts risk tolerance for
 the turn, dealer status, standings and final hand.
 
@@ -157,6 +158,7 @@ three sets pointing to yakuhai back, it tries both completing a value Pung and
 completing the pair next to a concealed value Pung.
 
 These are rule-based estimates designed for standard Riichi. Full wildcard play,
-hidden meld inference and exact opponent win probabilities are outside this version.
+inference of opponents' concealed combinations and exact opponent win probabilities
+are outside this version.
 The responsibility term estimates the risk of enabling a future payment. The
 engine calculates the actual payment when scoring the win.

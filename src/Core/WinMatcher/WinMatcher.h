@@ -9,9 +9,18 @@
 #include "Core/SearchCombination.h"
 
 struct WinMatcherOptions {
-    // -1 for no limit
+    // Physical copies by suit and rank before adding a wait. -1 disables either limit.
     int32 LimitNumRealTilesInPureHand = 4;
+    int32 LimitNumRealTilesInHand = -1; // Pure hand plus the player's own exposures.
+
+    // Exclude the hypothetical tile from the combination search's assigned-copy
+    // limit (which includes wilds). Both physical limits still apply.
     bool bWaitingInFormUsesVirtualTiles = true;
+
+    constexpr bool AllowsAnotherRealTile(int32 Pure, int32 InExposures) const {
+        return (LimitNumRealTilesInPureHand <= 0 || Pure < LimitNumRealTilesInPureHand) &&
+               (LimitNumRealTilesInHand <= 0 || Pure + InExposures < LimitNumRealTilesInHand);
+    }
 };
 
 struct Combination;
@@ -44,6 +53,7 @@ public:
     virtual std::optional<WinningCombination> ScoreWin(
         int32 Player, const std::pair<FGameInfo, std::size_t>* WinSnapshot = nullptr) const;
 
+    bool IsHandConcealed(int32 Player) const;
     virtual std::vector<FTile> GetWaitingTilesInForm(const FHand& Hand) const;
 
     virtual std::vector<int32> CalculateScoreChanges(const FTranscriptEvent& Event,
@@ -95,11 +105,11 @@ public:
     virtual std::vector<int32> GetWallGameScoreChanges(std::vector<int32> TenPaiDeclarations) const;
 
 protected:
+    FTile TileForFormCheck(FTile Tile) const;
     const std::vector<FTile>& AllTiles() const;
     const std::vector<FTile>& WallTiles() const;
     const FGameInfo& GameInfo() const;
     std::span<const FTranscriptEvent> Transcript() const;
-    bool IsHandConcealed(int32 Player) const;
     bool IsTsumo() const;
     bool IsCombinationConcealed(const Combination& Combination) const;
     int32 GetNumRemainingTiles() const;

@@ -15,6 +15,7 @@ struct ConcealedKongOptions {
     // e.g. 555567m, draw 8m, kong 5m
     bool bAllowSlideAfterRiichi = false;
     bool bDisallowChangingWaitAfterRiichi = true;
+    // Preserving every winning form also requires preserving the wait set.
     bool bDisallowChangingFormAfterRiichi = true;
 };
 

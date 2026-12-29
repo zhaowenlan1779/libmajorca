@@ -7,7 +7,10 @@
 #include "Core/Calls/Call.h"
 
 struct RiichiOptions {
+    // Exposed Riichi normally requires a subsequent draw.
     bool bAllowRiichiAfterExposure = false;
+    // Also permit exposed Riichi on the discard required by the exposure.
+    bool bAllowRiichiImmediatelyAfterExposure = false;
     int32 Price = 1000;
     bool bAllowNegative = false;
     int32 MinRemainingTiles = 4;
@@ -16,11 +19,12 @@ struct RiichiOptions {
     bool bCancelIfRon = false;
 };
 
+class CommonMahjongCommon;
 class WinMatcher;
 
 class Riichi final : public MahjongCall {
 public:
-    explicit Riichi(MahjongGameView& Parent, WinMatcher& WinMatch, const RiichiOptions& Options);
+    explicit Riichi(CommonMahjongCommon& Parent, WinMatcher& WinMatch, const RiichiOptions& Options);
     virtual ~Riichi() override;
 
     virtual AllowedEvents GetAllowedEvents(int32 Player, const FHand& SortedHand) const override;
@@ -36,6 +40,7 @@ public:
     }
 
 private:
+    const CommonMahjongCommon& Game;
     WinMatcher& WinMatch;
     RiichiOptions Options;
 };

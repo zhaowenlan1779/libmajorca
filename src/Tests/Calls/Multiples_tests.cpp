@@ -3,6 +3,7 @@
 
 #include <catch2/catch_template_test_macros.hpp>
 #include "Core/Calls/Multiples.h"
+#include "Core/Calls/Riichi.h"
 #include "Core/CommonMahjong.h"
 #include "Tests/Calls/CallTests.h"
 
@@ -242,6 +243,26 @@ TEMPLATE_TEST_CASE("ExposureCall", "[Calls][ExposureCall]", Chow, Pung, OpenKong
             CheckExposure<TestType>(Hand.Exposures[0]);
             CHECK(GameView.GameInfo.PlayerStates[2].Discards.TileOrientations.back() ==
                   TileOrientation::Taken);
+
+            // Isolate the timing rule from the dummy matcher's lack of winning forms.
+            DummyWinMatcher Matcher(GameView, WinMatcherOptions{});
+            Riichi Declaration(GameView, Matcher,
+                               {.bAllowRiichiAfterExposure = true,
+                                .bAllowRiichiImmediatelyAfterExposure = true,
+                                .Price = 0,
+                                .bAllowNoTenRiichiChonbo = true,
+                                .bAllowHuriTenRiichiChonbo = true});
+            const bool Immediate = GameView.NextDiscardPlayer == 0;
+            CHECK((GameView.GetDiscardExposure(0) != nullptr) == Immediate);
+            CHECK(Declaration.GetAllowedEvents(0, Hand).Calls.size() == (Immediate ? 1 : 0));
+            if (Immediate) {
+                GameView.Transcript.push_back(
+                    {.Type = TranscriptEventType::Call,
+                     .Player = 0,
+                     .Data = {static_cast<int32>(CallType::JokerExchange)}});
+                CHECK_FALSE(GameView.GetDiscardExposure(0));
+                CHECK(Declaration.GetAllowedEvents(0, Hand).Calls.empty());
+            }
         }
 
         SECTION("ApplyCall") {

@@ -1,13 +1,14 @@
 // Copyright 2024 Pengfei Zhu
 // Refer to LICENSE file included.
 
-#include <algorithm>
+#include <utility>
 #include "Core/Calls/Riichi.h"
 #include "Core/CommonMahjongCommon.h"
 #include "Core/WinMatcher/WinMatcher.h"
 
-Riichi::Riichi(MahjongGameView& Parent, WinMatcher& InWinMatcher, const RiichiOptions& InOptions)
-    : MahjongCall(Parent), WinMatch(InWinMatcher), Options(InOptions) {}
+Riichi::Riichi(CommonMahjongCommon& Parent, WinMatcher& InWinMatcher,
+               const RiichiOptions& InOptions)
+    : MahjongCall(Parent), Game(Parent), WinMatch(InWinMatcher), Options(InOptions) {}
 Riichi::~Riichi() = default;
 
 AllowedEvents Riichi::GetAllowedEvents(int32 Player, const FHand& SortedHand) const {
@@ -26,61 +27,50 @@ bool Riichi::ValidateCall(const FTranscriptEvent& Event) const {
         !Event.Tiles.empty()) {
         return false;
     }
-    if (Event.Player != Parent.NextDiscardPlayer) {
+    if (Event.Player != Game.NextDiscardPlayer) {
         return false;
     }
 
-    const auto& PlayerPersistent = Parent.GameInfo.PlayerPersistentStates[Event.Player];
-    const auto& PlayerState = Parent.GameInfo.PlayerStates[Event.Player];
+    if (!Game.Transcript.empty() && Game.Transcript.back().Type == TranscriptEventType::Call &&
+        (!Options.bAllowRiichiImmediatelyAfterExposure || !Game.GetDiscardExposure(Event.Player))) {
+        return false;
+    }
+
+    const auto& PlayerPersistent = Game.GameInfo.PlayerPersistentStates[Event.Player];
+    const auto& PlayerState = Game.GameInfo.PlayerStates[Event.Player];
     if (PlayerState.bRiichi) {
         return false;
     }
     if (PlayerPersistent.Score < Options.Price && !Options.bAllowNegative) {
         return false;
     }
-    if (Parent.GetNumRemainingTiles() < Options.MinRemainingTiles) {
+    if (Game.GetNumRemainingTiles() < Options.MinRemainingTiles) {
         return false;
     }
-    const auto& Hand = PlayerState.Hand;
-    if (!Options.bAllowRiichiAfterExposure) {
-        if (std::find_if(Hand.Exposures.begin(), Hand.Exposures.end(),
-                         [](const FExposure& Exposure) {
-                             return Exposure.Type != ExposureType::Flowers &&
-                                    Exposure.Type != ExposureType::ConcealedKong;
-                         }) != Hand.Exposures.end()) {
-            return false;
-        }
+    if (!Options.bAllowRiichiAfterExposure && !WinMatch.IsHandConcealed(Event.Player)) {
+        return false;
     }
 
-    if (Options.bAllowHuriTenRiichiChonbo && Options.bAllowNoTenRiichiChonbo) {
-        return true;
-    }
-
-    bool bExistsValidDiscard = false;
-    auto SortedHand = Hand;
-    SortHand(SortedHand);
-
-    for (std::size_t i = 0; i < SortedHand.PureHand.size(); ++i) {
-        if (i != 0 && IsSameSuitRank(SortedHand.PureHand[i], SortedHand.PureHand[i - 1])) {
-            continue;
+    for (const auto& Discard : Game.GetValidDiscards(Event.Player)) {
+        if (Options.bAllowHuriTenRiichiChonbo && Options.bAllowNoTenRiichiChonbo) {
+            return true;
         }
-        auto NewHand = SortedHand;
-        EraseSingle(NewHand.PureHand, SortedHand.PureHand[i]);
+        auto NewHand = PlayerState.Hand;
+        EraseSingle(NewHand.PureHand, Discard.Event.Tiles.front());
+        SortHand(NewHand);
 
         const auto WaitingTiles = WinMatch.GetWaitingTilesInForm(NewHand);
         if (!Options.bAllowNoTenRiichiChonbo && WaitingTiles.empty()) {
             continue;
         }
         if (!Options.bAllowHuriTenRiichiChonbo &&
-            !WinMatch.CanDeclareRiichi(Event.Player, NewHand, WaitingTiles,
-                                       std::span{SortedHand.PureHand}.subspan(i, 1))) {
+            !WinMatch.CanDeclareRiichi(Event.Player, NewHand, WaitingTiles, Discard.Event.Tiles)) {
             continue;
         }
-        bExistsValidDiscard = true;
-        break;
+        return true;
     }
 
-    return bExistsValidDiscard;
+    return false;
 }
 
 void Riichi::ResolveCall(FTranscriptEvent& Event) const {

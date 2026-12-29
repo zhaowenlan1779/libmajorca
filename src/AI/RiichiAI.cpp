@@ -19,8 +19,9 @@ const FTranscriptEvent* First(const Choices& Calls, CallType Type) {
     return nullptr;
 }
 bool IsClosed(const FHand& Hand) {
-    return std::all_of(Hand.Exposures.begin(), Hand.Exposures.end(), [](const auto& M) {
-        return M.Type == ExposureType::ConcealedKong || M.Type == ExposureType::Flowers;
+    return std::all_of(Hand.Exposures.begin(), Hand.Exposures.end(), [](const auto& Exposure) {
+        return Exposure.Type == ExposureType::ConcealedKong ||
+               Exposure.Type == ExposureType::Flowers;
     });
 }
 
@@ -29,21 +30,24 @@ struct Situation {
     bool Final = false;
     int Gap = 0;
     bool Dealer = false;
+    bool CanFinishFirst = false;
     int KnownDora = 0;
     Situation(const FGameInfo& G, int Self, const CommonMahjongOptions& Rules) {
         const auto& C = G.CommonData;
         Dealer = C.PlayerSeats[Self] == 0;
         Final = C.SetIndex > Rules.RegularNumSets ||
                 (C.SetIndex == Rules.RegularNumSets && C.GameIndex >= Rules.NumGamesPerSet);
-        int Mine = G.PlayerPersistentStates[Self].Score;
+        const int Mine = G.PlayerPersistentStates[Self].Score;
         for (int I = 0; I < static_cast<int>(G.PlayerStates.size()); ++I) {
             int Delta = G.PlayerPersistentStates[I].Score - Mine;
-            if (Delta > 0 || (Delta == 0 && Rules.bTopGoesToFirstPlayer && I < Self)) {
+            if (Delta > 0 || (Delta == 0 && I != Self && (!Rules.bTopGoesToFirstPlayer || I < Self))) {
                 ++Place;
                 if (!Gap || Delta < Gap)
                     Gap = Delta;
             }
         }
+        const bool LastSet = C.SetIndex == Rules.MaxNumSets && C.GameIndex >= Rules.NumGamesPerSet;
+        CanFinishFirst = Place == 1 && (LastSet || (Final && Mine >= Rules.TopMinScore));
     }
 };
 
@@ -66,25 +70,24 @@ double Potential(const FHand& Hand, const Counts& Bonus, int Seat, int Round,
     const auto Pure = CountTiles(Hand.PureHand);
     for (auto T : Hand.PureHand)
         See(T);
-    for (const auto& M : Hand.Exposures) {
-        if (M.Type == ExposureType::Flowers || M.Tiles.empty())
+    for (const auto& Exposure : Hand.Exposures) {
+        if (Exposure.Type == ExposureType::Flowers || Exposure.Tiles.empty())
             continue;
-        Chow += M.Type == ExposureType::Chow;
-        Sets += ValueHonor(Index(M.Tiles.front()), Seat, Round);
-        for (auto T : M.Tiles)
+        Chow += Exposure.Type == ExposureType::Chow;
+        Sets += ValueHonorHan(Index(Exposure.Tiles.front()), Seat, Round);
+        for (auto T : Exposure.Tiles)
             See(T);
     }
     double Han = Sets;
     for (int I = 27; I < 34; ++I)
-        if (ValueHonor(I, Seat, Round))
-            Han += Pure[I] >= 3 ? 1.0 : Pure[I] == 2 ? 0.46 : 0;
+        Han += ValueHonorHan(I, Seat, Round) * (Pure[I] >= 3 ? 1.0 : Pure[I] == 2 ? 0.46 : 0);
     const bool Closed = IsClosed(Hand);
     if (Closed)
         Han += 0.85;
     if (Closed || AllowOpenSimple)
         Han += std::max(0, Simple - 10) * 0.28;
     if (!Chow)
-        Han += std::max(0, MeldCount(Hand) +
+        Han += std::max(0, ExposureCount(Hand) +
                                static_cast<int>(std::count_if(Pure.begin(), Pure.end(),
                                                               [](int N) { return N >= 2; })) -
                                3) *
@@ -98,7 +101,7 @@ double Potential(const FHand& Hand, const Counts& Bonus, int Seat, int Round,
 // For a one-shanten plan, count live winning copies available after each
 // improvement, choosing the best subsequent discard. Only a few discards
 // can improve a given draw, so reuse the suit cache and skip non-tenpai hands.
-double NextWait(Counts Hand, int Melds, const Progress& P, Counts Left) {
+double NextWait(Counts Hand, int NumExposures, const Progress& P, Counts Left) {
     if (P.Shanten != 1 || !P.Ukeire)
         return 0;
     double Total = 0;
@@ -111,9 +114,9 @@ double NextWait(Counts Hand, int Melds, const Progress& P, Counts Left) {
         for (int D = 0; D < 34; ++D)
             if (D != Draw && Hand[D]) {
                 --Hand[D];
-                if (Shanten(Hand, Melds) == 0)
-                    Best =
-                        std::max(Best, WaitQuality(Analyze(Hand, Melds, Left).Improvements, Left));
+                if (Shanten(Hand, NumExposures) == 0)
+                    Best = std::max(
+                        Best, WaitQuality(Analyze(Hand, NumExposures, Left).Improvements, Left));
                 ++Hand[D];
             }
         --Hand[Draw];
@@ -129,39 +132,47 @@ double ScoreWaits(Projection& Trial, int Self, const FHand& Hand, const Counts& 
                   Evaluation& Out) {
     auto& Mine = Trial.GameInfo.PlayerStates[Self];
     Mine.Hand = Hand;
-    auto River = CountTiles(Mine.Discards.Tiles);
-    ++River[Index(Out.Discard.Tiles.front())];
+    // Evaluate furiten with the same matcher as a real Ron, including the
+    // proposed discard, exhausted waits and tile-specific furiten variants.
+    Mine.Discards.Tiles.push_back(Out.Discard.Tiles.front());
     Trial.Transcript.push_back(Out.Discard);
     Trial.Transcript.push_back({.Type = Event::Discard, .Player = Trial.GetNextPlayer(Self)});
-    double Sum = 0, Han = 0;
+    const FTranscriptEvent Ron{.Type = Event::Call, .Player = Self,
+                               .Data = {static_cast<int>(CallType::Ron)},
+                               .WinSourceIndex = static_cast<int>(Trial.Transcript.size()) - 1};
+    double Sum = 0, Han = 0, Points = 0;
     int Valid = 0;
     Counts Live = Out.Hand.Improvements;
-    auto CountsInHand = CountTiles(Hand.PureHand);
+    int Blocked = 0;
     for (int I = 0; I < 34; ++I) {
-        if (River[I] && CountsInHand[I] < 4) {
-            ++CountsInHand[I];
-            Out.Furiten |= Shanten(CountsInHand, MeldCount(Hand)) < 0;
-            --CountsInHand[I];
-        }
-        if (!Out.Hand.Improvements[I])
+        if (!Live[I])
             continue;
         Trial.Transcript.back().Tiles = {TileAt(I)};
+        if (Trial.Scorer().IsRonAutomaticChonbo(Self)) {
+            Blocked += Live[I];
+            Live[I] = 0;
+            continue;
+        }
         if (auto Win = Trial.Scorer().ScoreWin(Self)) {
             Valid += Out.Hand.Improvements[I];
             Han += Win->Han * Out.Hand.Improvements[I];
-            Sum += Win->BaseScore * Out.Hand.Improvements[I];
+            Sum += Win->BaseScore * Live[I];
+            Points += Trial.Scorer().CalculateScoreChanges(Ron, *Win)[Self] * Live[I];
         } else if (!IsClosed(Hand)) {
             Live[I] = 0;
         }
     }
+    Mine.Discards.Tiles.pop_back();
     Trial.Transcript.resize(Trial.Transcript.size() - 2);
-    const int Declaration = IsClosed(Hand) ? Index(Out.Discard.Tiles.front()) : -1;
+    Out.Furiten = Blocked > 0 && Blocked == Out.Hand.Ukeire;
+    const int Declaration = Trial.UseSuji && IsClosed(Hand) ? Index(Out.Discard.Tiles.front()) : -1;
     Out.WaitQuality = Out.Furiten ? 0 : WaitQuality(Live, Left, Declaration);
     Out.HasYaku = Valid > 0;
+    Out.MeanRonPoints = Valid ? Points / Valid : 0;
     if (Valid)
         Out.Value = std::log2(1 + Sum / Valid / 200.0);
     if (!IsClosed(Hand))
-        Out.Hand.Ukeire = Valid;
+        Out.Hand.Ukeire = Valid + Blocked; // Blocked copies can still be self-drawn.
     return Valid ? Han / Valid : 0;
 }
 
@@ -221,7 +232,7 @@ bool PostponeRiichi(const MahjongGameView& View, int Self, const RiichiMahjongOp
     Trial.Transcript.push_back(Best.Discard);
 
     const auto Pure = CountTiles(After.PureHand);
-    const int Melds = MeldCount(After);
+    const int NumExposures = ExposureCount(After);
     const std::set<FTile> Discards(After.PureHand.begin(), After.PureHand.end());
     double Improvements = 0;
     for (int Draw = 0; Draw < 34; ++Draw) {
@@ -236,9 +247,9 @@ bool PostponeRiichi(const MahjongGameView& View, int Self, const RiichiMahjongOp
             auto C = Pure;
             ++C[Draw];
             --C[D];
-            if (Shanten(C, Melds) != 0)
+            if (Shanten(C, NumExposures) != 0)
                 continue;
-            const auto P = Analyze(C, Melds, Left);
+            const auto P = Analyze(C, NumExposures, Left);
             if (P.Ukeire <= Best.Hand.Ukeire)
                 continue;
             auto Next = After;
@@ -277,13 +288,14 @@ FTranscriptEvent Respond(CommonMahjongPlayer& View, int Self, const RiichiMahjon
     const auto& G = View.GameInfo;
     const auto& Hand = G.PlayerStates[Self].Hand;
     const auto Left = Unseen(G, Self, Rules.CommonOptions.WallTiles);
-    const auto Before = Analyze(CountTiles(Hand.PureHand), MeldCount(Hand), Left);
+    const auto Before = Analyze(CountTiles(Hand.PureHand), ExposureCount(Hand), Left);
     if (Before.Shanten == 0)
         return Result;
     if (Policy == Style::Balanced && std::any_of(G.PlayerStates.begin(), G.PlayerStates.end(),
                                                  [](const auto& P) { return P.bRiichi; }))
         return Result;
     const int Seat = G.CommonData.PlayerSeats[Self], Round = G.CommonData.SetIndex;
+    const auto Timing = Rules.NoGame.KongDrawTiming(G, Self);
     double Best = 0;
     const RiichiDiscardRules Discards(Rules);
     for (const auto& [Type, Allowed] : Calls) {
@@ -302,47 +314,58 @@ FTranscriptEvent Respond(CommonMahjongPlayer& View, int Self, const RiichiMahjon
                                      .Tiles = E.Tiles,
                                      .OriginalTiles = E.Tiles,
                                      .CalledTileIndex = A.CalledTileIndex});
-            bool Value = false, AllSimple = Rules.PatternOptions.AllowExposedDanyao;
-            for (const auto& M : New.Exposures) {
-                if (M.Tiles.empty())
+            int Value = 0;
+            bool AllSimple = Rules.PatternOptions.AllowExposedDanyao;
+            bool Opened = false;
+            const bool FirstOnly = Rules.WinOptions.bRequireNonAtoTsukeMinHan &&
+                                   Rules.WinOptions.bYakuHaiAtoTsukeUnlessInFirstExposure;
+            for (const auto& Exposure : New.Exposures) {
+                if (Exposure.Type == ExposureType::Flowers || Exposure.Tiles.empty())
                     continue;
-                Value |=
-                    M.Type != ExposureType::Chow && ValueHonor(Index(M.Tiles.front()), Seat, Round);
-                for (auto T : M.Tiles)
+                if (Exposure.Type != ExposureType::Chow && (!FirstOnly || !Opened))
+                    Value += ValueHonorHan(Index(Exposure.Tiles.front()), Seat, Round);
+                Opened |= Exposure.Type != ExposureType::ConcealedKong;
+                for (auto T : Exposure.Tiles)
                     AllSimple &= Simple(Index(T));
             }
             if (Type == CallType::OpenKong) {
                 // The extra indicator is a risk. Prefer a pung unless we already
                 // opened, have a yaku and can keep pace, or this is our fourth.
+                if (Timing == NoGameOptions::FourKongsTiming::Immediately)
+                    continue;
                 if (New.CountKongs() == 4)
                     return E;
+                if (Timing == NoGameOptions::FourKongsTiming::AfterDiscard)
+                    continue;
                 if (!IsClosed(Hand) && Value && G.GetNumRemainingTiles() > 16 &&
-                    Shanten(CountTiles(New.PureHand), MeldCount(New)) <= Before.Shanten)
+                    Shanten(CountTiles(New.PureHand), ExposureCount(New)) <= Before.Shanten)
                     return E;
                 continue;
             }
-            if (!Value && !AllSimple)
-                continue;
             Projection Trial(View, Rules);
             Trial.GameInfo.PlayerStates[Self].Hand = New;
             Trial.Transcript.push_back(E);
             for (auto Tile : New.PureHand) {
-                if (Discards.Validate(Trial, Trial.Scorer(), Self, {Tile},
-                                      {TileOrientation::Normal},
-                                      false) != Penalty{PenaltyType::Allowed})
+                if (Discards.ValidateDiscardAfterExposure(New.Exposures.back(), Tile) !=
+                    Penalty{PenaltyType::Allowed})
                     continue;
                 auto After = New;
                 EraseSingle(After.PureHand, Tile);
-                if (!Value && !std::all_of(After.PureHand.begin(), After.PureHand.end(),
-                                           [](auto T) { return Simple(Index(T)); }))
-                    continue;
                 auto C = CountTiles(After.PureHand);
-                if (Shanten(C, MeldCount(After)) >= Before.Shanten)
+                if (Shanten(C, ExposureCount(After)) >= Before.Shanten)
                     continue;
-                auto P = Analyze(C, MeldCount(After), Left);
+                auto P = Analyze(C, ExposureCount(After), Left);
                 if (!P.Ukeire)
                     continue;
-                if (P.Shanten == 0) {
+                // In tenpai the matcher can also identify less common yaku.
+                // Further away, require a credible route to the minimum.
+                if (P.Shanten > 0) {
+                    const bool SimpleHand = AllSimple &&
+                        std::all_of(After.PureHand.begin(), After.PureHand.end(),
+                                    [](auto T) { return Simple(Index(T)); });
+                    if (Value + SimpleHand < Rules.WinOptions.MinRequiredHan)
+                        continue;
+                } else {
                     Evaluation Future{
                         .Discard = {.Type = Event::Discard, .Player = Self, .Tiles = {Tile}},
                         .Hand = P};
@@ -372,12 +395,6 @@ std::vector<Evaluation> RankDiscards(CommonMahjongPlayer& View, int Self,
     const auto& G = View.GameInfo;
     const auto& State = G.PlayerStates[Self];
     const auto& Hand = State.Hand;
-    const auto& Last = View.Transcript.back();
-    const bool Picked = Last.Type == Event::Pick || Last.Type == Event::CallFirstPhase;
-    const bool Sideways = (State.bRiichi || Last.Type == Event::CallFirstPhase) &&
-                          std::none_of(State.Discards.TileOrientations.begin(),
-                                       State.Discards.TileOrientations.end(), IsSideways);
-    const auto Orientation = Sideways ? TileOrientation::Sideways : TileOrientation::Normal;
     const auto Left = Unseen(G, Self, Rules.CommonOptions.WallTiles);
     Counts Bonus{};
     for (auto T : G.DoraIndicators)
@@ -397,28 +414,21 @@ std::vector<Evaluation> RankDiscards(CommonMahjongPlayer& View, int Self,
     const bool Opening = Policy == Style::Balanced && Turn < 5 &&
                          std::all_of(
                              G.PlayerStates.begin(), G.PlayerStates.end(),
-                             [](const auto& P) { return !P.bRiichi && !MeldCount(P.Hand); });
+                             [](const auto& P) { return !P.bRiichi && !ExposureCount(P.Hand); });
     std::optional<Projection> Trial;
     std::vector<Evaluation> Out;
     std::set<FTile> Tried;
-    for (auto It = Hand.PureHand.rbegin(); It != Hand.PureHand.rend(); ++It) {
-        const auto T = *It;
-        const bool Drawn = Picked && It == Hand.PureHand.rbegin();
-        if (!Tried.insert(T).second)
-            continue;
-        if (View.ValidateDiscards(Self, {T}, {Orientation}, Drawn) != Penalty{PenaltyType::Allowed})
+    for (const auto& Discard : View.GetValidDiscards(Self)) {
+        const auto T = Discard.Event.Tiles.front();
+        if (Discard.Consequence != Penalty{PenaltyType::Allowed} || !Tried.insert(T).second)
             continue;
         Evaluation E;
-        E.Discard = {.Type = Event::Discard,
-                     .Player = Self,
-                     .Tiles = {T},
-                     .Data = {static_cast<int>(Orientation)},
-                     .bIsLastPickedTile = Drawn};
+        E.Discard = Discard.Event;
         auto After = Hand;
         EraseSingle(After.PureHand, T);
         auto C = CountTiles(After.PureHand);
-        const int Melds = MeldCount(After);
-        E.Hand = Analyze(C, Melds, Left);
+        const int NumExposures = ExposureCount(After);
+        E.Hand = Analyze(C, NumExposures, Left);
         const int I = Index(T);
         if (Policy != Style::Efficiency && I >= 0) {
             E.Value = Potential(After, Bonus, G.CommonData.PlayerSeats[Self], G.CommonData.SetIndex,
@@ -473,7 +483,7 @@ std::vector<Evaluation> RankDiscards(CommonMahjongPlayer& View, int Self,
             if (I < 0)
                 continue;
             --C[I];
-            E.Shape = NextWait(C, MeldCount(Hand), E.Hand, Left);
+            E.Shape = NextWait(C, ExposureCount(Hand), E.Hand, Left);
             E.Utility = Utility(E, S, G.GetNumRemainingTiles(), Policy, Tuning);
         }
         std::stable_sort(Out.begin(), Out.end(), Better);
@@ -487,7 +497,7 @@ FTranscriptEvent Decide(CommonMahjongPlayer& View, int Self, const RiichiMahjong
     const auto& Scorer = View.GetWinMatcher();
     const Situation S(G, Self, Rules.CommonOptions);
     if (Cmd == Command::ReadyForGameEnd)
-        return {.Type = Event::GameEndOk, .Player = Self, .Data = {!(S.Final && S.Place == 1)}};
+        return {.Type = Event::GameEndOk, .Player = Self, .Data = {!S.CanFinishFirst}};
     if (Cmd == Command::ReadyForWallGameDeclaration)
         return {.Type = Event::WallGameDeclaration,
                 .Player = Self,
@@ -498,6 +508,14 @@ FTranscriptEvent Decide(CommonMahjongPlayer& View, int Self, const RiichiMahjong
         if (!(Discard ? Scorer.IsTsumoAutomaticChonbo(Self) : Scorer.IsRonAutomaticChonbo(Self)) &&
             Scorer.ScoreWin(Self))
             return *Win;
+    }
+    // Under the local rule the replacement draw itself wins, even without a pair.
+    if (Rules.WinOptions.bAllowFourKongsTsumoWithoutPair &&
+        G.PlayerStates[Self].Hand.CountKongs() == 3 &&
+        Rules.NoGame.KongDrawTiming(G, Self) != NoGameOptions::FourKongsTiming::Immediately) {
+        for (auto Type : {CallType::ConcealedKong, CallType::SemiOpenKong, CallType::OpenKong})
+            if (auto Kong = First(Calls, Type))
+                return *Kong;
     }
     if (!Discard)
         return Respond(View, Self, Rules, Policy, Calls);
@@ -510,32 +528,58 @@ FTranscriptEvent Decide(CommonMahjongPlayer& View, int Self, const RiichiMahjong
         return *Abort;
     // With a yaku, staying flexible is useful late or on a valuable narrow
     // wait. Keep the option to chase a comeback in the final hand.
-    const bool Dama =
-        Tuning.PreferDama && Best.HasYaku && !(S.Final && S.Place >= 3) &&
+    const bool Expensive = Rules.Riichi.Price > Best.MeanRonPoints ||
+                           G.PlayerPersistentStates[Self].Score - Rules.Riichi.Price <
+                               Rules.CommonOptions.MinScore;
+    const bool PreferFlexibility =
+        Tuning.PreferDama &&
         (G.GetNumRemainingTiles() <= 15 || (Best.WaitQuality <= 3.5 && Best.Value >= 2.5));
+    const bool Dama = Best.HasYaku && !(S.Final && S.Place >= 3) &&
+                      (Expensive || PreferFlexibility);
+    // A fourth declaration would end play before a single winning draw.
+    const bool FourRiichi = Rules.NoGame.bAbortOnFourRiichi &&
+        std::count_if(G.PlayerStates.begin(), G.PlayerStates.end(),
+                      [](const auto& P) { return P.bRiichi; }) == 3;
     if (auto Riichi = First(Calls, CallType::Riichi);
-        Riichi && !Dama && Best.Hand.Shanten == 0 && Best.Hand.Ukeire > 0 && !Best.Furiten &&
-        !(S.Final && S.Place == 1 && Best.HasYaku) && (!Best.HasYaku || Best.Value < 4.4) &&
+        Riichi && !FourRiichi && !Dama && Best.Hand.Shanten == 0 && Best.Hand.Ukeire > 0 &&
+        !Best.Furiten && !(S.CanFinishFirst && Best.HasYaku) &&
+        (!Best.HasYaku || Best.Value < 4.4) &&
         Best.Danger.Ron < 3.0 + 0.12 * std::min(8.0, Best.WaitQuality)) {
         auto After = G.PlayerStates[Self].Hand;
         EraseSingle(After.PureHand, Best.Discard.Tiles.front());
         SortHand(After);
         const auto Waits = Scorer.GetWaitingTilesInForm(After);
         if (!Waits.empty() && Scorer.CanDeclareRiichi(Self, After, Waits, Best.Discard.Tiles)) {
+            if (Rules.WinOptions.MinRequiredHan > 1 && !Best.HasYaku) {
+                // Do not count a hoped-for ippatsu, ura or dora toward a yaku minimum.
+                Projection Trial(View, Rules);
+                Trial.GameInfo.PlayerStates[Self].bRiichi = true;
+                Trial.Transcript.push_back(*Riichi);
+                auto Declared = Best;
+                const auto Left = Unseen(G, Self, Rules.CommonOptions.WallTiles);
+                ScoreWaits(Trial, Self, After, Left, Declared);
+                if (!Declared.HasYaku)
+                    return Best.Discard;
+            }
             if (Policy != Style::Efficiency && PostponeRiichi(View, Self, Rules, After, Best))
                 return Best.Discard;
             return *Riichi;
         }
     }
-    if (Policy != Style::Efficiency && std::none_of(G.PlayerStates.begin(), G.PlayerStates.end(),
-                                                    [](const auto& P) { return P.bRiichi; })) {
+    const auto Timing = Rules.NoGame.KongDrawTiming(G, Self);
+    const bool FourthOwn = G.PlayerStates[Self].Hand.CountKongs() == 3;
+    if (Policy != Style::Efficiency && Timing != NoGameOptions::FourKongsTiming::Immediately &&
+        (Timing == NoGameOptions::FourKongsTiming::Disabled || FourthOwn) &&
+        std::none_of(G.PlayerStates.begin(), G.PlayerStates.end(),
+                     [](const auto& P) { return P.bRiichi; })) {
         for (auto Type : {CallType::ConcealedKong, CallType::SemiOpenKong}) {
             if (auto Kong = First(Calls, Type)) {
                 auto After = G.PlayerStates[Self].Hand;
                 for (auto T : Kong->Tiles)
                     EraseSingle(After.PureHand, T);
-                int M = MeldCount(After) + (Type == CallType::ConcealedKong);
-                if (M <= 4 && Shanten(CountTiles(After.PureHand), M) <= Best.Hand.Shanten)
+                const int NumExposures = ExposureCount(After) + (Type == CallType::ConcealedKong);
+                if (NumExposures <= 4 &&
+                    Shanten(CountTiles(After.PureHand), NumExposures) <= Best.Hand.Shanten)
                     return *Kong;
             }
         }

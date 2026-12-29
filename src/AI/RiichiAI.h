@@ -45,6 +45,7 @@ struct Evaluation {
     double Utility = 0;
     bool Furiten = false;
     bool HasYaku = false;
+    double MeanRonPoints = 0;
 };
 
 // The policy only consumes a player's local view. Both frontends and

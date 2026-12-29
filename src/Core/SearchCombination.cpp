@@ -219,12 +219,12 @@ void FindMultiple(std::vector<CombinationState>& Out, int32 StartIndex,
     for (int32 i = StartIndex; i < EndIndex; ++i) {
         State.PureHandMask |= uint32{1} << i;
     }
-    auto& Meld = State.Combinations.emplace_back(Combination{
+    auto& Comb = State.Combinations.emplace_back(Combination{
         .Type = Type,
         .OriginalTiles = {Hand.PureHand.begin() + StartIndex, Hand.PureHand.begin() + EndIndex},
     });
-    Meld.Tiles = Meld.OriginalTiles;
-    Meld.Tiles.front() = StartTile;
+    Comb.Tiles = Comb.OriginalTiles;
+    Comb.Tiles.front() = StartTile;
 
     if (EndIndex - StartIndex >= NumTiles) {
         Out.emplace_back(std::move(State));

@@ -22,27 +22,27 @@ Counts CountTiles(std::span<const FTile> Tiles) {
     return Result;
 }
 
-int MeldCount(const FHand& Hand) {
+int ExposureCount(const FHand& Hand) {
     return static_cast<int>(
         std::count_if(Hand.Exposures.begin(), Hand.Exposures.end(),
-                      [](const auto& M) { return M.Type != ExposureType::Flowers; }));
+                      [](const auto& Exposure) { return Exposure.Type != ExposureType::Flowers; }));
 }
 
 namespace {
-// For each (number of complete melds, has pair), retain the largest number
-// of disjoint incomplete melds. The pair can belong to only one suit.
+// For each (number of complete groups, has pair), retain the largest number
+// of disjoint incomplete groups. The pair can belong to only one suit.
 struct Shapes {
     int Partial[5][2];
     Shapes() {
         for (auto& Row : Partial)
             Row[0] = Row[1] = -1;
     }
-    void Add(const Shapes& Other, int Melds, int Pair, int Incomplete) {
-        for (int M = 0; M + Melds <= 4; ++M) {
+    void Add(const Shapes& Other, int Groups, int Pair, int Incomplete) {
+        for (int M = 0; M + Groups <= 4; ++M) {
             for (int P = 0; P + Pair <= 1; ++P) {
                 if (Other.Partial[M][P] < 0)
                     continue;
-                auto& Slot = Partial[M + Melds][P + Pair];
+                auto& Slot = Partial[M + Groups][P + Pair];
                 Slot = std::max(Slot, Other.Partial[M][P] + Incomplete);
             }
         }
@@ -90,10 +90,10 @@ Shapes AnalyzeSuit(int Key, bool Honor) {
 }
 } // namespace
 
-int Shanten(const Counts& Hand, int Melds) {
-    assert(Melds >= 0 && Melds <= 4);
+int Shanten(const Counts& Hand, int NumExposures) {
+    assert(NumExposures >= 0 && NumExposures <= 4);
     Shapes Total;
-    Total.Partial[Melds][0] = 0;
+    Total.Partial[NumExposures][0] = 0;
     int Pairs = 0, Kinds = 0, Cardinals = 0;
     bool CardinalPair = false;
     for (int Suit = 0; Suit < 4; ++Suit) {
@@ -114,7 +114,7 @@ int Shanten(const Counts& Hand, int Melds) {
             continue;
         auto Block = AnalyzeSuit(Key, Suit == 3);
         Shapes Combined;
-        for (int M = 0; M <= 4 - Melds; ++M) {
+        for (int M = 0; M <= 4 - NumExposures; ++M) {
             for (int P = 0; P <= 1; ++P) {
                 if (Block.Partial[M][P] >= 0)
                     Combined.Add(Total, M, P, Block.Partial[M][P]);
@@ -123,9 +123,9 @@ int Shanten(const Counts& Hand, int Melds) {
         Total = Combined;
     }
     int Best = 8;
-    if (!Melds)
+    if (!NumExposures)
         Best = std::min(6 - Pairs + std::max(0, 7 - Kinds), 13 - Cardinals - CardinalPair);
-    for (int M = Melds; M <= 4; ++M) {
+    for (int M = NumExposures; M <= 4; ++M) {
         for (int P = 0; P <= 1; ++P) {
             if (Total.Partial[M][P] >= 0)
                 Best = std::min(Best, 8 - 2 * M - P - std::min(4 - M, Total.Partial[M][P]));

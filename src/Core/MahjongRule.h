@@ -30,7 +30,7 @@ constexpr bool IsSuitValid(TileSuit Suit) {
     return IsValidEnumValue<TileSuit>(static_cast<int32>(Suit));
 }
 
-constexpr bool IsValidMeldSuit(int32 Value) {
+constexpr bool IsValidExposureSuit(int32 Value) {
     return IsValidEnumValue<TileSuit>(Value) && static_cast<TileSuit>(Value) != TileSuit::Wild;
 }
 
@@ -217,6 +217,7 @@ enum class ChonboReason : uint8 {
     HuriTen,
     HuriTenRiichi,
     NoTenRiichi,
+    IllegalDiscard,
 };
 
 struct FPlayerInfo {

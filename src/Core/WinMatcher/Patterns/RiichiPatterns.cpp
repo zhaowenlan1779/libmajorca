@@ -6,11 +6,11 @@
 #include "Core/WinMatcher/Patterns/Pattern.h"
 #include "Core/WinMatcher/Patterns/RiichiPatterns.h"
 
-bool IsTwoSidedWait(const Combination& Meld, int32 LastTileIndex) {
-    if (Meld.Type != CombinationType::Chow) {
+bool IsTwoSidedWait(const Combination& Comb, int32 LastTileIndex) {
+    if (Comb.Type != CombinationType::Chow) {
         return false;
     }
-    const int32 Start = Meld.Tiles.front().Rank;
+    const int32 Start = Comb.Tiles.front().Rank;
     return (LastTileIndex == 0 && Start != 7) || (LastTileIndex == 2 && Start != 1);
 }
 
@@ -126,8 +126,8 @@ BEGIN_DEFINE_PATTERN(PinHu, 1, RP_ConcealedOnly,
 if (!Options.AllowPinHuTsumo && IsTsumo()) {
     return false;
 }
-const auto Win = std::find_if(Combinations.begin(), Combinations.end(), [](const auto& Meld) {
-    return Meld.Exposure == ExposureType::Win;
+const auto Win = std::find_if(Combinations.begin(), Combinations.end(), [](const auto& Comb) {
+    return Comb.Exposure == ExposureType::Win;
 });
 if (Win == Combinations.end() || !IsTwoSidedWait(*Win, LastTileIndexInCombination)) {
     return false;
@@ -262,7 +262,9 @@ if (mTranscript.size() < 2) {
 }
 
 // KongTsumo cannot combine with LastTsumo
-return mTranscript[mTranscript.size() - 2].Type != TranscriptEventType::Call;
+const auto& BeforeDraw = mTranscript[mTranscript.size() - 2];
+return BeforeDraw.Type != TranscriptEventType::Call ||
+       !IsKongCall(static_cast<CallType>(BeforeDraw.Data.front()));
 
 END_DEFINE_PATTERN()
 
@@ -270,11 +272,21 @@ BEGIN_DEFINE_PATTERN(LastRon, 1, RP_None, {})
 
 // It is not allowed to make a kong on the last tile, so this must be a discard
 // (and not a stolen kong)
-return GetNumRemainingTiles() <= 0 && !IsTsumo();
+return GetNumRemainingTiles() <= 0 && !Transcript().empty() &&
+       Transcript().back().Type == TranscriptEventType::Discard;
 
 END_DEFINE_PATTERN()
 
 // 2 Han Yakus
+
+// A kong sorts after all pungs, even when it is in the first suit.
+bool HasAllThreeSuits(const std::vector<Combination>& Combinations) {
+    const auto A = Combinations[0].Tiles[0].Suit;
+    const auto B = Combinations[1].Tiles[0].Suit;
+    const auto C = Combinations[2].Tiles[0].Suit;
+    return IsNumberedSuit(A) && IsNumberedSuit(B) && IsNumberedSuit(C) &&
+           A != B && A != C && B != C;
+}
 
 BEGIN_DEFINE_PATTERN(ThreeSuitChows, 2, RP_ReducedIfExposed,
                      {CombinationType::Chow, CombinationType::Chow, CombinationType::Chow})
@@ -285,9 +297,7 @@ for (const auto& Combination : Combinations) {
         return false;
     }
 }
-return Combinations[0].Tiles[0].Suit == TileSuit::Characters &&
-       Combinations[1].Tiles[0].Suit == TileSuit::Bamboos &&
-       Combinations[2].Tiles[0].Suit == TileSuit::Dots;
+return HasAllThreeSuits(Combinations);
 
 END_DEFINE_PATTERN()
 
@@ -368,9 +378,7 @@ for (const auto& Combination : Combinations) {
         return false;
     }
 }
-return Combinations[0].Tiles[0].Suit == TileSuit::Characters &&
-       Combinations[1].Tiles[0].Suit == TileSuit::Bamboos &&
-       Combinations[2].Tiles[0].Suit == TileSuit::Dots;
+return HasAllThreeSuits(Combinations);
 
 END_DEFINE_PATTERN()
 
@@ -561,17 +569,23 @@ return true;
 
 END_DEFINE_PATTERN()
 
+// A mixture of pungs and kongs is sorted by combination type before tile rank.
+bool HasHonorSets(const std::vector<Combination>& Combinations, int32 FirstRank) {
+    for (std::size_t i = 0; i < Combinations.size(); ++i) {
+        const int32 Rank = FirstRank + static_cast<int32>(i);
+        if (std::none_of(Combinations.begin(), Combinations.end(), [Rank](const auto& Comb) {
+                return Comb.Tiles.front().Suit == TileSuit::Symbols && Comb.Tiles.front().Rank == Rank;
+            }))
+            return false;
+    }
+    return true;
+}
+
 BEGIN_DEFINE_PATTERN(MajorDragons, 1000, RP_None,
                      {CombinationType::PungKong, CombinationType::PungKong,
                       CombinationType::PungKong})
 
-for (const auto& Combination : Combinations) {
-    if (Combination.Tiles[0].Suit != TileSuit::Symbols) {
-        return false;
-    }
-}
-return Combinations[0].Tiles[0].Rank == 5 && Combinations[1].Tiles[0].Rank == 6 &&
-       Combinations[2].Tiles[0].Rank == 7;
+return HasHonorSets(Combinations, 5);
 
 END_DEFINE_PATTERN()
 
@@ -579,17 +593,7 @@ BEGIN_DEFINE_PATTERN(MinorWinds, 1000, RP_None,
                      {CombinationType::PungKong, CombinationType::PungKong,
                       CombinationType::PungKong, CombinationType::Pair})
 
-std::array<bool, 4> HasWinds{{}};
-for (const auto& Combination : Combinations) {
-    if (Combination.Tiles[0].Suit != TileSuit::Symbols) {
-        return false;
-    }
-    if (Combination.Tiles[0].Rank >= 5) {
-        return false;
-    }
-    HasWinds[Combination.Tiles[0].Rank - 1] = true;
-}
-return HasWinds[0] && HasWinds[1] && HasWinds[2] && HasWinds[3];
+return HasHonorSets(Combinations, 1);
 
 END_DEFINE_PATTERN()
 
@@ -597,13 +601,7 @@ BEGIN_DEFINE_PATTERN(MajorWinds, 2000, RP_None,
                      {CombinationType::PungKong, CombinationType::PungKong,
                       CombinationType::PungKong, CombinationType::PungKong})
 
-for (const auto& Combination : Combinations) {
-    if (Combination.Tiles[0].Suit != TileSuit::Symbols) {
-        return false;
-    }
-}
-return Combinations[0].Tiles[0].Rank == 1 && Combinations[1].Tiles[0].Rank == 2 &&
-       Combinations[2].Tiles[0].Rank == 3 && Combinations[3].Tiles[0].Rank == 4;
+return HasHonorSets(Combinations, 1);
 
 END_DEFINE_PATTERN()
 

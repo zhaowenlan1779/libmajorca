@@ -7,7 +7,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include "Core/SearchCombination.h"
 
-TEST_CASE("Small hands agree with independent meld and pair enumeration", "[SearchCombination]") {
+TEST_CASE("Small hands agree with independent chow, pung and pair enumeration",
+          "[SearchCombination]") {
     // Work backwards from each legal target, replacing up to two tiles with
     // wilds. Keep all winning positions for the last physical tile in the hand.
     using C = CombinationType;
@@ -112,23 +113,23 @@ TEST_CASE("Search preserves the physical winning tile", "[SearchCombination]") {
             REQUIRE(Results.size() == (Early ? 1 : 2));
             for (const auto& Result : Results) {
                 int Reds = 0, Wins = 0;
-                for (const auto& Meld : Result.Combinations) {
-                    for (const auto& Tile : Meld.Tiles)
+                for (const auto& Comb : Result.Combinations) {
+                    for (const auto& Tile : Comb.Tiles)
                         Reds += IsAka(Tile.Type);
-                    if (Meld.Exposure != ExposureType::Win)
+                    if (Comb.Exposure != ExposureType::Win)
                         continue;
                     ++Wins;
                     const auto I = Result.LastTileIndexInCombination;
                     REQUIRE(I >= 0);
-                    CHECK(Meld.Tiles.at(I) == Red);
-                    CHECK(Meld.OriginalTiles.at(I) == Red);
+                    CHECK(Comb.Tiles.at(I) == Red);
+                    CHECK(Comb.OriginalTiles.at(I) == Red);
                 }
                 CHECK(Wins == 1);
                 CHECK(Reds == 1);
             }
         }
     }
-    SECTION("Wild-only melds preserve both originals") {
+    SECTION("A pair of wilds preserves both originals") {
         const auto All = ParseTilesSpec("1m7z");
         const FHand Hand{.PureHand = ParseTilesSpec("WWw")};
         const auto Results = SearchCombinations(Hand, {C::Pair}, All);
@@ -174,7 +175,7 @@ TEST_CASE("Search preserves the physical winning tile", "[SearchCombination]") {
                                  FTile{TileSuit::Characters, 5, TileType::Transparent})
                   .empty());
     }
-    SECTION("A flower does not occupy a meld slot or shift exposure indices") {
+    SECTION("A flower does not occupy a combination slot or shift exposure indices") {
         const FHand Hand{
             .PureHand = ParseTilesSpec("11m"),
             .Exposures = {{.Type = ExposureType::Flowers, .Tiles = ParseTilesSpec("1f")},
