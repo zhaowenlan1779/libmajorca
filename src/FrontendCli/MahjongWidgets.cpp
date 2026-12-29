@@ -1022,10 +1022,58 @@ void WinDialog::UpdateCommon(const FGameInfo& GameInfo, const FTranscriptEvent& 
     }
 }
 
-void WinDialog::UpdateWin(const FGameInfo& GameInfo, const WinningCombination& Win, const FTranscriptEvent& CallEvent,
-                          const FTranscriptEvent& WinEvent) {
+static constexpr std::array SeatNames{"East", "South", "West", "North"};
+static constexpr int WinningHandY = 10;
+static constexpr int PatternsY = WinningHandY + GetHeight(TileOrientation::Normal) + 1;
 
+static void DrawWinningHand(WINDOW* Window, int Width, const FHand& Hand,
+                            const FTranscriptEvent& Source) {
+    // Opponents see a masked pick. The revealed snapshot still has the draw
+    // at the end. A Ron tile belongs to the discard or kong, outside the hand.
+    auto Concealed = Hand.PureHand;
+    const bool Tsumo = Source.Type == TranscriptEventType::Pick;
+    const FTile Winner = Tsumo ? Concealed.back() : Source.Tiles.back();
+    if (Tsumo)
+        Concealed.pop_back();
+    std::sort(Concealed.begin(), Concealed.end());
+
+    std::vector<TileDrawInfo> Tiles;
+    int X = 0;
+    const auto Add = [&](FTile Tile, TileOrientation Orientation, HighlightType Highlight,
+                         std::optional<FTile> Original = {}) {
+        Tiles.emplace_back(WinningHandY, X, Tile, Original, Orientation, Highlight);
+        X += GetWidth(Orientation) - 1;
+    };
+    for (const auto& Tile : Concealed)
+        Add(Tile, TileOrientation::Normal, HighlightType::Normal);
+
+    // Adjacent tiles share a border. Leave one blank column between groups.
+    if (!Tiles.empty())
+        X += 2;
+    Add(Winner, TileOrientation::Normal, HighlightType::Selected);
+    for (const auto& Meld : Hand.Exposures) {
+        if (Meld.Type == ExposureType::Flowers)
+            continue;
+        X += 2;
+        for (std::size_t i = 0; i < Meld.Tiles.size(); ++i) {
+            const bool Called = static_cast<int32>(i) == Meld.CalledTileIndex;
+            const auto Original = i < Meld.OriginalTiles.size()
+                                      ? std::optional{Meld.OriginalTiles[i]}
+                                      : std::nullopt;
+            Add(Meld.Tiles[i], Called ? TileOrientation::Sideways : TileOrientation::Normal,
+                HighlightType::Normal, Original);
+        }
+    }
+    for (auto& Tile : Tiles)
+        Tile.StartX += (Width - (X + 1)) / 2;
+    DrawAndHighlightTiles(Window, Tiles);
+}
+
+void WinDialog::UpdateWin(const FGameInfo& GameInfo, const WinningCombination& Win,
+                          const FTranscriptEvent& Source, const FTranscriptEvent& WinEvent) {
     UpdateCommon(GameInfo, WinEvent);
+    const auto& Winner = GameInfo.PlayerStates[WinEvent.Player];
+    DrawWinningHand(Window, Dimensions.width, Winner.Hand, Source);
 
     // Draw dora indicators
     {
@@ -1047,7 +1095,7 @@ void WinDialog::UpdateWin(const FGameInfo& GameInfo, const WinningCombination& W
         };
         DrawDoras(GameInfo.DoraIndicators, 4);
 
-        const bool bShowUraDora = GameInfo.PlayerStates[CallEvent.Player].bRiichi
+        const bool bShowUraDora = Winner.bRiichi
                                       ? Options.bShowUraDoraIfRiichi
                                       : Options.bShowUraDoraIfNoRiichi;
         if (bShowUraDora) {
@@ -1058,7 +1106,7 @@ void WinDialog::UpdateWin(const FGameInfo& GameInfo, const WinningCombination& W
     }
 
     // Draw title
-    const int32 DisplayPosition = Parent.PlayerDisplayPositions[CallEvent.Player];
+    const int32 DisplayPosition = Parent.PlayerDisplayPositions[WinEvent.Player];
 
     std::vector<chtype> Title;
     if (DisplayPosition == 0) {
@@ -1071,23 +1119,16 @@ void WinDialog::UpdateWin(const FGameInfo& GameInfo, const WinningCombination& W
         Title.emplace_back(ACS_LARROW);
     }
 
-    const int32 Seat = GameInfo.CommonData.PlayerSeats[CallEvent.Player];
-    std::string WinnerSeat;
-    if (Seat == 0) {
-        WinnerSeat = "East";
-    } else if (Seat == 1) {
-        WinnerSeat = "South";
-    } else if (Seat == 2) {
-        WinnerSeat = "West";
-    } else {
-        WinnerSeat = "North";
-    }
+    const int32 Seat = GameInfo.CommonData.PlayerSeats[WinEvent.Player];
+    const std::string_view WinnerSeat = SeatNames[Seat];
     Title.emplace_back(' ');
     Title.insert(Title.end(), WinnerSeat.begin(), WinnerSeat.end());
     Title.emplace_back(' ');
 
-    if (CallEvent.Data[0] == static_cast<int32>(CallType::Ron)) {
-        static constexpr std::string_view Ron = "Ron";
+    if (Source.Type != TranscriptEventType::Pick) {
+        const auto From = GameInfo.CommonData.PlayerSeats[Source.Player];
+        const auto Ron = fmt::format("Ron from {}{}", SeatNames[From],
+                                     Parent.PlayerDisplayPositions[Source.Player] == 0 ? " (you)" : "");
         Title.insert(Title.end(), Ron.begin(), Ron.end());
     } else {
         static constexpr std::string_view Tsumo = "Tsumo";
@@ -1159,7 +1200,7 @@ void WinDialog::UpdateWin(const FGameInfo& GameInfo, const WinningCombination& W
 
     const bool bHasYakuman = Win.Han >= 1000;
     if (bHasYakuman) {
-        int Y = 10;
+        int Y = PatternsY;
         for (const auto& Pattern : Win.Patterns) {
             const auto& PatternName = PatternNames.at(Pattern.PatternId);
             mvwaddnstr(Window, Y, Dimensions.width / 2 - PatternName.size() / 2,
@@ -1168,7 +1209,6 @@ void WinDialog::UpdateWin(const FGameInfo& GameInfo, const WinningCombination& W
         }
     } else {
         // Two column layout
-        const int StartY = 10;
         const int WidthPerColumn = (Dimensions.width - 10) / 2;
         const int LeftX = 3;
         const int RightX = Dimensions.width - 4 - WidthPerColumn;
@@ -1176,7 +1216,7 @@ void WinDialog::UpdateWin(const FGameInfo& GameInfo, const WinningCombination& W
         for (std::size_t i = 0; i < Win.Patterns.size(); ++i) {
             const bool bOnLeft = i < (Win.Patterns.size() + 1) / 2;
             const int X = bOnLeft ? LeftX : RightX;
-            const int Y = bOnLeft ? StartY + i : StartY + (i - (Win.Patterns.size() + 1) / 2);
+            const int Y = PatternsY + (bOnLeft ? i : i - (Win.Patterns.size() + 1) / 2);
             const auto& Pattern = Win.Patterns[i];
             const auto& PatternName = PatternNames.at(Pattern.PatternId);
             mvwaddnstr(Window, Y, X, PatternName.c_str(), PatternName.size());
@@ -1215,13 +1255,12 @@ void WinDialog::UpdateNoGame(const FGameInfo& GameInfo, const FTranscriptEvent& 
     const auto& Title = GameEndReasonText.at(Reason);
     mvwaddnstr(Window, 2, Dimensions.width / 2 - Title.size() / 2, Title.data(), Title.size());
 
-    constexpr std::array Seats{"East", "South", "West", "North"};
     for (std::size_t P = 0; P < GameInfo.PlayerStates.size(); ++P) {
         const auto& State = GameInfo.PlayerStates[P];
         const auto Seat = GameInfo.CommonData.PlayerSeats[P];
         const auto Y = 7 + Seat * 3;
         if (State.bHandRevealed || State.DeclaredTenPai.has_value())
-            mvwaddstr(Window, Y, 4, Seats[Seat]);
+            mvwaddstr(Window, Y, 4, SeatNames[Seat]);
         if (State.DeclaredTenPai.has_value())
             mvwaddstr(Window, Y, 12, *State.DeclaredTenPai ? "Tenpai" : "No-ten");
         if (State.bHandRevealed) {
@@ -1237,7 +1276,7 @@ void WinDialog::UpdateNoGame(const FGameInfo& GameInfo, const FTranscriptEvent& 
             if (E.Type != TranscriptEventType::Chonbo)
                 continue;
             const auto Seat = GameInfo.CommonData.PlayerSeats[E.Player];
-            mvwaddstr(Window, 7 + Seat * 3, 4, Seats[Seat]);
+            mvwaddstr(Window, 7 + Seat * 3, 4, SeatNames[Seat]);
             mvwaddstr(Window, 7 + Seat * 3, 44,
                       E.Data.front() == static_cast<int32>(ChonboReason::NoTenRiichi)
                           ? "No-ten Riichi" : "Chonbo");
@@ -1252,8 +1291,8 @@ void WinDialog::NextPage() {
         ++CurPage;
         const auto& [Page, GameInfo] = Pages[CurPage];
         if (const auto* Win = std::get_if<WinPage>(&Page)) {
-            const auto& [WinComb, CallEvent, WinEvent] = *Win;
-            UpdateWin(GameInfo, WinComb, CallEvent, WinEvent);
+            const auto& [WinComb, Source, WinEvent] = *Win;
+            UpdateWin(GameInfo, WinComb, Source, WinEvent);
         } else if (const auto* NoGame = std::get_if<NoGamePage>(&Page)) {
             UpdateNoGame(GameInfo, *NoGame);
         }
@@ -1309,11 +1348,21 @@ GameScreen::GameScreen(CursesApplication& InApp, MahjongClientSystem& InSystem,
 GameScreen::~GameScreen() = default;
 
 const FHand& GameScreen::GetHand(int32 Player) const {
-    if (Player == -1) {
-        return GameView.GameInfo.PlayerStates[System.SelfPlayerIdx].Hand;
-    } else {
-        return GameView.GameInfo.PlayerStates[Player].Hand;
+    if (Player == -1)
+        Player = System.SelfPlayerIdx;
+
+    // The server reveals each winner's snapshot at settlement. Keep the live
+    // hand untouched, since play may have continued after an earlier win.
+    if (!GameView.Transcript.empty() &&
+        GameView.Transcript.back().Type == TranscriptEventType::GameEnd) {
+        for (auto It = GameView.WinSnapshot.rbegin(); It != GameView.WinSnapshot.rend(); ++It) {
+            const auto& [Info, Index] = *It;
+            const auto& Event = GameView.Transcript[Index];
+            if (Event.Type == TranscriptEventType::Win && Event.Player == Player)
+                return Info.PlayerStates[Player].Hand;
+        }
     }
+    return GameView.GameInfo.PlayerStates[Player].Hand;
 }
 
 const CursesRect& GameScreen::GetCenterSquareDimensions() const {
@@ -1363,11 +1412,11 @@ void GameScreen::Update() {
                     bWasLastPick = true;
                 }
             }
+            const auto& Hand = GetHand(static_cast<int32>(i));
             if (static_cast<std::size_t>(DisplayPosition) < HighlightInfo.size()) {
-                Hands[DisplayPosition]->Update(GameInfo.PlayerStates[i].Hand, bWasLastPick,
-                                               HighlightInfo[DisplayPosition]);
+                Hands[DisplayPosition]->Update(Hand, bWasLastPick, HighlightInfo[DisplayPosition]);
             } else {
-                Hands[DisplayPosition]->Update(GameInfo.PlayerStates[i].Hand, bWasLastPick);
+                Hands[DisplayPosition]->Update(Hand, bWasLastPick);
             }
 
             const auto& [Call, Time] = PlayerLastCalls[i];
@@ -1624,13 +1673,8 @@ void GameScreen::StartWinDialog() {
         auto Win = WinMatch.ScoreWin(WinEvent.Player, &GameView.WinSnapshot[i]);
         assert(Win);
 
-        int32 j = static_cast<int32>(EventIdx) - 1;
-        while (j >= 0 && (GameView.Transcript[j].Type != TranscriptEventType::Call || GameView.Transcript[j].Player != WinEvent.Player)) {
-            --j;
-        }
-        assert(j >= 0);
-
-        Pages.emplace_back(WinDialog::WinPage{*Win, GameView.Transcript[j], WinEvent}, WinGameInfo);
+        const auto& Source = GameView.Transcript[WinEvent.CheckedWinSourceIndex(EventIdx)];
+        Pages.emplace_back(WinDialog::WinPage{*Win, Source, WinEvent}, WinGameInfo);
     }
     const bool AskDealer = LastEvent.Data.at(1) &&
                            GameView.GameInfo.CommonData.PlayerSeats[System.SelfPlayerIdx] == 0;

@@ -548,14 +548,28 @@ Frontend::Frontend(CommonMahjongPlayer& Player, int Seat, const RiichiMahjongOpt
     : View(Player), Self(Seat), Options(Rules), Strategy(Policy), Parameters(Tuning) {}
 
 void Frontend::ProcessEvent(const FTranscriptEvent& E) {
+    PreparedCall.reset();
     if (E.Type != Event::RevealDora && E.Type != Event::RevealUraDora &&
         E.Type != Event::RevealWinSnapshot)
         Ready = Command::None;
 }
 void Frontend::ProcessCommand(Command Next) {
+    PreparedCall.reset();
     Ready = Next == Command::CancelReady ? Command::None : Next;
 }
+std::optional<FTranscriptEvent> Frontend::TakePass() {
+    if (Ready != Command::ReadyForCall || PreparedCall)
+        return {};
+    PreparedCall = Decide(View, Self, Options, Strategy, Ready, Parameters);
+    if (PreparedCall->Type == Event::Pass)
+        return TakeAction();
+    return {};
+}
 std::optional<FTranscriptEvent> Frontend::TakeAction() {
+    if (PreparedCall) {
+        Ready = Command::None;
+        return std::exchange(PreparedCall, std::nullopt);
+    }
     if (Ready == Command::None)
         return {};
     return Decide(View, Self, Options, Strategy, std::exchange(Ready, Command::None), Parameters);

@@ -63,6 +63,8 @@ public:
              Style Policy = Style::Balanced, Weights Tuning = {});
     void ProcessEvent(const FTranscriptEvent& Event) override;
     void ProcessCommand(Command Next) override;
+    // Resolve a pass immediately, leaving a real call pending for TakeAction.
+    std::optional<FTranscriptEvent> TakePass();
     std::optional<FTranscriptEvent> TakeAction();
     Command Pending() const {
         return Ready;
@@ -75,5 +77,6 @@ private:
     Style Strategy;
     Weights Parameters;
     Command Ready = Command::None;
+    std::optional<FTranscriptEvent> PreparedCall;
 };
 } // namespace RiichiAI

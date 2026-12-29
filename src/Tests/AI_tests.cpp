@@ -1,6 +1,7 @@
 #include <algorithm>
 #include <cmath>
 #include <random>
+#include <catch2/generators/catch_generators.hpp>
 #include "AI/RiichiAI.h"
 #include "Tests/CoreTestTable.h"
 
@@ -202,6 +203,51 @@ TEST_CASE("A riichi player cannot Ron a tile they have passed", "[AI]") {
     const auto O = ReadThreat(T);
     CHECK(O.Danger[Id("5s")].Ron == 0);
     CHECK(O.Danger[Id("4m")].Ron > 0);
+}
+
+TEST_CASE("Bots can pass immediately without consuming a real call", "[AI]") {
+    using Command = MahjongFrontend::Command;
+    Table T;
+    T.PrepareTurn();
+    const bool Win = GENERATE(false, true);
+    if (Win)
+        T.Hand(2).PureHand = ParseTilesSpec("23m456s234789p44z");
+    REQUIRE(T.DiscardOne());
+
+    MahjongClientSystem Client;
+    Client.SelfPlayerIdx = 2;
+    RiichiMahjongPlayer V(T.Match.Rules, Client);
+    V.GameInfo = T.Game().GameInfo;
+    V.Transcript = T.Game().Transcript;
+    V.NextPickPlayer = T.Game().NextPickPlayer;
+    V.UpdateAllowedCalls();
+    REQUIRE_FALSE(V.GetAllowedCalls().empty());
+    Frontend AI(V, 2, T.Match.Rules);
+    AI.ProcessCommand(Command::ReadyForCall);
+    if (!Win) {
+        const auto Pass = AI.TakePass();
+        REQUIRE(Pass);
+        CHECK(Pass->Type == Event::Pass);
+        REQUIRE(T.Match.ProcessInput(2, *Pass));
+        CHECK(T.Game().NextDiscardPlayer == 1);
+        CHECK_FALSE(AI.TakeAction());
+        return;
+    }
+
+    CHECK_FALSE(AI.TakePass());
+    CHECK_FALSE(AI.TakePass());
+    SECTION("Ron remains available exactly once") {
+        const auto Ron = AI.TakeAction();
+        REQUIRE(Ron);
+        REQUIRE(Ron->Type == Event::Call);
+        CHECK(Ron->Data.front() == static_cast<int>(CallType::Ron));
+        REQUIRE(T.Match.ProcessInput(2, *Ron));
+        CHECK_FALSE(AI.TakeAction());
+    }
+    SECTION("A cancellation supersedes a prepared call") {
+        AI.ProcessCommand(Command::CancelReady);
+        CHECK_FALSE(AI.TakeAction());
+    }
 }
 
 TEST_CASE("The AI follows Riichi with a legal sideways tenpai discard", "[AI]") {

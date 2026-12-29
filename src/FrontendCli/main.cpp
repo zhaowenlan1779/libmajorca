@@ -13,6 +13,7 @@
 #include <chrono>
 #include <iostream>
 #include <thread>
+#include <utility>
 
 using namespace std::chrono_literals;
 
@@ -124,23 +125,37 @@ int main(int argc, char** argv) {
         static_cast<DummyServer&>(*ServerSystem.Server)
             .SetClient(Idx, static_cast<DummyClient*>(AISystem.Client.get()));
     }
-    // App.AddDialog(Game.TileSelector);
     ServerSystem.Backend->StartMatch();
 
-    auto NextDiscard = std::chrono::steady_clock::now() + 500ms;
+    // SendInput delivers events synchronously, including actions triggered by
+    // keyboard input. Time visible responses from the first frame of each state.
+    const auto TableState = [&] {
+        return std::pair{Player.GameInfo.CommonData.TotalGameIndex, Player.FullTranscript.size()};
+    };
+    constexpr auto BotDelay = 500ms;
+    using Clock = std::chrono::steady_clock;
+    decltype(TableState()) Presented{};
+    Clock::time_point NextAction{};
     while (!Player.HasMatchEnded()) {
-        App.Refresh();
-        App.ProcessEvents();
+        // Resolve passes before drawing the table so the next pick appears
+        // alongside the discard, even when a bot had the option to call.
         for (auto& Client : AIClients) {
             auto& Bot = static_cast<RiichiAI::Frontend&>(*Client.Frontend);
-            const auto Now = std::chrono::steady_clock::now();
-            if (Bot.Pending() == MahjongFrontend::Command::ReadyForDiscard && Now < NextDiscard) {
-                continue;
-            }
-            if (auto Action = Bot.TakeAction()) {
+            if (auto Pass = Bot.TakePass())
+                Client.Client->SendInput(*Pass);
+        }
+        App.Refresh();
+        if (Presented != TableState()) {
+            Presented = TableState();
+            NextAction = Clock::now() + BotDelay;
+        }
+        App.ProcessEvents();
+        for (auto& Client : AIClients) {
+            if (Presented != TableState() || Clock::now() < NextAction)
+                break;
+            auto& Bot = static_cast<RiichiAI::Frontend&>(*Client.Frontend);
+            if (auto Action = Bot.TakeAction())
                 Client.Client->SendInput(*Action);
-                NextDiscard = Now + 500ms;
-            }
         }
         std::this_thread::sleep_for(25ms);
     }

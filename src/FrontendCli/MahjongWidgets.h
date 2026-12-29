@@ -135,7 +135,7 @@ struct WinDialogOptions {
 
 class WinDialog final : public CursesWindow, public Dialog {
 public:
-    // (Win/NoGame, InitialScore)
+    // Scored combination, source of the winning tile, and settlement.
     using WinPage = std::tuple<WinningCombination, FTranscriptEvent, FTranscriptEvent>;
     using NoGamePage = FTranscriptEvent;
     using Page = std::pair<std::variant<WinPage, NoGamePage>, FGameInfo>;
@@ -150,8 +150,8 @@ public:
 private:
     void NextPage();
     void UpdateCommon(const FGameInfo& GameInfo, const FTranscriptEvent& ScoreEvent);
-    void UpdateWin(const FGameInfo& GameInfo,  const WinningCombination& Win,
-                   const FTranscriptEvent& CallEvent, const FTranscriptEvent& WinEvent);
+    void UpdateWin(const FGameInfo& GameInfo, const WinningCombination& Win,
+                   const FTranscriptEvent& Source, const FTranscriptEvent& WinEvent);
     void UpdateNoGame(const FGameInfo& GameInfo, const FTranscriptEvent& NoGameEvent);
 
     const GameScreen& Parent;
