@@ -61,7 +61,9 @@ struct CheckingServer final : MahjongServer {
                 REQUIRE(B.Hand.Exposures[j].Type == A.Hand.Exposures[j].Type);
                 REQUIRE(B.Hand.Exposures[j].OriginalTiles == A.Hand.Exposures[j].OriginalTiles);
             }
-            if (i == Observer) {
+            REQUIRE(B.bHandRevealed == A.bHandRevealed);
+            REQUIRE(B.DeclaredTenPai == A.DeclaredTenPai);
+            if (i == Observer || A.bHandRevealed) {
                 REQUIRE(B.Hand.PureHand == A.Hand.PureHand);
             } else {
                 REQUIRE(B.Hand.PureHand.size() == A.Hand.PureHand.size());
@@ -75,7 +77,12 @@ struct CheckingServer final : MahjongServer {
 
 TEST_CASE("Four client views follow every event through a wall game", "[Core][Match]") {
     MahjongServerSystem System;
-    TestMatch Match(System, MakeOptions(MultiRon::AllowAll));
+    auto Options = MakeOptions(MultiRon::AllowAll);
+    SECTION("No-ten stays private by default") {}
+    SECTION("All wall declarations reveal") {
+        Options.CommonOptions.bRevealNoTenAtWallGame = true;
+    }
+    TestMatch Match(System, Options);
     auto Network = std::make_unique<CheckingServer>(Match);
     auto& Table = *Network;
     System.Server = std::move(Network);
@@ -123,6 +130,21 @@ TEST_CASE("Four client views follow every event through a wall game", "[Core][Ma
     CHECK(Game.GameInfo.GetNumRemainingTiles() == 0);
     CHECK(Game.Transcript.back().Type == Event::GameEnd);
     CHECK(Table.bUraRevealed);
+    for (int P = 0; P < 4; ++P) {
+        const auto& State = Game.GameInfo.PlayerStates[P];
+        REQUIRE(State.DeclaredTenPai.has_value());
+        const bool Show = *State.DeclaredTenPai || Options.CommonOptions.bRevealNoTenAtWallGame;
+        CHECK(State.bHandRevealed == Show);
+        for (int Observer = 0; Observer < 4; ++Observer) {
+            const auto& Final = Table.View(Observer).WinSnapshot.back().first.PlayerStates[P];
+            CHECK(Final.bHandRevealed == Show);
+            if (Show || Observer == P)
+                CHECK(Final.Hand.PureHand == State.Hand.PureHand);
+            else
+                CHECK(std::all_of(Final.Hand.PureHand.begin(), Final.Hand.PureHand.end(),
+                                  [](const auto& Tile) { return Tile.Rank == 0; }));
+        }
+    }
 }
 
 TEST_CASE("A partial pattern must not count as a match", "[Core]") {
@@ -391,6 +413,36 @@ TEST_CASE("A queued pung resolves after the ron candidate passes", "[Core][Calls
     CHECK(T.Game().NextDiscardPlayer == 2);
 }
 
+TEST_CASE("Wall reveals follow the declaration even when a ready player chooses no-ten",
+          "[Core][Match]") {
+    auto Options = MakeOptions(MultiRon::AllowAll);
+    auto& O = Options.CommonOptions;
+    SECTION("Automatic tenpai") {}
+    SECTION("Voluntary no-ten stays private") {
+        O.bAutoDetermineTenPai = false;
+    }
+    SECTION("Voluntary no-ten is public when enabled") {
+        O.bAutoDetermineTenPai = false;
+        O.bRevealNoTenAtWallGame = true;
+    }
+    Table T(Options);
+    T.PrepareTurn();
+    auto& G = T.Game();
+    T.Hand(0).PureHand = ParseTilesSpec("23m456s234789p44z1m");
+    T.Hand(2).PureHand = ParseTilesSpec("479m14578s1479p4z");
+    G.GameInfo.WallIndex += G.GetNumRemainingTiles();
+    REQUIRE(T.DiscardOne());
+    REQUIRE(G.GetWinMatcher().IsTenPaiAtWallGame(0));
+    if (!O.bAutoDetermineTenPai) {
+        REQUIRE(T.Match.ProcessInput(0, {.Type = Event::WallGameDeclaration,
+                                         .Player = 0, .Data = {0}}));
+    }
+    const auto& Dealer = G.GameInfo.PlayerStates[0];
+    REQUIRE(Dealer.DeclaredTenPai.has_value());
+    CHECK(*Dealer.DeclaredTenPai == O.bAutoDetermineTenPai);
+    CHECK(Dealer.bHandRevealed == (O.bAutoDetermineTenPai || O.bRevealNoTenAtWallGame));
+}
+
 TEST_CASE("Manual wall declarations and optional dealer repeat", "[Core][Match]") {
     auto Options = MakeOptions(MultiRon::AllowAll);
     Options.CommonOptions.bAutoDetermineTenPai = false;
@@ -400,6 +452,12 @@ TEST_CASE("Manual wall declarations and optional dealer repeat", "[Core][Match]"
         Repeat = true;
     }
     SECTION("Rotate") {}
+    SECTION("Reveal manual no-ten") {
+        Options.CommonOptions.bRevealNoTenAtWallGame = true;
+    }
+    SECTION("Rotate and increment") {
+        Options.CommonOptions.bIncrementRepeatOnDecline = true;
+    }
     SECTION("Wall payments move the dealer into first on the last hand") {
         Repeat = true;
         auto& O = Options.CommonOptions;
@@ -420,11 +478,32 @@ TEST_CASE("Manual wall declarations and optional dealer repeat", "[Core][Match]"
         return T.Match.ProcessInput(
             P, {.Type = Event::WallGameDeclaration, .Player = P, .Data = {Value}});
     };
+    const auto Before = G.FullTranscript.size();
     CHECK_FALSE(Declare(1, 0));
+    CHECK(G.FullTranscript.size() == Before);
     REQUIRE(Declare(0, 1));
+    REQUIRE(G.GameInfo.PlayerStates[0].bHandRevealed);
+    CHECK(G.FullTranscript.back().Type == Event::WallGameDeclaration);
+    const auto After = G.FullTranscript.size();
     CHECK_FALSE(Declare(1, 1));
-    for (int P = 1; P < 4; ++P)
+    CHECK(G.FullTranscript.size() == After);
+    CHECK_FALSE(G.GameInfo.PlayerStates[1].bHandRevealed);
+    for (int P = 1; P < 4; ++P) {
         REQUIRE(Declare(P, 0));
+        CHECK(G.GameInfo.PlayerStates[P].bHandRevealed ==
+              Options.CommonOptions.bRevealNoTenAtWallGame);
+    }
+    const auto& Network = static_cast<const RecordingServer&>(*T.System.Server);
+    std::array<int, 4> Reveals{};
+    for (const auto& E : Network.SeatZeroEvents) {
+        if (E.Type == Event::RevealHand) {
+            CHECK(E.Tiles == T.Hand(E.Player).PureHand);
+            ++Reveals.at(E.Player);
+        }
+    }
+    CHECK(Reveals[0] == 1);
+    for (int P = 1; P < 4; ++P)
+        CHECK(Reveals[P] == (Options.CommonOptions.bRevealNoTenAtWallGame ? 1 : 0));
     REQUIRE(G.Transcript.back().Type == Event::GameEnd);
     CHECK(G.Transcript.back().Data ==
           std::vector<int32>{static_cast<int32>(GameEndReason::WallGame), 1});
@@ -434,7 +513,8 @@ TEST_CASE("Manual wall declarations and optional dealer repeat", "[Core][Match]"
     for (int P = 1; P < 4; ++P)
         REQUIRE(T.Match.ProcessInput(P, {.Type = Event::GameEndOk, .Player = P}));
     CHECK(T.Game().GetStartingPlayer() == (Repeat ? 0 : 1));
-    CHECK(T.Game().GameInfo.CommonData.GameRepeatIndex == (Repeat ? 1 : 0));
+    const bool Increment = Repeat || Options.CommonOptions.bIncrementRepeatOnDecline;
+    CHECK(T.Game().GameInfo.CommonData.GameRepeatIndex == (Increment ? 1 : 0));
 }
 
 TEST_CASE("Dealer rotation uses the completed hand", "[Core][Match]") {

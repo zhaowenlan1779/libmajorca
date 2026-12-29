@@ -21,6 +21,8 @@ automatically and follows its usual dealer repeat rules.
 
 - At an exhausted wall, `--manual-tenpai` offers tenpai if the hand qualifies.
   You can always choose no-ten when prompted. Riichi hands are automatic.
+- Declaring tenpai reveals the hand to all players. Use `--reveal-no-ten`
+  to reveal no-ten hands too. This applies to automatic and manual declarations.
 - With `--optional-oya`, a dealer eligible to repeat chooses whether to continue
   after closing the results dialog. Other players just acknowledge the result.
 - Select **No Game (Nine Nines)** on an eligible opening turn to reveal your

@@ -1,8 +1,208 @@
 // Copyright 2025 Pengfei Zhu
 // Refer to LICENSE file included.
 
+#include <map>
+#include <set>
+#include <tuple>
 #include <catch2/catch_test_macros.hpp>
 #include "Core/SearchCombination.h"
+
+TEST_CASE("Small hands agree with independent meld and pair enumeration", "[SearchCombination]") {
+    // Work backwards from each legal target, replacing up to two tiles with
+    // wilds. Keep all winning positions for the last physical tile in the hand.
+    using C = CombinationType;
+    using Tiles = std::vector<FTile>;
+    using Shape = std::tuple<C, FTile, FTile, int>; // set, start, pair, winning position (3 = pair)
+    const auto Targets = ParseTilesSpec("123456789m123456789s123456789p1z");
+    const auto Alphabet = ParseTilesSpec("1234m12s1z2wWmWw");
+    std::map<Tiles, std::set<Shape>> Expected;
+    for (auto A : Targets) {
+        for (auto B : Targets) {
+            for (auto Type : {C::Chow, C::Pung}) {
+                if (Type == C::Chow && (A.Suit == TileSuit::Symbols || A.Rank > 7))
+                    continue;
+                if (Type == C::Pung && A == B)
+                    continue; // five identical tiles
+                Tiles Target{A, A, A, B, B};
+                if (Type == C::Chow) {
+                    ++Target[1].Rank;
+                    Target[2].Rank += 2;
+                }
+                Tiles Physical;
+                auto Replace = [&](auto&& Recurse, int Wilds) -> void {
+                    if (Physical.size() == Target.size()) {
+                        auto Key = Physical;
+                        std::sort(Key.begin(), Key.end());
+                        for (int i = 0; i < 5; ++i) {
+                            if (Physical[i] == Key.back())
+                                Expected[Key].emplace(Type, A, B,
+                                                      i >= 3            ? 3
+                                                      : Type == C::Pung ? 0
+                                                                        : i);
+                        }
+                        return;
+                    }
+                    const auto T = Target[Physical.size()];
+                    for (auto X : Alphabet) {
+                        const bool CanReplace = X == FTile{TileSuit::Wild, -1} ||
+                                                (X == FTile{TileSuit::Characters, -1} &&
+                                                 T.Suit == TileSuit::Characters) ||
+                                                (X == FTile{TileSuit::Wild, 2} && T.Rank == 2 &&
+                                                 T.Suit != TileSuit::Symbols);
+                        if (X != T && (Wilds == 2 || !CanReplace))
+                            continue;
+                        Physical.push_back(X);
+                        Recurse(Recurse, Wilds + (X != T));
+                        Physical.pop_back();
+                    }
+                };
+                Replace(Replace, 0);
+            }
+        }
+    }
+
+    Tiles Input;
+    auto Compare = [&](auto&& Recurse, std::size_t From, int Wilds) -> void {
+        if (Input.size() < 5) {
+            for (auto i = From; i < Alphabet.size(); ++i) {
+                const auto X = Alphabet[i];
+                const int Count = Wilds + (X.Rank == -1 || X.Suit == TileSuit::Wild);
+                if (Count <= 2) {
+                    Input.push_back(X);
+                    Recurse(Recurse, i, Count);
+                    Input.pop_back();
+                }
+            }
+            return;
+        }
+        auto Key = Input;
+        std::sort(Key.begin(), Key.end());
+        FHand Hand{.PureHand = Input};
+        SortHand(Hand);
+        std::string Spec;
+        for (auto T : Input)
+            Spec += T.ToString();
+        CAPTURE(Spec);
+        std::set<Shape> Actual;
+        const auto Results =
+            SearchCombinations(Hand, {C::ChowPungKong, C::Pair}, Targets, Key.back());
+        for (const auto& R : Results) {
+            const auto& Set = R.Combinations.at(0);
+            const auto& Pair = R.Combinations.at(1);
+            const int Win = Pair.Exposure == ExposureType::Win ? 3 : R.LastTileIndexInCombination;
+            Actual.emplace(Set.Type, FTile{Set.Tiles[0].Suit, Set.Tiles[0].Rank},
+                           FTile{Pair.Tiles[0].Suit, Pair.Tiles[0].Rank}, Win);
+            auto Originals = Set.OriginalTiles;
+            Originals.insert(Originals.end(), Pair.OriginalTiles.begin(), Pair.OriginalTiles.end());
+            std::sort(Originals.begin(), Originals.end());
+            REQUIRE(Originals == Key);
+        }
+        REQUIRE(Actual == Expected[Key]);
+    };
+    Compare(Compare, 0, 0);
+}
+
+TEST_CASE("Search preserves the physical winning tile", "[SearchCombination]") {
+    using C = CombinationType;
+    SECTION("The winning red five can be in either chow") {
+        const FHand Hand{.PureHand = ParseTilesSpec("345067m")};
+        const auto Red = ParseTilesSpec("0m").front();
+        for (const bool Early : {false, true}) {
+            const auto Results = SearchCombinations(Hand, {C::Chow, C::Chow}, {}, Red, Early);
+            REQUIRE(Results.size() == (Early ? 1 : 2));
+            for (const auto& Result : Results) {
+                int Reds = 0, Wins = 0;
+                for (const auto& Meld : Result.Combinations) {
+                    for (const auto& Tile : Meld.Tiles)
+                        Reds += IsAka(Tile.Type);
+                    if (Meld.Exposure != ExposureType::Win)
+                        continue;
+                    ++Wins;
+                    const auto I = Result.LastTileIndexInCombination;
+                    REQUIRE(I >= 0);
+                    CHECK(Meld.Tiles.at(I) == Red);
+                    CHECK(Meld.OriginalTiles.at(I) == Red);
+                }
+                CHECK(Wins == 1);
+                CHECK(Reds == 1);
+            }
+        }
+    }
+    SECTION("Wild-only melds preserve both originals") {
+        const auto All = ParseTilesSpec("1m7z");
+        const FHand Hand{.PureHand = ParseTilesSpec("WWw")};
+        const auto Results = SearchCombinations(Hand, {C::Pair}, All);
+        REQUIRE(Results.size() == 2);
+        for (const auto& R : Results)
+            CHECK(R.Combinations.front().OriginalTiles == Hand.PureHand);
+    }
+    SECTION("A ranked wild can start the search from the middle of a chow") {
+        FHand Hand{.PureHand = ParseTilesSpec("2wWmWw")};
+        Hand.PureHand.front().Type = TileType::AkaTransparent;
+        const auto Winner = Hand.PureHand.front();
+        const auto All = ParseTilesSpec("123456789m");
+        for (bool MarkWinner : {false, true}) {
+            const auto Results = SearchCombinations(
+                Hand, {C::Chow}, All, MarkWinner ? std::optional{Winner} : std::nullopt);
+            REQUIRE(Results.size() == 2); // 123m and 234m
+            for (const auto& Result : Results) {
+                const auto& Chow = Result.Combinations.front();
+                const int Index = 2 - Chow.Tiles.front().Rank;
+                REQUIRE((Index == 0 || Index == 1));
+                CHECK(Chow.OriginalTiles.at(Index) == Winner);
+                CHECK(Chow.Tiles.at(Index) ==
+                      FTile{TileSuit::Characters, 2, TileType::WildAssignedAkaTransparent});
+                CHECK(Result.LastTileIndexInCombination == (MarkWinner ? Index : -1));
+                auto Originals = Chow.OriginalTiles;
+                std::sort(Originals.begin(), Originals.end());
+                auto Expected = Hand.PureHand;
+                std::sort(Expected.begin(), Expected.end());
+                CHECK(Originals == Expected);
+            }
+        }
+    }
+    SECTION("Reserving a winner between two other copies preserves their exact types") {
+        const FTile Red{TileSuit::Characters, 5, TileType::Aka};
+        const FTile Visible{TileSuit::Characters, 5, TileType::AkaTransparent};
+        const FHand Hand{.PureHand = {{TileSuit::Characters, 5}, Red, Visible}};
+        const auto Results = SearchCombinations(Hand, {C::Pung}, {}, Red);
+        REQUIRE(Results.size() == 1);
+        auto Originals = Results.front().Combinations.front().OriginalTiles;
+        std::sort(Originals.begin(), Originals.end());
+        CHECK(Originals == Hand.PureHand);
+        CHECK(SearchCombinations(Hand, {C::Pung}, {},
+                                 FTile{TileSuit::Characters, 5, TileType::Transparent})
+                  .empty());
+    }
+    SECTION("A flower does not occupy a meld slot or shift exposure indices") {
+        const FHand Hand{
+            .PureHand = ParseTilesSpec("11m"),
+            .Exposures = {{.Type = ExposureType::Flowers, .Tiles = ParseTilesSpec("1f")},
+                          {.Type = ExposureType::Pung, .Tiles = ParseTilesSpec("222z")}}};
+        const auto Results = SearchCombinations(Hand, {C::Pair, C::Pung}, {});
+        REQUIRE(Results.size() == 1);
+        CHECK(Results.front().Combinations.front().ExposureIdx == 1);
+    }
+    SECTION("Fourteen Cardinals requires the entire closed hand") {
+        FHand Hand{.PureHand = ParseTilesSpec("119m19s19p1234567z")};
+        Hand.Exposures.push_back({.Type = ExposureType::Pung, .Tiles = ParseTilesSpec("222z")});
+        CHECK(SearchFourteenCardinals(Hand) == FourteenCardinalResults::None);
+        Hand.Exposures.clear();
+        Hand.PureHand.push_back(FTile{TileSuit::Symbols, 7});
+        CHECK(SearchFourteenCardinals(Hand) == FourteenCardinalResults::None);
+    }
+}
+
+TEST_CASE("Search handles the last usable mask bit and rejects oversized inputs",
+          "[SearchCombination]") {
+    FHand Hand{.PureHand = ParseTilesSpec("123456789m123456789s123456789p12345z")};
+    CombinationPattern Pattern(32, CombinationType::Single);
+    CHECK(SearchCombinations(Hand, Pattern, {}).size() == 1);
+    CHECK(SearchCombinations(Hand, {CombinationType::Count}, {}).empty());
+    Hand.PureHand.push_back({TileSuit::Symbols, 6});
+    Pattern.push_back(CombinationType::Single);
+    CHECK(SearchCombinations(Hand, Pattern, {}).empty());
+}
 
 TEST_CASE("SearchCombination", "[SearchCombination]") {
     SECTION("should parse simple combination") {
@@ -15,7 +215,7 @@ TEST_CASE("SearchCombination", "[SearchCombination]") {
 
         CHECK(Results[0].Combinations[0].Exposure == ExposureType::None);
         CHECK(Results[0].Combinations[0].Type == CombinationType::Pung);
-        CHECK(Results[0].Combinations[0].Tiles == Results[0].Combinations[0].Tiles);
+        CHECK(Results[0].Combinations[0].Tiles == Hand.PureHand);
     }
     SECTION("should fail to parse partial combination") {
         const CombinationPattern Pattern{CombinationType::Pair};

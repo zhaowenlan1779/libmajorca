@@ -51,11 +51,13 @@ using namespace std::chrono_literals;
 int main(int argc, char** argv) {
     namespace Profiles = RiichiAI::Profiles;
     std::array Bots{Profiles::Aggressive, Profiles::Balanced, Profiles::Defensive};
-    bool ManualTenPai = false, OptionalOya = false;
+    bool ManualTenPai = false, RevealNoTen = false, OptionalOya = false;
     for (int I = 1; I < argc; ++I) {
         const std::string_view Arg = argv[I];
         if (Arg == "--manual-tenpai") {
             ManualTenPai = true;
+        } else if (Arg == "--reveal-no-ten") {
+            RevealNoTen = true;
         } else if (Arg == "--optional-oya") {
             OptionalOya = true;
         } else if (Arg == "--bots" && I + 3 < argc) {
@@ -68,7 +70,8 @@ int main(int argc, char** argv) {
                 Bot = *Profile;
             }
         } else {
-            std::cout << "frontend [--bots PLAYER0 PLAYER1 PLAYER3] [--manual-tenpai] [--optional-oya]\n"
+            std::cout << "frontend [--bots PLAYER0 PLAYER1 PLAYER3] [--manual-tenpai] "
+                         "[--reveal-no-ten] [--optional-oya]\n"
                          "Profiles: aggressive, balanced, defensive\n";
             return Arg == "--help" ? 0 : 1;
         }
@@ -90,6 +93,7 @@ int main(int argc, char** argv) {
                 "111122223333444455506666777788889999m111122223333444455506666777788889999s11112222"
                 "3333444455506666777788889999p1111222233334444555566667777z"),
             .bAutoDetermineTenPai = !ManualTenPai,
+            .bRevealNoTenAtWallGame = RevealNoTen,
             .bIsOyaRepeatOptional = OptionalOya}};
     ServerSystem.Backend = std::make_unique<RiichiMahjongMatch>(Options, ServerSystem);
 

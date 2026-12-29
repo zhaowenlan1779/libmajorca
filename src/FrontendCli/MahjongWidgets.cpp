@@ -1220,15 +1220,16 @@ void WinDialog::UpdateNoGame(const FGameInfo& GameInfo, const FTranscriptEvent& 
         const auto& State = GameInfo.PlayerStates[P];
         const auto Seat = GameInfo.CommonData.PlayerSeats[P];
         const auto Y = 7 + Seat * 3;
+        if (State.bHandRevealed || State.DeclaredTenPai.has_value())
+            mvwaddstr(Window, Y, 4, Seats[Seat]);
+        if (State.DeclaredTenPai.has_value())
+            mvwaddstr(Window, Y, 12, *State.DeclaredTenPai ? "Tenpai" : "No-ten");
         if (State.bHandRevealed) {
             auto Hand = State.Hand;
             SortHand(Hand);
             const auto Tiles = GetPrettyString(Hand.PureHand, {});
-            mvwaddstr(Window, Y, 4, Seats[Seat]);
-            mvwaddchnstr(Window, Y, 12, Tiles.data(), Tiles.size());
-        } else if (State.DeclaredTenPai.has_value()) {
-            mvwaddstr(Window, Y, 4, Seats[Seat]);
-            mvwaddstr(Window, Y, 12, *State.DeclaredTenPai ? "Tenpai" : "No-ten");
+            const int X = State.DeclaredTenPai.has_value() ? 21 : 12;
+            mvwaddchnstr(Window, Y, X, Tiles.data(), Tiles.size());
         }
     }
     if (Reason == GameEndReason::Chonbo) {
@@ -1576,8 +1577,8 @@ void GameScreen::StartDeclaration(TranscriptEventType Type, bool AllowYes) {
     std::vector<std::vector<chtype>> Choices;
     const auto Add = [&](std::string_view Text) { Choices.emplace_back(Text.begin(), Text.end()); };
     if (!Wall || AllowYes)
-        Add(Wall ? "Declare tenpai" : "Continue as dealer");
-    Add(Wall ? "Declare no-ten" : "Do not repeat");
+        Add(Wall ? "Tenpai" : "Repeat");
+    Add(Wall ? "No-ten" : "Pass");
     const auto& Hand = Hands[0]->GetDimensions();
     const auto Rect = GetMenuRect(Hand.y, Hand.x + Hand.width, Choices);
     Menu = std::make_shared<ScrollableMenu>(

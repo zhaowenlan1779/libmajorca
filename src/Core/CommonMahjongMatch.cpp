@@ -33,42 +33,35 @@ bool CommonMahjongMatch::IsPlayerTop(int32 Player,
     return true;
 }
 
-CommonMahjongMatch::OyaRepeat CommonMahjongMatch::CheckOyaRepeat(
+CommonMahjongMatch::OyaDecision CommonMahjongMatch::CheckOyaRepeat(
     const FTranscriptEvent& Event) const {
-    const auto OyaRepeat = Options.bIsOyaRepeatOptional ? OyaRepeat::Optional : OyaRepeat::Always;
+    const int32 OyaPlayer = Game->GetStartingPlayer();
+    const auto Reason = static_cast<GameEndReason>(Event.Data.front());
+    if (Reason != GameEndReason::Normal && Reason != GameEndReason::WallGame) {
+        auto Action = Options.AfterNoGame;
+        if (Reason == GameEndReason::Chonbo) {
+            const bool DealerPenalized = std::any_of(
+                Game->Transcript.begin(), Game->Transcript.end(), [OyaPlayer](const auto& E) {
+                    return E.Type == TranscriptEventType::Chonbo && E.Player == OyaPlayer;
+                });
+            Action = DealerPenalized ? Options.AfterOyaChonbo : Options.AfterOtherChonbo;
+        }
+        OyaDecision Decision{Action};
+        Decision.Optional = Options.bIsOyaRepeatOptional && Decision.Repeats();
+        return Decision;
+    }
 
-    const auto& PlayerSeats = Game->GameInfo.CommonData.PlayerSeats;
-    const int32 OyaPlayer =
-        std::find(PlayerSeats.begin(), PlayerSeats.end(), 0) - PlayerSeats.begin();
+    const OyaDecision Repeat{Deal::RepeatIncrement, Options.bIsOyaRepeatOptional};
     const bool bIsTop = IsPlayerTop(OyaPlayer, Event.ScoreChanges);
-
     std::vector<int32> Winners;
-    std::vector<int32> Chonbos;
-    for (const auto& Event : Game->Transcript) {
-        if (Event.Type == TranscriptEventType::Win) {
-            Winners.emplace_back(Event.Player);
-        } else if (Event.Type == TranscriptEventType::Chonbo) {
-            Chonbos.emplace_back(Event.Player);
-        }
-    }
-
-    if (Event.Data[0] == static_cast<int32>(GameEndReason::Chonbo)) {
-        if (std::find(Chonbos.begin(), Chonbos.end(), OyaPlayer) == Chonbos.end()) {
-            return Options.bOyaRepeatsOnOtherChonbo ? OyaRepeat : OyaRepeat::Never;
-        } else {
-            return Options.bOyaRepeatsOnSelfChonbo ? OyaRepeat : OyaRepeat::Never;
-        }
-    }
-
-    if (Event.Data[0] != static_cast<int32>(GameEndReason::Normal) &&
-        Event.Data[0] != static_cast<int32>(GameEndReason::WallGame)) {
-
-        return Options.bOyaRepeatsOnSpecialNoGame ? OyaRepeat : OyaRepeat::Never;
+    for (const auto& E : Game->Transcript) {
+        if (E.Type == TranscriptEventType::Win)
+            Winners.emplace_back(E.Player);
     }
 
     const auto CurOyaRepeatRequirement = Options.OyaRepeat[Game->GameInfo.CommonData.SetIndex - 1];
     if (CurOyaRepeatRequirement == CommonMahjongOptions::OyaRepeatOption::NoRepeat) {
-        return OyaRepeat::Never;
+        return {Deal::AdvanceReset};
     }
 
     if (Winners.empty()) {
@@ -77,30 +70,28 @@ CommonMahjongMatch::OyaRepeat CommonMahjongMatch::CheckOyaRepeat(
                       OyaPlayer) != Game->TenPaiDeclarations.end();
         if (static_cast<int32>(CurOyaRepeatRequirement) >=
             static_cast<int32>(CommonMahjongOptions::OyaRepeatOption::WinAny)) {
-            return Options.bIncrementRepeatOnNoWin ? OyaRepeat::Never_IncrementRepeat
-                                                   : OyaRepeat::Never;
+            return {Options.bIncrementRepeatOnNoWin ? Deal::AdvanceIncrement : Deal::AdvanceReset};
         }
 
         if (!bIsTenPai && CurOyaRepeatRequirement != CommonMahjongOptions::OyaRepeatOption::NoTen) {
-            return Options.bIncrementRepeatOnNoTen ? OyaRepeat::Never_IncrementRepeat
-                                                   : OyaRepeat::Never;
+            return {Options.bIncrementRepeatOnNoTen ? Deal::AdvanceIncrement : Deal::AdvanceReset};
         }
         if (IsAllLast()) {
             if (Options.OyaEndGameOnLastTenPai == CommonMahjongOptions::OyaOption::AlwaysIfTop &&
                 bIsTop) {
-                return OyaRepeat::Never;
+                return {Deal::AdvanceReset};
             }
             if (Options.OyaEndGameOnLastTenPai == CommonMahjongOptions::OyaOption::Optional ||
                 (Options.OyaEndGameOnLastTenPai == CommonMahjongOptions::OyaOption::OptionalIfTop &&
                  bIsTop)) {
-                return OyaRepeat::Optional;
+                return {Deal::RepeatIncrement, true};
             }
         }
-        return OyaRepeat;
+        return Repeat;
     }
 
     if (std::find(Winners.begin(), Winners.end(), OyaPlayer) == Winners.end()) {
-        return OyaRepeat::Never;
+        return {Deal::AdvanceReset};
     }
 
     auto MaxSatisfiedOption = CommonMahjongOptions::OyaRepeatOption::WinAny;
@@ -111,20 +102,20 @@ CommonMahjongMatch::OyaRepeat CommonMahjongMatch::CheckOyaRepeat(
     }
 
     if (static_cast<int32>(CurOyaRepeatRequirement) > static_cast<int32>(MaxSatisfiedOption)) {
-        return OyaRepeat::Never;
+        return {Deal::AdvanceReset};
     }
 
     if (IsAllLast()) {
         if (Options.OyaEndGameOnLastWin == CommonMahjongOptions::OyaOption::AlwaysIfTop && bIsTop) {
-            return OyaRepeat::Never;
+            return {Deal::AdvanceReset};
         }
         if (Options.OyaEndGameOnLastWin == CommonMahjongOptions::OyaOption::Optional ||
             (Options.OyaEndGameOnLastWin == CommonMahjongOptions::OyaOption::OptionalIfTop &&
              bIsTop)) {
-            return OyaRepeat::Optional;
+            return {Deal::RepeatIncrement, true};
         }
     }
-    return OyaRepeat;
+    return Repeat;
 }
 
 CommonMahjongMatch::MatchEnd CommonMahjongMatch::ShouldMatchEnd() const {
@@ -158,13 +149,12 @@ bool CommonMahjongMatch::IsAllLast() const {
 void CommonMahjongMatch::OnGameEnd(FTranscriptEvent Event) {
     Game->RevealWinSnapshots();
 
-    const auto Repeat = CheckOyaRepeat(Event);
-    Event.Data.emplace_back(static_cast<int32>(Repeat == OyaRepeat::Optional));
+    PendingDecision = CheckOyaRepeat(Event);
+    Event.Data.emplace_back(static_cast<int32>(PendingDecision.Optional));
 
     Game->PublishEvent(Event);
 
     bWaitingForGameEndOk = true;
-    RepeatType = Repeat;
 }
 
 void CommonMahjongMatch::EndMatch() {
@@ -174,7 +164,7 @@ void CommonMahjongMatch::EndMatch() {
     }
 }
 
-void CommonMahjongMatch::ProcessGameEnd(OyaRepeat Repeat) {
+void CommonMahjongMatch::ProcessGameEnd(OyaDecision Decision) {
     bWaitingForGameEndOk = false;
     GameEndOkPlayers.clear();
 
@@ -184,9 +174,7 @@ void CommonMahjongMatch::ProcessGameEnd(OyaRepeat Repeat) {
         .Transcript = std::move(Game->Transcript),
         .FullTranscript = std::move(Game->FullTranscript),
     });
-    if (MatchEnd == MatchEnd::Always ||
-        (MatchEnd == MatchEnd::IfNoRepeat &&
-         (Repeat == OyaRepeat::Never || Repeat == OyaRepeat::Never_IncrementRepeat))) {
+    if (MatchEnd == MatchEnd::Always || (MatchEnd == MatchEnd::IfNoRepeat && !Decision.Repeats())) {
         EndMatch();
         return;
     }
@@ -199,19 +187,16 @@ void CommonMahjongMatch::ProcessGameEnd(OyaRepeat Repeat) {
     GameInfo.PlayerStates.resize(Game->GameInfo.PlayerStates.size());
 
     ++GameInfo.CommonData.TotalGameIndex;
-    if (Repeat == OyaRepeat::Always) {
+    if (Decision.Action == Deal::AdvanceReset) {
+        GameInfo.CommonData.GameRepeatIndex = 0;
+    } else if (Decision.Action != Deal::RepeatUnchanged) {
         ++GameInfo.CommonData.GameRepeatIndex;
-    } else {
+    }
+    if (!Decision.Repeats()) {
         ++GameInfo.CommonData.GameIndex;
         if (GameInfo.CommonData.GameIndex > Options.NumGamesPerSet) {
             GameInfo.CommonData.GameIndex = 1;
             ++GameInfo.CommonData.SetIndex;
-        }
-
-        if (Repeat == OyaRepeat::Never_IncrementRepeat) {
-            ++GameInfo.CommonData.GameRepeatIndex;
-        } else {
-            GameInfo.CommonData.GameRepeatIndex = 0;
         }
 
         RotatePlayerSeats(GameInfo.CommonData.PlayerSeats);
@@ -251,14 +236,17 @@ void CommonMahjongMatch::StartMatch() {
 }
 
 void CommonMahjongMatch::RotatePlayerSeats(std::vector<int32>& Seats) const {
-    if (Options.SeatChange == CommonMahjongOptions::GameSeatChange::Rotation) {
+    const auto& LastTranscript = MatchTranscript.back().Transcript;
+    const auto Reason = static_cast<GameEndReason>(LastTranscript.back().Data.front());
+    // A special draw or Chonbo configured to advance always passes to the next seat.
+    if (Options.SeatChange == CommonMahjongOptions::GameSeatChange::Rotation ||
+        (Reason != GameEndReason::Normal && Reason != GameEndReason::WallGame)) {
         for (auto& Seat : Seats) {
             Seat = (Seat + Seats.size() - 1) % Seats.size();
         }
         return;
     }
 
-    const auto& LastTranscript = MatchTranscript.back().Transcript;
     int32 FirstWinner = -1;
     for (const auto& Event : LastTranscript) {
         if (Event.Type == TranscriptEventType::Win) {
@@ -267,7 +255,6 @@ void CommonMahjongMatch::RotatePlayerSeats(std::vector<int32>& Seats) const {
         }
     }
     if (FirstWinner == -1) {
-        // Do not rotate seat if there's no first winner?
         return;
     }
 
@@ -299,17 +286,20 @@ bool CommonMahjongMatch::HandleGameEndOk(const FTranscriptEvent& Event) {
         return false;
     }
 
-    if (Game->GameInfo.CommonData.PlayerSeats[Event.Player] == 0 &&
-        RepeatType == OyaRepeat::Optional) {
+    if (Game->GameInfo.CommonData.PlayerSeats[Event.Player] == 0 && PendingDecision.Optional) {
         if (Event.Data.size() != 1) {
             return false;
         }
-        RepeatType = Event.Data[0] == 1 ? OyaRepeat::Always : OyaRepeat::Never;
+        if (Event.Data[0] == 0) {
+            PendingDecision.Action =
+                Options.bIncrementRepeatOnDecline ? Deal::AdvanceIncrement : Deal::AdvanceReset;
+        }
+        PendingDecision.Optional = false;
     }
     GameEndOkPlayers.emplace(Event.Player);
 
     if (GameEndOkPlayers.size() == Game->GameInfo.PlayerStates.size()) {
-        ProcessGameEnd(RepeatType);
+        ProcessGameEnd(PendingDecision);
     }
     return true;
 }

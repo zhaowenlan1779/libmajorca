@@ -401,18 +401,22 @@ bool CommonMahjong::HandleWallGameDeclaration(int32 Player, FTranscriptEvent Eve
         return false;
     }
 
-    if (Event.Data[0] == 1 && !GetWinMatcher().IsTenPaiAtWallGame(Player)) {
-        return false;
-    }
-    if (Event.Data[0] == 1) {
+    const bool TenPai = Event.Data.front() == 1;
+    if (TenPai) {
+        if (!GetWinMatcher().IsTenPaiAtWallGame(Player)) {
+            return false;
+        }
         TenPaiDeclarations.emplace_back(Player);
-    }
-    if (Parent.Options.bChonboIfRiichiDeclaresNoTen && Event.Data[0] == 0 &&
-        GameInfo.PlayerStates[Player].bRiichi) {
-
+    } else if (Parent.Options.bChonboIfRiichiDeclaresNoTen &&
+               GameInfo.PlayerStates[Player].bRiichi) {
         GameInfo.PlayerStates[Player].DelayedChonbo = ChonboReason::NoTenRiichi;
     }
 
+    if (TenPai || Parent.Options.bRevealNoTenAtWallGame) {
+        PublishEvent({.Type = TranscriptEventType::RevealHand,
+                      .Player = Player,
+                      .Tiles = GameInfo.PlayerStates[Player].Hand.PureHand});
+    }
     PublishEvent(Event);
 
     if (GameInfo.PlayerStates[Player].DelayedChonbo != ChonboReason::None) {

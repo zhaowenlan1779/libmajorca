@@ -66,6 +66,98 @@ bool Pass(Table& T, int32 Player) {
 }
 } // namespace
 
+TEST_CASE("Special draws and Chonbos select the next dealer and counter independently",
+          "[NoGame][Match]") {
+    using Deal = CommonMahjongOptions::DealContinuation;
+    const auto Action = GENERATE(Deal::AdvanceReset, Deal::AdvanceIncrement, Deal::RepeatIncrement,
+                                 Deal::RepeatUnchanged);
+    auto Options = MakeOptions(MultiRon::AllowAll);
+    auto& O = Options.CommonOptions;
+    O.SeatChange = CommonMahjongOptions::GameSeatChange::FirstWinnerGoesFirst;
+    int Offender = -1;
+    SECTION("Nine Nines") {
+        O.AfterNoGame = Action;
+    }
+    SECTION("Another player commits Chonbo") {
+        Offender = 0;
+        O.AfterOtherChonbo = Action;
+    }
+    SECTION("The dealer is one of two offenders") {
+        Offender = 3;
+        O.AfterOyaChonbo = Action;
+    }
+    Table T(Options);
+    T.PrepareTurn();
+    auto& G = T.Game();
+    G.GameInfo.CommonData.GameRepeatIndex = 2;
+    G.GameInfo.CommonData.PlayerSeats = {1, 2, 3, 0};
+    if (Offender == -1) {
+        T.Hand(0).PureHand = ParseTilesSpec("19m19s19p123z23456m");
+        REQUIRE(T.Call(0, CallType::DeclareNoGame));
+        CheckEnd(T, GameEndReason::NineNine);
+    } else {
+        G.Transcript.push_back({.Type = Event::Chonbo, .Player = 0});
+        if (Offender == 3)
+            G.Transcript.push_back({.Type = Event::Chonbo, .Player = 3});
+        T.Match.OnGameEnd(
+            {.Type = Event::GameEnd, .Data = {static_cast<int>(GameEndReason::Chonbo)}});
+    }
+    T.Acknowledge();
+    const auto& Next = T.Game().GameInfo.CommonData;
+    const bool Advance = Action == Deal::AdvanceReset || Action == Deal::AdvanceIncrement;
+    CHECK(T.Game().GetStartingPlayer() == (Advance ? 0 : 3));
+    CHECK(Next.GameIndex == (Advance ? 2 : 1));
+    CHECK(Next.TotalGameIndex == 2);
+    CHECK(Next.GameRepeatIndex == (Action == Deal::AdvanceReset      ? 0
+                                   : Action == Deal::RepeatUnchanged ? 2
+                                                                     : 3));
+    CHECK(T.Match.MatchTranscript.front().CommonData.GameRepeatIndex == 2);
+}
+
+TEST_CASE("A forced dealer change on Chonbo bypasses the optional repeat decision",
+          "[NoGame][Match]") {
+    auto Options = MakeOptions(MultiRon::AllowAll);
+    Options.CommonOptions.bIsOyaRepeatOptional = true;
+    Options.CommonOptions.bIncrementRepeatOnDecline = true;
+    Options.CommonOptions.AfterOyaChonbo = CommonMahjongOptions::DealContinuation::AdvanceReset;
+    Table T(Options);
+    T.PrepareTurn();
+    auto& G = T.Game();
+    G.GameInfo.CommonData.GameRepeatIndex = 3;
+    G.GameInfo.CommonData.GameIndex = 4;
+    G.Transcript.push_back({.Type = Event::Chonbo, .Player = 0});
+    T.Match.OnGameEnd({.Type = Event::GameEnd, .Data = {static_cast<int>(GameEndReason::Chonbo)}});
+    REQUIRE(G.Transcript.back().Data.at(1) == 0);
+    T.Acknowledge();
+    const auto& Next = T.Game().GameInfo.CommonData;
+    CHECK(Next.GameRepeatIndex == 0);
+    CHECK(Next.SetIndex == 2);
+    CHECK(Next.GameIndex == 1);
+    CHECK(T.Game().GetStartingPlayer() == 1);
+}
+
+TEST_CASE("Optional unchanged repeats preserve the counter only when accepted", "[NoGame][Match]") {
+    const bool Accept = GENERATE(false, true);
+    const bool IncrementOnDecline = GENERATE(false, true);
+    auto Options = MakeOptions(MultiRon::AllowAll);
+    Options.CommonOptions.bIsOyaRepeatOptional = true;
+    Options.CommonOptions.bIncrementRepeatOnDecline = IncrementOnDecline;
+    Options.CommonOptions.AfterNoGame = CommonMahjongOptions::DealContinuation::RepeatUnchanged;
+    Table T(Options);
+    T.PrepareTurn();
+    T.Game().GameInfo.CommonData.GameRepeatIndex = 3;
+    T.Hand(0).PureHand = ParseTilesSpec("19m19s19p123z23456m");
+    REQUIRE(T.Call(0, CallType::DeclareNoGame));
+    REQUIRE(T.Game().Transcript.back().Data.at(1) == 1);
+    REQUIRE(T.Match.ProcessInput(0, {.Type = Event::GameEndOk, .Player = 0, .Data = {Accept}}));
+    for (int P = 1; P < 4; ++P)
+        REQUIRE(T.Match.ProcessInput(P, {.Type = Event::GameEndOk, .Player = P}));
+    CHECK(T.Game().GetStartingPlayer() == (Accept ? 0 : 1));
+    CHECK(T.Game().GameInfo.CommonData.GameIndex == (Accept ? 1 : 2));
+    const int DeclinedCount = IncrementOnDecline ? 4 : 0;
+    CHECK(T.Game().GameInfo.CommonData.GameRepeatIndex == (Accept ? 3 : DeclinedCount));
+}
+
 TEST_CASE("Nine nines is optional on an uninterrupted first turn", "[NoGame]") {
     auto Options = MakeOptions(MultiRon::AllowAll);
     bool bNonDealer = false;

@@ -24,6 +24,12 @@ std::strong_ordering Combination::operator<=>(const Combination& other) const {
 
 namespace {
 
+// Every tile, exposure and pattern slot occupies one bit in its own mask.
+constexpr std::size_t MaskBits = 32;
+constexpr uint32 FullMask(std::size_t Size) {
+    return Size == MaskBits ? ~uint32{0} : (uint32{1} << Size) - 1;
+}
+
 struct CombinationState {
     uint32_t PureHandMask = 0;
     uint32_t ExposureMask = 0;
@@ -104,7 +110,7 @@ void ApplyWilds(const CombinationState& PrevState, const FHand& Hand, TileSuit S
     int32 RankedWildsStart = -1;
     int32 FullWildsStart = -1;
     for (std::size_t i = 0; i < Hand.PureHand.size(); ++i) {
-        if ((PrevState.PureHandMask & (1 << i)) != 0) {
+        if ((PrevState.PureHandMask & (uint32{1} << i)) != 0) {
             continue;
         }
 
@@ -149,7 +155,7 @@ void ApplyWilds(const CombinationState& PrevState, const FHand& Hand, TileSuit S
     const auto AddWilds = [&Hand, &State, Tiles, OriginalTiles, Suit, Rank](int32 Start,
                                                                             int32 End) {
         for (int32 i = Start; i < End; ++i) {
-            State.PureHandMask |= 1 << i;
+            State.PureHandMask |= uint32{1} << i;
             if (Tiles) {
                 Tiles->emplace_back(FTile{
                     .Suit = Suit,
@@ -199,35 +205,40 @@ void ApplyWilds(const CombinationState& PrevState, const FHand& Hand, TileSuit S
 }
 
 void FindMultiple(std::vector<CombinationState>& Out, int32 StartIndex,
-                  const CombinationState& PrevState, const FHand& Hand, CombinationType Type,
-                  int32 NumTiles) {
-    const auto EndIndex =
-        std::min(FindEndConsecutiveTiles(PrevState, Hand, StartIndex), StartIndex + NumTiles);
+                  const CombinationState& PrevState, const FHand& Hand, const FTile& StartTile,
+                  CombinationType Type, int32 NumTiles) {
+    // StartTile is the assigned value. Additional copies must match it naturally.
+    int32 EndIndex = StartIndex + 1;
+    while (EndIndex < StartIndex + NumTiles &&
+           EndIndex < static_cast<int32>(Hand.PureHand.size()) &&
+           IsSameSuitRank(Hand.PureHand[EndIndex], StartTile)) {
+        ++EndIndex;
+    }
 
     auto State = PrevState;
     for (int32 i = StartIndex; i < EndIndex; ++i) {
-        State.PureHandMask |= 1 << i;
+        State.PureHandMask |= uint32{1} << i;
     }
-    State.Combinations.emplace_back(Combination{
+    auto& Meld = State.Combinations.emplace_back(Combination{
         .Type = Type,
-        .Tiles = {Hand.PureHand.begin() + StartIndex, Hand.PureHand.begin() + EndIndex},
         .OriginalTiles = {Hand.PureHand.begin() + StartIndex, Hand.PureHand.begin() + EndIndex},
     });
+    Meld.Tiles = Meld.OriginalTiles;
+    Meld.Tiles.front() = StartTile;
 
     if (EndIndex - StartIndex >= NumTiles) {
         Out.emplace_back(std::move(State));
         return;
     }
 
-    const auto& SelfTile = Hand.PureHand[StartIndex];
-    ApplyWilds(State, Hand, SelfTile.Suit, SelfTile.Rank, NumTiles - EndIndex + StartIndex,
+    ApplyWilds(State, Hand, StartTile.Suit, StartTile.Rank, NumTiles - EndIndex + StartIndex,
                [&Out](const CombinationState& State) { Out.emplace_back(State); });
 }
 
-void FindChow(std::vector<CombinationState>& Out, int32 StartIndex,
-              const CombinationState& PrevState, const FHand& Hand, CombinationType Type,
+void FindChow(std::vector<CombinationState>& Out, std::size_t StartIndex,
+              const CombinationState& PrevState, const FHand& Hand, const FTile& StartTile,
               int32 NumTiles = 3) {
-    const auto Suit = Hand.PureHand[StartIndex].Suit;
+    const auto Suit = StartTile.Suit;
     if (!IsNumberedSuit(Suit)) {
         return;
     }
@@ -236,33 +247,38 @@ void FindChow(std::vector<CombinationState>& Out, int32 StartIndex,
         .Type = CombinationType::Chow,
     });
 
-    for (int32 StartRank = std::max(Hand.PureHand[StartIndex].Rank - NumTiles + 1, 1);
-         StartRank <= std::min(Hand.PureHand[StartIndex].Rank, 10 - NumTiles); ++StartRank) {
+    // Reserve the starting tile before filling lower ranks with other wilds.
+    State.PureHandMask |= uint32{1} << StartIndex;
+    for (int32 StartRank = std::max(StartTile.Rank - NumTiles + 1, 1);
+         StartRank <= std::min(StartTile.Rank, 10 - NumTiles); ++StartRank) {
 
         // Find a tile for the given rank, either as the actual tile or from a wild
         // This is a DFS
         const std::function<void(const CombinationState&, int32, std::size_t)> FindRank =
-            [&Out, &Hand, Suit, NumTiles, &FindRank](const CombinationState& CurState,
-                                                     int32 CurRank, std::size_t HandIdx) {
+            [&Out, &Hand, &StartTile, StartIndex, Suit, NumTiles,
+             &FindRank](const CombinationState& CurState, int32 CurRank, std::size_t HandIdx) {
                 if (CurState.Combinations.back().Tiles.size() >=
                     static_cast<std::size_t>(NumTiles)) {
                     Out.emplace_back(CurState);
                     return;
                 }
 
-                if (HandIdx < Hand.PureHand.size() && Hand.PureHand[HandIdx].Suit == Suit &&
-                    Hand.PureHand[HandIdx].Rank == CurRank) {
-                    auto NxtState = CurState;
-                    NxtState.PureHandMask |= 1 << HandIdx;
-                    NxtState.Combinations.back().Tiles.emplace_back(Hand.PureHand[HandIdx]);
-                    NxtState.Combinations.back().OriginalTiles.emplace_back(Hand.PureHand[HandIdx]);
-                    while (HandIdx < Hand.PureHand.size() &&
-                           (Hand.PureHand[HandIdx].Rank <= CurRank ||
-                            (NxtState.PureHandMask & (1 << HandIdx)))) {
-                        ++HandIdx;
+                if (HandIdx < Hand.PureHand.size()) {
+                    const auto& Tile = HandIdx == StartIndex ? StartTile : Hand.PureHand[HandIdx];
+                    if (Tile.Suit == Suit && Tile.Rank == CurRank) {
+                        auto NxtState = CurState;
+                        NxtState.PureHandMask |= uint32{1} << HandIdx;
+                        NxtState.Combinations.back().Tiles.emplace_back(Tile);
+                        NxtState.Combinations.back().OriginalTiles.emplace_back(
+                            Hand.PureHand[HandIdx]);
+                        while (HandIdx < Hand.PureHand.size() &&
+                               (Hand.PureHand[HandIdx].Rank <= CurRank ||
+                                (NxtState.PureHandMask & (uint32{1} << HandIdx)))) {
+                            ++HandIdx;
+                        }
+                        FindRank(NxtState, CurRank + 1, HandIdx);
+                        return;
                     }
-                    FindRank(NxtState, CurRank + 1, HandIdx);
-                    return;
                 }
 
                 ApplyWilds(CurState, Hand, Suit, CurRank, 1,
@@ -294,10 +310,7 @@ static bool IsExposureTypeCompatible(ExposureType Exposure, CombinationType Type
         return Exposure == ExposureType::Quint;
     case CombinationType::Sextet:
         return Exposure == ExposureType::Sextet;
-    case CombinationType::Pair:
-        return false;
     default:
-        assert(false);
         return false;
     }
 }
@@ -319,10 +332,10 @@ static CombinationType GetActualCombinationType(ExposureType Exposure, Combinati
 void FindExposure(std::vector<CombinationState>& Out, const CombinationState& PrevState,
                   const FHand& Hand, CombinationType Type) {
     for (std::size_t i = 0; i < Hand.Exposures.size(); ++i) {
-        if ((PrevState.ExposureMask & (1 << i)) == 0) {
+        if ((PrevState.ExposureMask & (uint32{1} << i)) == 0) {
             if (IsExposureTypeCompatible(Hand.Exposures[i].Type, Type)) {
                 auto State = PrevState;
-                State.ExposureMask |= 1 << i;
+                State.ExposureMask |= uint32{1} << i;
                 State.Combinations.emplace_back(Combination{
                     .Type = GetActualCombinationType(Hand.Exposures[i].Type, Type),
                     .Exposure = Hand.Exposures[i].Type,
@@ -340,64 +353,60 @@ void FindExposure(std::vector<CombinationState>& Out, const CombinationState& Pr
 void FindSuccessorStates(std::vector<CombinationState>& Out, const CombinationState& State,
                          const FHand& Hand, const std::vector<FTile>& AllTiles,
                          CombinationType Type) {
-    if (State.PureHandMask == (uint32{1} << Hand.PureHand.size()) - 1) {
+    if (State.PureHandMask == FullMask(Hand.PureHand.size())) {
         FindExposure(Out, State, Hand, Type);
     } else {
         int32 StartIndex = -1;
         for (std::size_t i = 0; i < Hand.PureHand.size(); ++i) {
-            if ((State.PureHandMask & (1 << i)) == 0) {
+            if ((State.PureHandMask & (uint32{1} << i)) == 0) {
                 StartIndex = i;
                 break;
             }
         }
 
-        const auto FindInPureHand = [&](const FHand& NxtHand) {
+        const auto FindInPureHand = [&](const FTile& StartTile) {
             switch (Type) {
             case CombinationType::ChowPungKong:
-                FindChow(Out, StartIndex, State, NxtHand, CombinationType::Chow);
-                FindMultiple(Out, StartIndex, State, NxtHand, CombinationType::Pung, 3);
+                FindChow(Out, StartIndex, State, Hand, StartTile);
+                FindMultiple(Out, StartIndex, State, Hand, StartTile, CombinationType::Pung, 3);
                 break;
             case CombinationType::Chow:
-                FindChow(Out, StartIndex, State, NxtHand, Type);
+                FindChow(Out, StartIndex, State, Hand, StartTile);
                 break;
             case CombinationType::Pung:
             case CombinationType::PungKong:
-                FindMultiple(Out, StartIndex, State, NxtHand, CombinationType::Pung, 3);
+                FindMultiple(Out, StartIndex, State, Hand, StartTile, CombinationType::Pung, 3);
                 break;
             case CombinationType::Pair:
-                FindMultiple(Out, StartIndex, State, NxtHand, Type, 2);
+                FindMultiple(Out, StartIndex, State, Hand, StartTile, Type, 2);
                 break;
             case CombinationType::Single:
-                FindMultiple(Out, StartIndex, State, NxtHand, Type, 1);
+                FindMultiple(Out, StartIndex, State, Hand, StartTile, Type, 1);
                 break;
             case CombinationType::Kong:
-                FindMultiple(Out, StartIndex, State, NxtHand, Type, 4);
+                FindMultiple(Out, StartIndex, State, Hand, StartTile, Type, 4);
                 break;
             case CombinationType::Quint:
-                FindMultiple(Out, StartIndex, State, NxtHand, Type, 5);
+                FindMultiple(Out, StartIndex, State, Hand, StartTile, Type, 5);
                 break;
             case CombinationType::Sextet:
-                FindMultiple(Out, StartIndex, State, NxtHand, Type, 6);
+                FindMultiple(Out, StartIndex, State, Hand, StartTile, Type, 6);
                 break;
             default:
                 break;
             }
         };
 
-        if (Hand.PureHand[StartIndex].Rank == -1 ||
-            Hand.PureHand[StartIndex].Suit == TileSuit::Wild) {
-            auto AssignedHand = Hand;
-            const auto& Tile = Hand.PureHand[StartIndex];
-            for (const auto& AssignTile : AllTiles) {
-                if (!CanRepresent(Tile, AssignTile)) {
-                    continue;
+        const auto& Tile = Hand.PureHand[StartIndex];
+        if (Tile.Rank == -1 || Tile.Suit == TileSuit::Wild) {
+            for (auto Target : AllTiles) {
+                if (CanRepresent(Tile, Target)) {
+                    Target.Type = ToWildAssignedType(Tile.Type);
+                    FindInPureHand(Target);
                 }
-                AssignedHand.PureHand[StartIndex] = AssignTile;
-                AssignedHand.PureHand[StartIndex].Type = TileType::WildAssigned;
-                FindInPureHand(AssignedHand);
             }
         } else {
-            FindInPureHand(Hand);
+            FindInPureHand(Tile);
         }
     }
 }
@@ -409,13 +418,13 @@ std::vector<CombinationState> FindSuccessorStates(
     std::array<bool, static_cast<std::size_t>(CombinationType::Count)> Visited = {};
     auto State = CurState;
     for (std::size_t i = 0; i < Pattern.size(); ++i) {
-        if ((CurState.CombinationMask & (1 << i)) == 0) {
+        if ((CurState.CombinationMask & (uint32{1} << i)) == 0) {
             if (!Visited[static_cast<std::size_t>(Pattern[i])]) {
                 Visited[static_cast<std::size_t>(Pattern[i])] = 1;
 
-                State.CombinationMask |= 1 << i;
+                State.CombinationMask |= uint32{1} << i;
                 FindSuccessorStates(Out, State, Hand, AllTiles, Pattern[i]);
-                State.CombinationMask ^= 1 << i;
+                State.CombinationMask ^= uint32{1} << i;
             }
         }
     }
@@ -474,7 +483,7 @@ bool ReassignMultiple(const CombinationState& PrevState, const FTile& Tile, cons
     int32 StartIndex = 0;
     for (; static_cast<std::size_t>(StartIndex) < Hand.PureHand.size(); ++StartIndex) {
         if (IsSameSuitRank(Hand.PureHand[StartIndex], Tile) &&
-            (PrevState.PureHandMask & (1 << StartIndex)) == 0) {
+            (PrevState.PureHandMask & (uint32{1} << StartIndex)) == 0) {
             break;
         }
     }
@@ -489,7 +498,7 @@ bool ReassignMultiple(const CombinationState& PrevState, const FTile& Tile, cons
     const auto TryWithNumRealTiles = [&](int32 NumRealTiles) {
         auto State = PrevState;
         for (int32 i = StartIndex; i < StartIndex + NumRealTiles; ++i) {
-            State.PureHandMask |= 1 << i;
+            State.PureHandMask |= uint32{1} << i;
         }
         auto& OriginalTiles = State.Combinations.back().OriginalTiles;
         if (NumRealTiles > 0) {
@@ -524,6 +533,8 @@ bool ReassignMultiple(const CombinationState& PrevState, const FTile& Tile, cons
     return ShouldStop;
 }
 
+// Hand contains only the tiles still available for assignment. Any prefilled
+// OriginalTiles entry already has its physical tile reserved by the caller.
 std::vector<std::vector<Combination>> ReassignPureHandTiles(
     const std::vector<Combination>& Combinations, const FHand& Hand, bool bExitEarly,
     bool bAllPossibilities) {
@@ -535,15 +546,6 @@ std::vector<std::vector<Combination>> ReassignPureHandTiles(
             if (i >= Combination.OriginalTiles.size() || Combination.OriginalTiles[i].Rank == 0) {
                 TilesToAssign.emplace_back(
                     FTile{.Suit = Combination.Tiles[i].Suit, .Rank = Combination.Tiles[i].Rank});
-            } else {
-                std::size_t Index = std::find(Hand.PureHand.begin(), Hand.PureHand.end(),
-                                              Combination.OriginalTiles[i]) -
-                                    Hand.PureHand.begin();
-                while (Index < Hand.PureHand.size() && State.PureHandMask & (1 << Index)) {
-                    ++Index;
-                }
-                assert(Index < Hand.PureHand.size());
-                State.PureHandMask |= 1 << Index;
             }
         }
     }
@@ -602,14 +604,12 @@ std::vector<std::vector<Combination>> ReassignPureHandTiles(
             for (std::size_t i = 0; i < Combination.Tiles.size(); ++i) {
                 if (Combination.OriginalTiles[i].Rank != 0) {
                     Combination.Exposure = ExposureType::Win;
-                    continue;
+                } else {
+                    const FTile Tile{Combination.Tiles[i].Suit, Combination.Tiles[i].Rank};
+                    Combination.OriginalTiles[i] = ReassignedTiles[CurTileIndices[Tile]++];
                 }
-
-                const FTile Tile{
-                    .Suit = Combination.Tiles[i].Suit,
-                    .Rank = Combination.Tiles[i].Rank,
-                };
-                Combination.OriginalTiles[i] = ReassignedTiles[CurTileIndices[Tile]++];
+                // The winning tile may have moved between two sets of the
+                // same rank. Its red, transparent and wild flags move with it.
                 if (Combination.OriginalTiles[i].Rank == -1 ||
                     Combination.OriginalTiles[i].Suit == TileSuit::Wild) {
                     Combination.Tiles[i].Type =
@@ -650,6 +650,10 @@ void FindReassignments(std::vector<CombinationSearchResult>& Out,
                                  Combination.OriginalTiles.end());
         Combination.OriginalTiles.clear();
     }
+    // Reserve the exact physical winner before matching the rest. Leaving a
+    // hole in an equal-rank run could consume that tile a second time.
+    if (!EraseSingle(PureHand.PureHand, *LastTile))
+        return;
     SortHand(PureHand);
 
     for (std::size_t CombIdx = 0; CombIdx < PureCombinations.size(); ++CombIdx) {
@@ -711,26 +715,34 @@ std::vector<CombinationSearchResult> SearchCombinations(
     const FHand& Hand, const CombinationPattern& Pattern, const std::vector<FTile>& AllTiles,
     const std::optional<FTile>& LastTile, bool EarlyReturn, bool DisallowIdenticalPairs,
     int32 LimitNumSameTiles) {
+    if (Hand.PureHand.size() > MaskBits || Hand.Exposures.size() > MaskBits ||
+        Pattern.size() > MaskBits ||
+        std::any_of(Pattern.begin(), Pattern.end(), [](CombinationType T) {
+            return !IsValidEnumValue<CombinationType>(static_cast<int32>(T));
+        }))
+        return {};
     std::vector<CombinationSearchResult> Result;
 
     std::queue<CombinationState> Queue;
     std::unordered_set<CombinationState> Visited;
-    Queue.emplace();
+    auto& Initial = Queue.emplace();
+    for (std::size_t i = 0; i < Hand.Exposures.size(); ++i) {
+        if (Hand.Exposures[i].Type == ExposureType::Flowers)
+            Initial.ExposureMask |= uint32{1} << i;
+    }
     while (!Queue.empty()) {
         auto State = std::move(Queue.front());
         Queue.pop();
-        if (State.PureHandMask == (uint32{1} << Hand.PureHand.size()) - 1 &&
-            State.ExposureMask == (uint32{1} << Hand.Exposures.size()) - 1) {
-            if (State.CombinationMask != (uint32{1} << Pattern.size()) - 1) {
+        if (State.PureHandMask == FullMask(Hand.PureHand.size()) &&
+            State.ExposureMask == FullMask(Hand.Exposures.size())) {
+            if (State.CombinationMask != FullMask(Pattern.size())) {
                 continue;
             }
-            if (EarlyReturn) {
-                return {{
-                    .Combinations = std::move(State.Combinations),
-                }};
-            }
-
             FindReassignments(Result, std::move(State.Combinations), LastTile);
+            if (EarlyReturn && !Result.empty()) {
+                Result.resize(1);
+                return Result;
+            }
         } else {
             auto NxtStates = FindSuccessorStates(State, Hand, Pattern, AllTiles,
                                                  DisallowIdenticalPairs, LimitNumSameTiles);
@@ -750,6 +762,10 @@ std::vector<CombinationSearchResult> SearchCombinations(
 FourteenCardinalResults SearchFourteenCardinals(const FHand& OrigHand,
                                                 const std::optional<FTile>& LastTile) {
 
+    if (OrigHand.PureHand.size() != 14 ||
+        std::any_of(OrigHand.Exposures.begin(), OrigHand.Exposures.end(),
+                    [](const auto& E) { return E.Type != ExposureType::Flowers; }))
+        return FourteenCardinalResults::None;
     static const auto Cardinals = ParseTilesSpec("19m19s19p1234567z");
     if (LastTile) {
         // First try to parse it so that it waits on thirteen tiles
@@ -772,7 +788,8 @@ FourteenCardinalResults SearchFourteenCardinals(const FHand& OrigHand,
         }
 
         auto Hand = OrigHand;
-        EraseSingle(Hand.PureHand, *LastTile);
+        if (!EraseSingle(Hand.PureHand, *LastTile))
+            return FourteenCardinalResults::None;
         auto Result = ReassignPureHandTiles({Combination{
                                                 .Type = CombinationType::None,
                                                 .Tiles = Cardinals,
@@ -859,6 +876,8 @@ std::vector<AllowedCall> FindCallsChow(const FHand& Hand, const FTile& TileToCal
 
 std::vector<AllowedCall> FindCalls(const FHand& Hand, const FTile& Tile, ExposureType Type,
                                    const std::vector<FTile>& AllTiles) {
+    if (Hand.PureHand.size() > MaskBits)
+        return {};
     const auto FindCallsImpl = [&](const FTile& TileToCall) -> std::vector<AllowedCall> {
         switch (Type) {
         case ExposureType::Chow:

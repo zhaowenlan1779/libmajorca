@@ -61,7 +61,7 @@ struct CommonMahjongOptions {
     MultiRonOption TripleRon = MultiRonOption::NoGame;
 
     // This is important in case of a multi-ron with chonbos
-    // In a game with tama-negi, if the player nearest has a valid win, even if
+    // In a game with atama-negi, if the player nearest has a valid win, even if
     // the player next in order has made a chonbo, it is ignored because there is
     // no need to reach their hand
     // Set high enough to distinguish all enabled abortive draw outcomes.
@@ -74,6 +74,7 @@ struct CommonMahjongOptions {
     WinOrdering WinOrdering = WinOrdering::NextSeatFirst;
 
     bool bAutoDetermineTenPai = true;
+    bool bRevealNoTenAtWallGame = false;
     bool bRiichiForceTenPai = true;
     bool bChonboIfRiichiDeclaresNoTen = true;
     bool bDisqualifiedForceNoTen = true;
@@ -88,10 +89,18 @@ struct CommonMahjongOptions {
     };
     std::vector<OyaRepeatOption> OyaRepeat = {OyaRepeatOption::TenPai, OyaRepeatOption::TenPai,
                                               OyaRepeatOption::TenPai, OyaRepeatOption::TenPai};
-    bool bOyaRepeatsOnSpecialNoGame = true;
-    bool bOyaRepeatsOnSelfChonbo = false;
-    bool bOyaRepeatsOnOtherChonbo = true;
+    enum class DealContinuation {
+        AdvanceReset,
+        AdvanceIncrement,
+        RepeatIncrement,
+        RepeatUnchanged,
+    };
+    // A Chonbo by the dealer takes precedence if several players are penalized.
+    DealContinuation AfterNoGame = DealContinuation::RepeatIncrement;
+    DealContinuation AfterOtherChonbo = DealContinuation::RepeatUnchanged;
+    DealContinuation AfterOyaChonbo = DealContinuation::RepeatUnchanged;
     bool bIsOyaRepeatOptional = false;
+    bool bIncrementRepeatOnDecline = false;
 
     enum class OyaOption {
         Never,
@@ -139,15 +148,18 @@ protected:
     virtual bool IsAllLast() const;
     virtual bool IsPlayerTop(int32 Player, const std::vector<int32>& PendingScores) const;
 
-    enum class OyaRepeat {
-        Always,
-        Never,
-        Never_IncrementRepeat,
-        Optional,
-    };
-    virtual OyaRepeat CheckOyaRepeat(const FTranscriptEvent& Event) const;
+    using Deal = CommonMahjongOptions::DealContinuation;
+    struct OyaDecision {
+        Deal Action;
+        bool Optional = false;
 
-    virtual void ProcessGameEnd(OyaRepeat Repeat);
+        bool Repeats() const {
+            return Action == Deal::RepeatIncrement || Action == Deal::RepeatUnchanged;
+        }
+    };
+    virtual OyaDecision CheckOyaRepeat(const FTranscriptEvent& Event) const;
+
+    virtual void ProcessGameEnd(OyaDecision Decision);
     virtual void RotatePlayerSeats(std::vector<int32>& Seats) const;
     virtual void CreateGame(FGameInfo InitGameInfo) = 0;
 
@@ -163,7 +175,7 @@ protected:
     std::mt19937 Gen;
 
     bool bWaitingForGameEndOk = false;
-    OyaRepeat RepeatType{};
+    OyaDecision PendingDecision{};
     std::unordered_set<int32> GameEndOkPlayers;
 
     friend class CommonMahjong;
