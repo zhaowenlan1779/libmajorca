@@ -1,0 +1,15 @@
+find_package(Threads REQUIRED)
+add_library(majorca_net STATIC Protocol.cpp Connection.cpp RemoteClient.cpp)
+target_link_libraries(majorca_net PUBLIC majorca Boost::json Threads::Threads)
+if(WIN32)
+    target_compile_definitions(majorca_net PRIVATE _WIN32_WINNT=0x0A00)
+    target_link_libraries(majorca_net PRIVATE ws2_32 mswsock bcrypt)
+endif()
+
+if(MINGW)
+    target_compile_options(majorca_net PRIVATE -Wa,-mbig-obj)
+endif()
+
+add_executable(network_tests ../Tests/Network_tests.cpp)
+target_link_libraries(network_tests PRIVATE majorca_net Catch2::Catch2WithMain)
+add_test(NAME network_tests COMMAND network_tests)

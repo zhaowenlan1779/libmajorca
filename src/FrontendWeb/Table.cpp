@@ -1,0 +1,238 @@
+#include "FrontendWeb/Table.h"
+
+#include <boost/uuid/random_generator.hpp>
+#include <boost/uuid/uuid_io.hpp>
+#include "AI/RiichiAI.h"
+#include "FrontendWeb/Choices.h"
+#include "Network/Protocol.h"
+#include "FrontendWeb/WebView.h"
+
+namespace MajorcaWeb {
+namespace json = boost::json;
+using MajorcaNet::Encode;
+using MajorcaNet::Version;
+
+struct Table::Seat final : MahjongFrontend {
+    Peer Id = 0;
+    std::string Token;
+    bool Native = false;
+    bool Dirty = false;
+    std::int64_t Turn = 0;
+    std::vector<Choice> Actions;
+    json::array Events;
+    Command Pending = Command::None;
+
+    void ProcessEvent(const FTranscriptEvent& E) override {
+        if (Id)
+            Events.emplace_back(Encode(E));
+        Dirty = true;
+    }
+    void ProcessCommand(Command Next) override {
+        Pending = Next;
+        Dirty = true;
+        ++Turn;
+    }
+};
+
+struct Table::Router final : MahjongServer {
+    explicit Router(Table& Owner) : Owner(Owner) {}
+    void SendEvent(int32 Player, const FTranscriptEvent& E) override {
+        // The backend has already filtered this event for exactly one seat.
+        Owner.Clients[Player].Player->ProcessEvent(E);
+    }
+    Table& Owner;
+};
+
+Table::Table(Sender Output, int32 NumHumans, const RiichiMahjongOptions& Options,
+             std::chrono::milliseconds Delay)
+    : Send(std::move(Output)), Humans(NumHumans), Rules(Options), BotDelay(Delay) {
+    if (Humans < 1 || Humans > 4 || Options.CommonOptions.NumPlayers != 4)
+        throw std::invalid_argument("Expected one to four human players");
+    Server.Server = std::make_unique<Router>(*this);
+    Server.Backend = std::make_unique<RiichiMahjongMatch>(Rules, Server);
+    namespace P = RiichiAI::Profiles;
+    constexpr std::array Profiles{P::Aggressive, P::Balanced, P::Defensive};
+    for (int32 I = 0; I < 4; ++I) {
+        auto& Client = Clients[I];
+        Client.SelfPlayerIdx = I;
+        Client.Player = std::make_unique<RiichiMahjongPlayer>(Rules, Client);
+        if (I < Humans)
+            Client.Frontend = std::make_unique<Seat>();
+        else
+            Client.Frontend = std::make_unique<RiichiAI::Frontend>(
+                static_cast<CommonMahjongPlayer&>(*Client.Player), I, Rules,
+                RiichiAI::Style::Balanced, Profiles[I - Humans]);
+    }
+}
+
+Table::Seat& Table::Human(int32 Player) {
+    return static_cast<Seat&>(*Clients[Player].Frontend);
+}
+
+int32 Table::Find(Peer Id) {
+    for (int32 I = 0; I < Humans; ++I)
+        if (Human(I).Id == Id)
+            return I;
+    return -1;
+}
+
+void Table::Error(Peer Id, std::string_view Reason, std::string_view Code) {
+    Send(Id, json::serialize(json::object{{"type", "error"}, {"code", Code}, {"message", Reason}}));
+}
+
+void Table::Message(Peer Id, std::string_view Text) {
+    boost::system::error_code Ec;
+    const auto Packet = json::parse(Text, Ec);
+    if (Ec || !Packet.is_object())
+        return Error(Id, "Invalid JSON message");
+    const auto& Msg = Packet.as_object();
+    const auto* Type = Msg.if_contains("type");
+    const auto Player = Find(Id);
+    if (Type && *Type == "join" && Player == -1) {
+        const auto* V = Msg.if_contains("version");
+        const auto* Token = Msg.if_contains("token");
+        const auto* Native = Msg.if_contains("native");
+        if (!V || !V->is_int64() || V->as_int64() != Version)
+            return Error(Id, "Unsupported protocol version");
+        if (!Token || !Token->is_string() || (Native && !Native->is_bool()))
+            return Error(Id, "Invalid join");
+        return Join(Id, Token->as_string(), Native && Native->as_bool());
+    }
+    if (Type && *Type == "act" && Player >= 0 && Started) {
+        const auto* Turn = Msg.if_contains("turn");
+        const auto* Index = Msg.if_contains("index");
+        if (Turn && Turn->is_int64() && Index && Index->is_int64())
+            return Act(Player, Turn->as_int64(), Index->as_int64());
+    }
+    Error(Id, "Unexpected message");
+}
+
+void Table::Join(Peer Id, std::string_view Token, bool Native) {
+    for (int32 I = 0; I < Humans; ++I) {
+        auto& S = Human(I);
+        if (S.Token != Token)
+            continue;
+        if (S.Id)
+            return Error(Id, "Seat already connected", "connected");
+        if (Started && Native)
+            return Error(Id, "A native player requires the opening deal");
+        if (Token.empty())
+            S.Token = boost::uuids::to_string(boost::uuids::random_generator()());
+        S.Id = Id;
+        S.Native = Native;
+        const auto& C = Rules.CommonOptions;
+        Send(Id, json::serialize(json::object{{"type", "welcome"},
+                                              {"version", Version},
+                                              {"player", I},
+                                              {"token", S.Token},
+                                              {"manualTenpai", !C.bAutoDetermineTenPai},
+                                              {"revealNoten", C.bRevealNoTenAtWallGame},
+                                              {"optionalOya", C.bIsOyaRepeatOptional}}));
+        if (!Started)
+            return Lobby();
+        S.Dirty = true;
+        return Flush();
+    }
+    if (Token.empty())
+        return Error(Id, "Table is full", "full");
+    Error(Id, "Invalid token", "token");
+}
+
+void Table::Disconnected(Peer Id) {
+    const int32 Player = Find(Id);
+    if (Player < 0)
+        return;
+    auto& S = Human(Player);
+    S.Id = 0;
+    if (!Started) {
+        S.Token.clear();
+        Lobby();
+    }
+}
+
+void Table::Lobby() {
+    int32 Count = 0;
+    for (int32 I = 0; I < Humans; ++I)
+        Count += Human(I).Id != 0;
+    if (Count == Humans) {
+        Started = true;
+        Server.Backend->StartMatch();
+        return Flush();
+    }
+    for (int32 I = 0; I < Humans; ++I)
+        if (auto Id = Human(I).Id)
+            Send(Id, json::serialize(
+                         json::object{{"type", "lobby"}, {"joined", Count}, {"needed", Humans}}));
+}
+
+void Table::Act(int32 Player, std::int64_t Turn, std::int64_t Index) {
+    auto& S = Human(Player);
+    if (Turn != S.Turn)
+        return Error(S.Id, "This turn has ended", "stale");
+    if (Index < 0 || static_cast<std::size_t>(Index) >= S.Actions.size())
+        return Error(S.Id, "Invalid choice");
+    // Consume the prompt before submitting. The backend can synchronously
+    // issue a fresh prompt, or silently wait for the other players' responses.
+    const auto Previous = S.Pending;
+    S.ProcessCommand(MahjongFrontend::Command::None);
+    if (!Server.Backend->ProcessInput(Player, S.Actions[Index].Event)) {
+        S.ProcessCommand(Previous);
+        Error(S.Id, "Action rejected");
+    }
+    Flush();
+}
+
+void Table::Flush() {
+    for (int32 I = 0; I < Humans; ++I) {
+        auto& S = Human(I);
+        if (!S.Id || !S.Dirty)
+            continue;
+        S.Dirty = false;
+        // A silent pass or acknowledgement doesn't restart the visible delay.
+        if (!S.Events.empty())
+            Deadline = Clock::now() + BotDelay;
+        const auto& View = static_cast<CommonMahjongPlayer&>(*Clients[I].Player);
+        S.Actions = Choices(View, I, S.Pending);
+        json::array Actions;
+        for (const auto& A : S.Actions) {
+            if (S.Native) {
+                Actions.emplace_back(Encode(A.Event));
+                continue;
+            }
+            json::object Item{{"label", A.Label}, {"kind", A.Kind()}};
+            json::array Tiles;
+            for (const auto& Tile : A.Event.Tiles)
+                Tiles.emplace_back(TileName(Tile));
+            Item["tiles"] = std::move(Tiles);
+            if (A.Discard >= 0)
+                Item["discard"] = A.Discard;
+            Actions.emplace_back(std::move(Item));
+        }
+        json::object State{{"type", "state"},
+                           {"turn", S.Turn},
+                           {"actions", std::move(Actions)},
+                           {"events", std::exchange(S.Events, {})}};
+        if (!S.Native)
+            State["view"] = WebView(View, I, Humans, Rules.WinOptions);
+        Send(S.Id, json::serialize(State));
+    }
+}
+
+void Table::Tick() {
+    if (!Started)
+        return;
+    for (int32 I = Humans; I < 4; ++I) {
+        auto& Bot = static_cast<RiichiAI::Frontend&>(*Clients[I].Frontend);
+        auto Input = Bot.TakePass();
+        if (!Input && (Clock::now() >= Deadline ||
+                       Bot.Pending() == MahjongFrontend::Command::ReadyForGameEnd))
+            Input = Bot.TakeAction();
+        if (Input) {
+            if (!Server.Backend->ProcessInput(I, *Input))
+                throw std::logic_error("Bot submitted an illegal action");
+            Flush();
+            return;
+        }
+    }
+}
+} // namespace MajorcaWeb

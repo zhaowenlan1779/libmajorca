@@ -355,8 +355,7 @@ WinningCombination RiichiWinMatcher::ScorePatterns(int32 Player,
         const bool bRiichi = GameInfo().PlayerStates[Player].bRiichi;
         const auto Doras =
             GetDoras(GameInfo().DoraIndicators, RiichiOptions.bAllowWildDora, Combinations);
-        const bool bHasUraDora = (RiichiOptions.bUraDoraForNonRiichi && !bRiichi) ||
-                                 (RiichiOptions.bUraDoraForRiichi && bRiichi);
+        const bool bHasUraDora = RiichiOptions.HasUraDora(bRiichi);
         const auto UraDoras = bHasUraDora ? GetDoras(GameInfo().UraDoraIndicators,
                                                      RiichiOptions.bAllowWildUraDora, Combinations)
                                           : std::vector<FTile>{};

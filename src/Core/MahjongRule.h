@@ -51,6 +51,7 @@ enum class TileType : uint8 {
     WildAssignedTransparent,
     WildAssignedAkaTransparent,
     Virtual,
+    Count,
 };
 
 constexpr bool IsTransparent(TileType Type) {
@@ -335,6 +336,7 @@ enum class TranscriptEventType : uint8 {
     RevealUraDora,
     RevealWinSnapshot,
     MatchEnd,
+    Count,
 };
 
 struct FTranscriptEvent {

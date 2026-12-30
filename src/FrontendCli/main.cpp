@@ -8,6 +8,10 @@
 #include "Core/Rules/RiichiMahjong.h"
 #include "FrontendCli/Curses.h"
 #include "FrontendCli/MahjongWidgets.h"
+#ifdef MAJORCA_NETWORK
+#include <charconv>
+#include "Network/RemoteClient.h"
+#endif
 
 #include <array>
 #include <chrono>
@@ -49,7 +53,57 @@ using namespace std::chrono_literals;
 //     return 0;
 // }
 
+#ifdef MAJORCA_NETWORK
+static int PlayOnline(const char* Host, std::string_view Service) try {
+    unsigned short Port = 0;
+    const auto End = Service.data() + Service.size();
+    const auto Parsed = std::from_chars(Service.data(), End, Port);
+    if (Parsed.ec != std::errc{} || Parsed.ptr != End || !Port)
+        throw std::invalid_argument("Invalid port");
+    spdlog::set_level(spdlog::level::off);
+    MahjongClientSystem System;
+    System.Client = std::make_unique<MajorcaNet::RemoteClient>(System, Host, Port);
+    auto& Network = static_cast<MajorcaNet::RemoteClient&>(*System.Client);
+    Network.Join();
+    auto& Player = static_cast<CommonMahjongPlayer&>(*System.Player);
+    try {
+        CursesApplication App;
+        System.Frontend = std::make_unique<GameScreen>(App, System, Player, Player.GetWinMatcher(), 4);
+        SCOPE_EXIT({ System.Frontend.reset(); });
+        printw("Connected. Waiting for players...");
+        refresh();
+        while (Player.GameInfo.PlayerStates.empty()) {
+            Network.Poll();
+            std::this_thread::sleep_for(25ms);
+        }
+        erase();
+        while (!Player.HasMatchEnded()) {
+            App.Refresh();
+            App.ProcessEvents();
+            std::this_thread::sleep_for(25ms);
+            Network.Poll();
+        }
+    } catch (const std::exception&) {
+        if (!Player.GameInfo.PlayerStates.empty()) {
+            const std::string Address = std::string_view(Host).find(':') == std::string_view::npos
+                                            ? Host : "[" + std::string(Host) + "]";
+            std::cerr << "If the table is still running, resume in a browser with this private link.\n"
+                      << "http://" << Address << ":" << Port << "/#seat=" << Network.SeatToken() << '\n';
+        }
+        throw;
+    }
+    return 0;
+} catch (const std::exception& E) {
+    std::cerr << "Unable to play online: " << E.what() << '\n';
+    return 1;
+}
+#endif
+
 int main(int argc, char** argv) {
+#ifdef MAJORCA_NETWORK
+    if (argc == 4 && std::string_view(argv[1]) == "--connect")
+        return PlayOnline(argv[2], argv[3]);
+#endif
     namespace Profiles = RiichiAI::Profiles;
     std::array Bots{Profiles::Aggressive, Profiles::Balanced, Profiles::Defensive};
     bool ManualTenPai = false, RevealNoTen = false, OptionalOya = false;
@@ -71,6 +125,9 @@ int main(int argc, char** argv) {
                 Bot = *Profile;
             }
         } else {
+#ifdef MAJORCA_NETWORK
+            std::cout << "frontend --connect HOST PORT\n";
+#endif
             std::cout << "frontend [--bots PLAYER0 PLAYER1 PLAYER3] [--manual-tenpai] "
                          "[--reveal-no-ten] [--optional-oya]\n"
                          "Profiles: aggressive, balanced, defensive\n";
@@ -87,15 +144,10 @@ int main(int argc, char** argv) {
 
     MahjongServerSystem ServerSystem{};
     ServerSystem.Server = std::make_unique<DummyServer>(ServerSystem);
-    const RiichiMahjongOptions Options{
-        .CommonOptions = {
-            .AllTiles = ParseTilesSpec("123456789m123456789s123456789p1234567z"),
-            .WallTiles = ParseTilesSpec(
-                "111122223333444455506666777788889999m111122223333444455506666777788889999s11112222"
-                "3333444455506666777788889999p1111222233334444555566667777z"),
-            .bAutoDetermineTenPai = !ManualTenPai,
-            .bRevealNoTenAtWallGame = RevealNoTen,
-            .bIsOyaRepeatOptional = OptionalOya}};
+    auto Options = StandardRiichiOptions();
+    Options.CommonOptions.bAutoDetermineTenPai = !ManualTenPai;
+    Options.CommonOptions.bRevealNoTenAtWallGame = RevealNoTen;
+    Options.CommonOptions.bIsOyaRepeatOptional = OptionalOya;
     ServerSystem.Backend = std::make_unique<RiichiMahjongMatch>(Options, ServerSystem);
 
     MahjongClientSystem ClientSystem{};

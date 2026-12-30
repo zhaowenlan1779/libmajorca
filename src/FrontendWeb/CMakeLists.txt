@@ -1,0 +1,20 @@
+add_library(majorca_web STATIC Listener.cpp Table.cpp Choices.cpp WebView.cpp)
+target_link_libraries(majorca_web PUBLIC majorca_net majorca_ai)
+if(WIN32)
+    target_compile_definitions(majorca_web PRIVATE _WIN32_WINNT=0x0A00)
+endif()
+if(MINGW)
+    target_compile_options(majorca_web PRIVATE -Wa,-mbig-obj)
+endif()
+
+add_executable(majorca-server main.cpp)
+target_link_libraries(majorca-server PRIVATE majorca_web spdlog::spdlog)
+set_target_properties(majorca-server PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<0:>")
+add_custom_target(majorca-web-assets
+    COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/web")
+add_dependencies(majorca-server majorca-web-assets)
+
+add_executable(web_tests ../Tests/FrontendWeb_tests.cpp ../Tests/WebView_tests.cpp)
+target_link_libraries(web_tests PRIVATE majorca_web Catch2::Catch2WithMain)
+add_test(NAME web_tests COMMAND web_tests)
+set_tests_properties(web_tests PROPERTIES TIMEOUT 60)

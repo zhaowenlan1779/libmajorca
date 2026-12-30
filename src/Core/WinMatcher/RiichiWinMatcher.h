@@ -112,6 +112,10 @@ struct RiichiWinOptions {
 
     bool bUraDoraForRiichi = true;
     bool bUraDoraForNonRiichi = false;
+    bool HasUraDora(bool Riichi) const {
+        return Riichi ? bUraDoraForRiichi : bUraDoraForNonRiichi;
+    }
+
     int32 TotalNumAkas = 3;
     int32 AllAkaBonus = 0;
     bool bAllowWildDora = true;

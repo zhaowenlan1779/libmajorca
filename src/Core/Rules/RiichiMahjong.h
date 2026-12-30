@@ -50,6 +50,9 @@ struct RiichiMahjongOptions {
     NoGameOptions NoGame;
 };
 
+// Standard four-player wall, including one red five in each numbered suit.
+RiichiMahjongOptions StandardRiichiOptions();
+
 class RiichiDiscardRules {
 public:
     explicit RiichiDiscardRules(const RiichiMahjongOptions& Options);

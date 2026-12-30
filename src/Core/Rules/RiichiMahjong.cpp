@@ -286,3 +286,11 @@ RiichiMahjongMatch::~RiichiMahjongMatch() = default;
 void RiichiMahjongMatch::CreateGame(FGameInfo InitGameInfo) {
     Game = std::make_unique<RiichiMahjong>(Options, *this, std::move(InitGameInfo));
 }
+
+RiichiMahjongOptions StandardRiichiOptions() {
+    return {.CommonOptions = {
+                .AllTiles = ParseTilesSpec("123456789m123456789s123456789p1234567z"),
+                .WallTiles = ParseTilesSpec(
+                    "111122223333444455506666777788889999m111122223333444455506666777788889999s"
+                    "111122223333444455506666777788889999p1111222233334444555566667777z")}};
+}

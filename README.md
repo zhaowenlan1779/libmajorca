@@ -2,5 +2,25 @@
 
 The (hopefully) best Mahjong library.
 
+## Play in a browser
+
+Build with C++20, CMake and Boost 1.81 or later, including the Boost.JSON library.
+From a checkout with submodules initialized, run
+
+```sh
+cmake -S . -B build
+cmake --build build --target majorca-server
+./build/bin/majorca-server
+```
+
+Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/) to play against three bots.
+Select a tile to discard it. Calls and other decisions appear below the table.
+On Windows the executable is `build\bin\majorca-server.exe`.
+
+For LAN play, terminal clients, configuration and the event protocol, see
+[Hosting a table](src/FrontendWeb/README.md). The server defaults to loopback.
+
+## Other documentation
+
 See [Riichi bots and the match runner](src/AI/README.md) for play styles, benchmarks and discard traces.
 See the [four-player Riichi review](RIICHI_REVIEW.md) for rule defaults, regression cases and remaining limitations.

@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#093f39">
+    <title>Majorca · Riichi Mahjong</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 56'%3E%3Crect width='56' height='56' rx='12' fill='%23093f39'/%3E%3Cg fill='%23f5d38c'%3E%3Cpath d='M22 8Q28 7 34 8L28 42ZM9 14L19 9L28 42ZM47 14L37 9L28 42ZM3 26L8 17L28 42ZM53 26L48 17L28 42Z'/%3E%3Ccircle cx='28' cy='47' r='3'/%3E%3C/g%3E%3C/svg%3E">
+    <link rel="stylesheet" href="style.css">
+    <script type="module" src="app.js"></script>
+</head>
+<body>
+    <header>
+        <div class="identity">
+            <svg viewBox="0 0 56 48" aria-hidden="true">
+                <g fill="currentColor">
+                    <path d="M22 2Q28 1 34 2L28 39Z"/>
+                    <path id="fold" d="M22 2Q28 1 34 2L28 39Z" transform="rotate(20 28 39)"/>
+                    <use href="#fold" transform="rotate(20 28 39)"/>
+                    <use href="#fold" transform="rotate(-40 28 39)"/>
+                    <use href="#fold" transform="rotate(-60 28 39)"/>
+                    <circle cx="28" cy="43" r="2.5"/>
+                </g>
+            </svg>
+            <div>Majorca<small>Riichi Mahjong</small></div>
+        </div>
+        <nav aria-label="Table controls">
+            <button id="tiles" aria-label="Tile set" title="Tile set">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <rect x="3" y="5" width="13" height="16" rx="2"/>
+                    <path d="M8 2h11a2 2 0 0 1 2 2v13"/>
+                    <circle cx="9.5" cy="13" r="3.2"/>
+                </svg>
+                <span>Tiles</span>
+            </button>
+            <button id="history" aria-label="Table history" title="Table history">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M3 11a9 9 0 1 1 2.5 7.25M3 5v6h6M12 7v5l3.5 2"/>
+                </svg>
+                <span>History</span>
+            </button>
+            <button id="help" aria-label="How to play" title="How to play">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9"/>
+                    <path d="M9 9a3 3 0 1 1 4.4 2.65Q12 12.5 12 14M12 17v.1"/>
+                </svg>
+            </button>
+        </nav>
+    </header>
+
+    <main id="table" hidden>
+        <aside id="indicators">
+            <h2>Dora indicators</h2>
+            <div id="dora" class="row indicators"></div>
+            <div id="ura" class="row indicators" aria-label="Ura dora indicators"></div>
+        </aside>
+        <div id="compass" aria-hidden="true"></div>
+        <section id="hub" aria-label="Round information">
+            <h1 id="round"></h1>
+            <div id="wall"><strong id="remaining"></strong> left</div>
+            <div class="counters">
+                <span title="Honba" aria-label="Honba"><i class="stick honba"></i><b id="honba"></b></span>
+                <span title="Riichi sticks" aria-label="Riichi sticks"><i class="stick"></i><b id="sticks"></b></span>
+            </div>
+        </section>
+        <div id="players"></div>
+    </main>
+
+    <footer hidden>
+        <div id="playOptions" class="row" role="group" aria-label="Automatic play">
+            <label title="Automatically declare Ron or Tsumo"><input type="checkbox" id="autoWin">Auto win</label>
+            <label title="Skip Chow, Pung and open kong"><input type="checkbox" id="noExposure">No exposure</label>
+        </div>
+        <div id="status" role="alert" hidden></div>
+        <div id="actions"></div>
+    </footer>
+    <section id="connection" class="panel" role="status">
+        <h1>Connecting to table…</h1>
+        <p></p>
+        <button class="primary" id="retry" hidden>Reconnect</button>
+    </section>
+    <section id="result" class="panel" aria-label="Round result" hidden>
+        <h1></h1>
+        <div id="details"></div>
+        <div id="changes"></div>
+        <div id="resultControls">
+            <button id="review">View table</button>
+            <div id="resultChoices"></div>
+        </div>
+    </section>
+    <dialog id="popup" class="panel">
+        <form method="dialog"><button aria-label="Close" autofocus>×</button></form>
+        <section id="tilesPanel" hidden>
+            <h1>Tile set</h1>
+            <div id="tileSets"></div>
+            <p>Classic and Black artwork by <a href="https://github.com/FluffyStuff/riichi-mahjong-tiles" target="_blank" rel="noopener noreferrer">FluffyStuff</a> · CC0</p>
+        </section>
+        <section id="historyPanel" hidden>
+            <h1>Table history</h1>
+            <ol id="log"></ol>
+        </section>
+        <section id="helpPanel" hidden>
+            <h1>How to play</h1>
+            <p>Your hand is at the bottom. On your turn, select a tile to discard it. The last tile, set apart, is your draw.</p>
+            <p>A common winning hand has four sets and a pair. A set can be three consecutive numbers in one suit, three identical tiles, or four identical tiles declared as a kong.</p>
+            <p>You need at least one scoring pattern (yaku) to win. Declaring riichi with a closed, ready hand is one way to get one. Calling another player's discard can limit your available patterns.</p>
+            <p>Choose your riichi declaration discard yourself. After riichi, draws are discarded automatically unless you have a choice, such as Tsumo or a concealed kong.</p>
+            <h2>Automatic play</h2>
+            <p>Both options reset at the start of each deal.</p>
+            <p><b>Auto win</b> declares Ron or Tsumo when available.</p>
+            <p><b>No exposure</b> skips Chow, Pung and open kong. You can still declare a concealed or added kong, riichi, Ron or Tsumo.</p>
+            <h2>Bonus tiles</h2>
+            <p>The next tile after each dora indicator gives a bonus. Numbers wrap from 9 to 1. Winds cycle East, South, West, North. Dragons cycle White, Green, Red. Red fives also give a bonus. Bonuses alone cannot win a hand.</p>
+            <h2>Table markings</h2>
+            <p>A gold edge marks the active seat. A red dot on a stick marks riichi. Turned discards mark riichi declarations and faded discards have been claimed.</p>
+            <p>In the center, the number of tiles left appears above the honba counter <i class="stick honba"></i> and the number of riichi sticks <i class="stick"></i>.</p>
+        </section>
+    </dialog>
+</body>
+</html>
