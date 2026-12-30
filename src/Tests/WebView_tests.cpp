@@ -1,8 +1,107 @@
 #include <boost/json.hpp>
+#include "Core/Rules/SichuanMahjong.h"
 #include "FrontendWeb/WebView.h"
 #include "Tests/CoreTestTable.h"
 
 namespace {
+TEST_CASE("Sichuan winners stay identifiable while play continues", "[WebView]") {
+    Table T;
+    T.PrepareTurn();
+    MahjongClientSystem Client;
+    SichuanMahjongPlayer Player({}, Client);
+    Player.GameInfo = T.Game().GameInfo;
+    auto& States = Player.GameInfo.PlayerStates;
+    States[0].Discards = {ParseTilesSpec("3s6p"), {TileOrientation::Normal, TileOrientation::Normal}};
+    Player.Transcript = {{.Type = Event::Discard, .Player = 0, .Tiles = ParseTilesSpec("6p")}};
+    auto Win = [&](int P, int Source) {
+        Player.WinSnapshot.emplace_back(Player.GameInfo, Player.Transcript.size());
+        Player.Transcript.push_back({.Type = Event::Win, .Player = P, .WinSourceIndex = Source});
+        States[P].bSkipped = true;
+    };
+    SECTION("Two Rons share a discard that is no longer the last in the river") {
+        Win(1, 0);
+        Win(2, 0);
+        States[0].Discards.Tiles.push_back(ParseTilesSpec("6p").front());
+        States[0].Discards.TileOrientations.push_back(TileOrientation::Normal);
+        const auto View = MajorcaWeb::WebView(Player, 0, 1, nullptr);
+        const auto& Players = View.at("players");
+        const auto& River = Players.at(0).at("river");
+        CHECK_FALSE(River.at(0).at("taken").as_bool());
+        CHECK(River.at(1).at("taken").as_bool());
+        CHECK_FALSE(River.at(2).at("taken").as_bool());
+        for (int P : {1, 2}) {
+            const auto& Row = Players.at(P);
+            CHECK(Row.at("winType") == "Ron");
+            CHECK(Row.at("drawn").as_bool());
+            const auto& Hand = Row.at("hand").as_array();
+            REQUIRE(Hand.size() == 14);
+            CHECK(Hand.back() == "6p");
+            for (int I = 0; I < 13; ++I)
+                CHECK(Hand[I] == "?");
+        }
+    }
+    SECTION("Tsumo marks the existing draw without revealing its face") {
+        States[1].Hand.PureHand.push_back(ParseTilesSpec("4p").front());
+        Player.Transcript.push_back({.Type = Event::Pick, .Player = 1, .Tiles = ParseTilesSpec("4p")});
+        Win(1, 1);
+        const auto View = MajorcaWeb::WebView(Player, 0, 1, nullptr);
+        const auto& Winner = View.at("players").at(1);
+        CHECK(Winner.at("winType") == "Tsumo");
+        CHECK(Winner.at("drawn").as_bool());
+        REQUIRE(Winner.at("hand").as_array().size() == 14);
+        CHECK(Winner.at("hand").as_array().back() == "?");
+    }
+    SECTION("Robbing a kong leaves earlier discards untouched") {
+        Player.Transcript.push_back({.Type = Event::CallFirstPhase, .Player = 0,
+                                     .Tiles = ParseTilesSpec("4m"),
+                                     .Data = {static_cast<int32>(CallType::SemiOpenKong), 0}});
+        Win(1, 1);
+        const auto View = MajorcaWeb::WebView(Player, 0, 1, nullptr);
+        const auto& Players = View.at("players");
+        CHECK_FALSE(Players.at(0).at("river").at(1).at("taken").as_bool());
+        CHECK(Players.at(1).at("hand").as_array().back() == "4m");
+    }
+}
+
+TEST_CASE("Web call notices track proposals, delayed calls and repeated declarations", "[WebView]") {
+    Table T;
+    T.PrepareTurn();
+    MahjongClientSystem Client;
+    RiichiMahjongPlayer Player(T.Match.Rules, Client);
+    Player.GameInfo = T.Game().GameInfo;
+    auto& Log = Player.FullTranscript;
+    const auto Add = [&](Event Stage, int P, CallType Type) {
+        Log.push_back({.Type = Stage, .Player = P, .Data = {static_cast<int32>(Type)}});
+    };
+    Add(Event::CallFirstPhase, 0, CallType::Riichi);
+    Log.push_back({.Type = Event::Discard, .Player = 0, .Tiles = ParseTilesSpec("5p")});
+    Add(Event::Call, 0, CallType::Riichi);
+    Add(Event::CallAnnouncement, 1, CallType::Chow);
+    Add(Event::CallAnnouncement, 2, CallType::Pung);
+    Log.back().Tiles = ParseTilesSpec("55p");
+    const auto Pending = MajorcaWeb::WebView(Player, 0, 1, T.Match.Rules.WinOptions);
+    const auto& Calls = Pending.at("calls").as_array();
+    REQUIRE(Calls.size() == 3);
+    CHECK(Calls[0].at("label") == "Riichi");
+    CHECK(Calls[1].at("label") == "Chow");
+    CHECK(Calls[1].at("proposed").as_bool());
+    CHECK_FALSE(Calls[1].as_object().contains("tiles"));
+    CHECK(Calls[2].at("tiles").at(0) == "5p");
+    Add(Event::Call, 2, CallType::Pung);
+    Log.push_back({.Type = Event::Discard, .Player = 2, .Tiles = ParseTilesSpec("4m")});
+    Add(Event::Call, 1, CallType::Chow);
+    Add(Event::CallFirstPhase, 1, CallType::ConcealedKong);
+    Add(Event::Call, 1, CallType::ConcealedKong);
+    const auto Result = MajorcaWeb::WebView(Player, 0, 1, T.Match.Rules.WinOptions);
+    const auto& Resolved = Result.at("calls").as_array();
+    REQUIRE(Resolved.size() == 5);
+    CHECK(Resolved[1].at("proposed").as_bool());
+    CHECK_FALSE(Resolved[2].at("proposed").as_bool());
+    CHECK(Resolved[3].at("label") == "Chow");
+    CHECK(Resolved[4].at("label") == "Concealed kong");
+    CHECK(Resolved[4].at("short") == "Kong");
+}
+
 TEST_CASE("Web view preserves the called and added tiles of an upgraded pung", "[WebView]") {
     Table T;
     T.PrepareTurn();
@@ -49,9 +148,15 @@ TEST_CASE("The web result separates each Ron and its eligible indicators", "[Web
     Player.GameInfo = G.GameInfo;
     Player.Transcript = G.Transcript;
     Player.WinSnapshot = G.WinSnapshot;
+    Player.FullTranscript = G.FullTranscript;
     const auto View = MajorcaWeb::WebView(Player, 0, 1, T.Match.Rules.WinOptions);
     const auto& Wins = View.at("result").at("wins").as_array();
     REQUIRE(Wins.size() == 2);
+    const auto& Calls = View.at("calls").as_array();
+    REQUIRE(Calls.size() == 2);
+    CHECK(Calls[0].at("label") == "Ron");
+    CHECK(Calls[1].at("label") == "Ron");
+    CHECK(Calls[0].at("player") != Calls[1].at("player"));
     for (const auto& Win : Wins) {
         const auto Id = Win.at("player").as_int64();
         CHECK(Win.at("from") == 0);
@@ -91,6 +196,7 @@ TEST_CASE("Web Tsumo keeps one winning tile and uses yakuman units", "[WebView]"
     CHECK(Hand.back() == "4z");
     const auto& Win = View.at("result").at("wins").at(0);
     CHECK(Win.at("from") == -1);
+    CHECK(View.at("calls").at(0).at("label") == "Tsumo");
     CHECK(Win.at("unit") == "Yakuman");
     CHECK(Win.at("total") == 1);
     CHECK(Win.at("yaku").at(0).at("value") == 1);

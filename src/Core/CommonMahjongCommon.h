@@ -6,6 +6,7 @@
 #include <memory>
 #include <variant>
 #include <vector>
+#include "Core/Charleston/Charleston.h"
 #include "Core/Common.h"
 #include "Core/CommonMahjongMatch.h"
 #include "Core/MahjongRule.h"
@@ -44,25 +45,7 @@ struct MahjongGameView {
         return Source && Source->Type == TranscriptEventType::Pick;
     }
 
-    std::vector<FTile> GetLastPickedTiles(CallType SkipCallType = CallType::None) const {
-        if (Transcript.empty()) {
-            return {};
-        }
-        int32 Index = Transcript.size() - 1;
-        while (Index > 0) {
-            if (Transcript[Index].Type == TranscriptEventType::Pick ||
-                (Transcript[Index].Type == TranscriptEventType::Call &&
-                 Transcript[Index].Data[0] != static_cast<int32>(SkipCallType))) {
-
-                break;
-            }
-            --Index;
-        }
-        if (Transcript[Index].Type != TranscriptEventType::Pick) {
-            return {};
-        }
-        return Transcript[Index].Tiles;
-    }
+    std::vector<FTile> GetLastPickedTiles(CallType SkipCallType = CallType::None) const;
 
     bool ShouldEventBeInTranscript(const FTranscriptEvent& Event) const;
     bool ShouldEventBeInFullTranscript(const FTranscriptEvent& Event) const;
@@ -83,6 +66,7 @@ struct MahjongRules {
     };
 
     // Handlers may reference both dependencies, so destroy them first.
+    std::unique_ptr<Charleston> Opening;
     std::unique_ptr<WinMatcher> Matcher;
     std::unique_ptr<NoGameRules> NoGame;
     std::vector<CallEntry> Calls;
@@ -116,6 +100,8 @@ public:
     CommonMahjongCommon(CommonMahjongCommon&&) = delete;
     CommonMahjongCommon& operator=(CommonMahjongCommon&&) = delete;
 
+    std::optional<CharlestonRoundOptions> GetExchangeOptions(int32 Player) const;
+    std::vector<FTranscriptEvent> GetCharlestonChoices(int32 Player) const;
     // Single-tile discards for this turn, including permitted moves carrying a penalty.
     std::vector<ValidDiscard> GetValidDiscards(int32 Player) const;
     const FExposure* GetDiscardExposure(int32 Player) const;
@@ -145,6 +131,7 @@ protected:
 
     // Apply only resolved events. Handlers must see the preceding transcript.
     void ApplyEvent(const FTranscriptEvent& Event, TileVisibility Visibility);
+    void BeginCharleston();
     void BeginPlay();
     bool CanOfferCall(CallType Type, const MahjongCall& Call) const;
     virtual int32 GetPickNumTiles() const {
@@ -155,6 +142,7 @@ protected:
     WallGameDeclaration GetWallGameDeclaration(int32 Player) const;
 
     enum class GameState {
+        Idle,
         InitialDeal,
         Charleston,
         Playing,
@@ -162,7 +150,7 @@ protected:
         GameEnd,
         MatchEnd,
     };
-    GameState State = GameState::Charleston;
+    GameState State = GameState::Idle;
     std::optional<FTranscriptEvent> PendingDelayedCall;
     std::optional<GameEndReason> PendingNoGame;
     CommonMahjongOptions Options;

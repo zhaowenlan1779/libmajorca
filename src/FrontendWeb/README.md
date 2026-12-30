@@ -1,6 +1,6 @@
 # Hosting a table
 
-One server hosts independent four-player Riichi matches in memory. The host
+One server hosts independent four-player Riichi and Sichuan matches in memory. The host
 runs each match, the C++ player for each seat and any bots. The browser
 renders its own table and submits choices. The default table also accepts
 the terminal client, which can still run offline.
@@ -90,9 +90,19 @@ permanently can require starting a new table.
 
 ## Presets and scoring
 
-**House** starts with the server's ordinary four-player configuration. The
-other presets target untimed four-player play. The menu exposes common
-settings in seven groups. Choosing another preset resets the edits.
+**Sichuan · Blood Battle** plays a fixed number of deals with a 108-tile
+wall. Select three tiles of one suit, confirm the exchange, then declare
+a missing suit. The buttons follow rack order (characters, dots, bamboos)
+and highlight every suit tied for the smallest count. Under **Match** you can disable either step or require players
+to discard their missing suit first. An icon by each score shows the declared
+suit. Your own tiles of that suit are dimmed. Each Ron winner displays the claimed
+tile face up, and a Tsumo winner turns the draw sideways. Winners sit out
+until the deal ends, when all winning hands are revealed together.
+See [Sichuan rules and payments](../../SICHUAN_RULES.md).
+
+**House** starts with the server's ordinary four-player Riichi configuration.
+The other Riichi presets target untimed four-player play. Choosing another
+preset resets the edits.
 
 | Preset | Points in / return | Uma | Multiple Ron | Nagashi |
 | --- | --- | --- | --- | --- |
@@ -156,15 +166,26 @@ fu rounding and adds directly to the fixed 25 fu of seven pairs. You may
 independently enable rinshan on the replacement draw, Ron on the extraction
 and chankan on that Ron.
 
+## Win payment visibility
+
+Both rulesets offer **Hide Ron and Tsumo payments until deal end** in their
+scoring settings. The default shows payments immediately. When enabled,
+everyone sees who won, and scores exclude win payments until the winning
+hands are revealed. Kong payments and riichi deposits remain visible when
+made. The setting leaves scoring and winner priority unchanged.
+
 ## Automatic play
 
-Both options below the hand reset at the start of every deal, including a
+The options below the hand reset at the start of every deal, including a
 dealer repeat. Reloading the same tab during a deal preserves your choices.
 
 - **Auto win** declares Ron or Tsumo when offered.
 - **No exposure** skips Chow, Pung and open kong. If Ron is also available,
   the browser still offers Ron and Pass unless Auto win is enabled. Concealed
   and added kongs and riichi stay available.
+- **Auto discard excluded suits** appears in Sichuan after declaring a suit.
+  It discards the leftmost legal tile of that suit in the displayed rack.
+  The separated draw comes last. A win or kong choice pauses discarding.
 
 After riichi the browser automatically discards a draw if that is the only
 available action. You still choose the declaration discard.
@@ -197,7 +218,9 @@ Incoming messages are limited to 64 KiB. Connections have timeouts and bounded
 write queues. The table processes actions serially and sends state after
 each synchronous backend operation has finished.
 
-1. Send `{"type":"menu"}` for field definitions and presets. Create a room
+1. Send `{"type":"menu"}` for field definitions and presets. The `sichuan`
+   preset supplies its own `fields` in place of the top-level Riichi fields.
+   Create a room
    with e.g. `{"type":"create","version":1,"humans":2,"preset":"soul","rules":{"nuki":["4z"],"halfHan":1}}`.
    Alternatively send `{"type":"join","version":1,"token":""}`, adding
    `room` for a named table. A fresh native client adds
@@ -209,11 +232,15 @@ each synchronous backend operation has finished.
    scores, hands, exposures, rivers, indicators and the hand result. A
    reconnect gets the current view and choices, without event replay.
    Browser actions have a label, tiles, a `kind` (`win`, `exposure`, `pass`,
-   `discard` or `manual`) and an optional `discard` index into the unsorted
-   hand. Native actions contain the exact candidate events.
+   `discard`, `exchange`, `suit` or `manual`) and an optional `discard` index into the unsorted
+   hand. A suit choice includes the numeric `suit` ID (0 for characters,
+   1 for bamboos, 2 for dots). An exchange offers one action with a tile count (`count`) and a
+   `sameSuit` flag. Native Riichi actions contain the exact candidate events.
 4. Send e.g. `{"type":"act","turn":12,"index":0}` to select the first offered
    action for prompt 12. Only use the actual turn and zero-based index in
-   the latest state. The connection identifies the player. The server
+   the latest state. For an exchange include `"indices":[1,3,6]` with distinct
+   zero-based positions in your unsorted hand. The server checks the selection
+   against the round rules. The connection identifies the player. The server
    consumes the prompt once, validates the action through the backend and
    returns `error` with a code and message for invalid requests. A `stale`
    code means a newer state already superseded the prompt. An empty action
@@ -221,6 +248,10 @@ each synchronous backend operation has finished.
 
 [Protocol.cpp](../Network/Protocol.cpp) maps the eight fields of `FTranscriptEvent` to
 `type`, `player`, `tiles`, `data`, `scores`, `drawn`, `source` and `disqualified`.
+With `deferWinScores` enabled, `Win` carries an empty `scores` array for
+every seat. The corresponding `RevealWinSnapshot` carries the payment when
+the deal ends. The C++ player restores the original win in both transcripts
+and applies each payment once.
 Each wire tile is `[suit, rank, type]`. The numeric C++ enum ordinals are part
 of version 1. Bump the version if their meanings or the event layout change.
 Rank zero hides a tile. Red fives retain their type. Only the event already

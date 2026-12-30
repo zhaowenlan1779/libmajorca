@@ -2,6 +2,7 @@ import { tile } from './tiles.js';
 
 const $ = selector => document.querySelector(selector);
 const summaries = {
+    sichuan: '108 suited tiles. Exchange three, declare a missing suit and play until three players win or the wall runs out.',
     soul: 'Four-player ranked rules. Red fives, triple Ron and double yakuman variants.',
     tenhou: 'Four-player ranked rules. Red fives, a draw on triple Ron and a larger placement bonus.',
     wrc: 'Championship rules. No red fives or abortive draws. Only the nearest Ron wins.',
@@ -90,7 +91,7 @@ export function showMenu(menu, send) {
     }
     function select(next) {
         preset = next;
-        values = {...next.values, nuki: [...next.values.nuki]};
+        values = structuredClone(next.values);
         $('#description').textContent = summaries[next.id];
         for (const item of $('#presets').children)
             item.setAttribute('aria-pressed', item.dataset.preset === next.id);
@@ -98,7 +99,7 @@ export function showMenu(menu, send) {
         const active = editor.querySelector('details[open] summary')?.textContent;
         editor.replaceChildren();
         const groups = new Map();
-        for (const field of menu.fields) {
+        for (const field of next.fields ?? menu.fields) {
             const row = control(field, values, changed);
             if (field.key === 'length') {
                 $('#quick').prepend(row);

@@ -34,7 +34,11 @@ std::optional<WinningCombination> CombinationWinMatcher::ScoreWin(
 
     WinSnapshot = InWinSnapshot;
     SCOPE_EXIT({ WinSnapshot = nullptr; });
+    return FindBestCombination(Player, SortedHand, LastTile, ExitEarly);
+}
 
+std::optional<WinningCombination> CombinationWinMatcher::FindBestCombination(
+    int32 Player, const FHand& SortedHand, const std::optional<FTile>& LastTile, bool ExitEarly) const {
     const auto& mAllTiles = AllTiles();
 
     std::optional<WinningCombination> BestWin{};

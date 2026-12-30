@@ -47,6 +47,22 @@ function sprig() {
         <path stroke="${ivory}" stroke-width="1.5" d="M-1-9V-2M-1 2V9M-4 0H4"/>`;
 }
 
+// Suit emblems stay legible at score-panel size, independent of the tile set.
+const emblems = {
+    m: '<path fill="#b12923" d="M2 4H22V7H12L11.6 10H21L20 19Q20 23 13 21L12 18Q17 20 17 17L17.5 13H11Q9 19 4 22L2 20Q8 15 8.6 7H2Z"/>',
+    p: '<g color="#175889" transform="translate(12 12)">' + pin() + '</g>',
+    s: '<g color="#07774b" transform="translate(12 12) scale(.8)">' + sprig() + '</g>'
+};
+export function suitIcon(suit) {
+    const icon = document.createElement('span');
+    icon.className = 'suit-icon';
+    icon.title = 'Missing ' + (suit === 'p' ? 'dots' : suits[suit]);
+    icon.setAttribute('role', 'img');
+    icon.setAttribute('aria-label', icon.title);
+    icon.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24">' + emblems[suit] + '</svg>';
+    return icon;
+}
+
 function bird() {
     return `<g fill="${green}">
         <path d="M11 50Q-3 32 20 17Q6 32 17 40Q10 26 37 13Q18 33 24 40Q22 26 51 20Q31 34 32 51Z"/>

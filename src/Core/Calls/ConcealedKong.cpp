@@ -52,6 +52,7 @@ bool ConcealedKong::ValidateCall(const FTranscriptEvent& Event) const {
     }
 
     if (Event.Data.size() != 3 || Event.Tiles.size() != 4 || !IsValidExposureSuit(Event.Data[1]) ||
+        Parent.GameInfo.PlayerStates[Event.Player].ExcludeSuit == Event.Data[1] ||
         !HasInHand(Event.Player, {}, Event.Tiles)) {
         return false;
     }

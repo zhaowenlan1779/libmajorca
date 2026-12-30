@@ -822,6 +822,35 @@ TEST_CASE("The discarder pays both ron winners", "[Core]") {
     CHECK(Scores[3].Score == 26000);
 }
 
+TEST_CASE("Deferred double Ron pays deposits once and reveals both payments at settlement",
+          "[Core][Score]") {
+    auto O = MakeOptions(MultiRon::AllowAll);
+    O.CommonOptions.bDeferWinScoreDisclosure = true;
+    Table T(O);
+    T.Game().GameInfo.CommonData.RiichiAmount = 1000;
+    T.DoubleRon();
+    const auto& Server = T.Game();
+    REQUIRE(Server.WinSnapshot.size() == 2);
+    CHECK(Server.GameInfo.CommonData.RiichiAmount == 0);
+    CHECK(Server.GameInfo.PlayerPersistentStates[2].Score == 27000);
+    CHECK(Server.GameInfo.PlayerPersistentStates[3].Score == 26000);
+
+    int Wins = 0, Reveals = 0;
+    for (const auto& E : static_cast<RecordingServer&>(*T.System.Server).SeatZeroEvents) {
+        if (E.Type == Event::Win) {
+            CHECK(E.ScoreChanges.empty());
+            ++Wins;
+        } else if (E.Type == Event::RevealWinSnapshot) {
+            REQUIRE(Wins == 2);
+            const auto& Win = Server.Transcript.at(Server.WinSnapshot.at(Reveals++).second);
+            REQUIRE_FALSE(Win.ScoreChanges.empty());
+            CHECK(E.Player == Win.Player);
+            CHECK(E.ScoreChanges == Win.ScoreChanges);
+        }
+    }
+    CHECK(Reveals == 2);
+}
+
 TEST_CASE("AllowOne limits settlement to one winner", "[Core]") {
     Table T(MultiRon::AllowOne);
     T.DoubleRon();
@@ -1265,11 +1294,16 @@ TEST_CASE("Manual wall declarations and optional dealer repeat", "[Core][Match]"
 
 TEST_CASE("Dealer rotation uses the completed hand", "[Core][Match]") {
     auto Options = MakeOptions(MultiRon::AllowAll);
+    using SeatChange = CommonMahjongOptions::GameSeatChange;
     int32 Expected = 1;
     SECTION("Next seat") {}
     SECTION("First winner") {
-        Options.CommonOptions.SeatChange = CommonMahjongOptions::GameSeatChange::FirstWinnerGoesFirst;
+        Options.CommonOptions.SeatChange = SeatChange::FirstWinnerGoesFirst;
         Expected = 2;
+    }
+    SECTION("Discarder when the first winners share a source") {
+        Options.CommonOptions.SeatChange = SeatChange::FirstWinnerOrDiscarderOnMultiRon;
+        Expected = 0;
     }
     Table T(Options);
     T.DoubleRon();

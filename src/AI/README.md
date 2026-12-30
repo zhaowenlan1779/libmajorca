@@ -1,5 +1,7 @@
 # Riichi bots
 
+For Sichuan Blood Battle, see the [Sichuan arena and tuning results](SichuanTuning.md).
+
 The CLI seats Aggressive, Balanced and Defensive at player indices 0, 1 and 3.
 The human plays index 2. Use `--bots` to choose all three opponents in that
 order. Profiles can repeat. For automated games, build

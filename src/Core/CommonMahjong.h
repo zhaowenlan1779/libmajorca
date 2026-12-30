@@ -9,7 +9,6 @@
 #include "Core/CommonMahjongCommon.h"
 #include "Core/MahjongRule.h"
 
-class Charleston;
 class MahjongCall;
 class WinMatcher;
 class CommonMahjongMatch;
@@ -69,7 +68,6 @@ protected:
                       const std::optional<FTranscriptEvent>& FilteredEvent = {});
 
     CommonMahjongMatch& Parent;
-    std::unique_ptr<Charleston> CharlestonManager;
 
     std::vector<FTile> WallData;
 
@@ -84,4 +82,6 @@ protected:
     int32 WallPaymentStartingPlayer = -1;
 
     friend class CommonMahjongMatch;
+    friend class CharlestonRound;
+    friend class SingleRoundCharleston;
 };

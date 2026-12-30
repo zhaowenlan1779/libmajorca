@@ -49,6 +49,8 @@ struct CommonMahjongOptions {
     enum class GameSeatChange {
         Rotation,
         FirstWinnerGoesFirst,
+        // If the first winners share a source, its player deals instead.
+        FirstWinnerOrDiscarderOnMultiRon,
     };
     GameSeatChange SeatChange = GameSeatChange::Rotation;
 
@@ -67,6 +69,8 @@ struct CommonMahjongOptions {
     // Set high enough to distinguish all enabled abortive draw outcomes.
     int32 MaxNumProcessedValidWinners = 3;
 
+    // Send win payments to all seats with the end-of-deal hand reveals.
+    bool bDeferWinScoreDisclosure = false;
     bool bRepeatGameFeeOnlyOnFirstRon = false;
     bool bFirstMeldCallWins = false;
     // A queued call can be announced before priority is resolved. Otherwise
@@ -144,6 +148,7 @@ struct CommonMahjongOptions {
 
     // Supply a seed for repeatable deals in tests and replays.
     std::optional<uint32> Seed;
+    int32 RetainTiles = 14;
 };
 
 class CommonMahjong;
@@ -206,4 +211,5 @@ protected:
     std::unordered_set<int32> GameEndOkPlayers;
 
     friend class CommonMahjong;
+    friend class CharlestonRound;
 };

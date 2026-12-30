@@ -5,7 +5,6 @@
 #include <spdlog/fmt/ranges.h>
 #include <spdlog/spdlog.h>
 #include "Core/Calls/Call.h"
-#include "Core/Charleston/NoCharleston.h"
 #include "Core/CommonMahjong.h"
 #include "Core/CommonMahjongMatch.h"
 #include "Core/SearchCombination.h"
@@ -19,7 +18,7 @@ CommonMahjong::CommonMahjong(CommonMahjongMatch& InParent, FGameInfo InitGameInf
     : CommonMahjongCommon(InOptions), Parent(InParent) {
     GameInfo = std::move(InitGameInfo);
 
-    CharlestonManager = std::make_unique<NoCharleston>(*this);
+    GameInfo.TotalRetainTiles = Options.RetainTiles;
 }
 
 CommonMahjong::~CommonMahjong() = default;
@@ -56,8 +55,9 @@ void CommonMahjong::OnGameStart() {
         NextPickPlayer = GetNextPlayer(Player);
     } while (NextPickPlayer != FirstDeal);
 
-    State = GameState::Charleston;
-    CharlestonManager->StartCharleston();
+    BeginCharleston();
+    if (!Rules.Opening || Rules.Opening->IsComplete())
+        OnCharlestonEnd();
 }
 
 void CommonMahjong::OnCharlestonEnd() {
@@ -79,7 +79,10 @@ bool CommonMahjong::ProcessInput(int32 Player, FTranscriptEvent Event) {
     Event.bDisqualifiesPlayer = false;
     Event.ScoreChanges.clear();
     if (State == GameState::Charleston) {
-        return CharlestonManager->ProcessInput(std::move(Event));
+        const bool Accepted = Rules.Opening->ProcessInput(*this, std::move(Event));
+        if (Rules.Opening->IsComplete())
+            OnCharlestonEnd();
+        return Accepted;
     }
     if (State == GameState::WallGameDeclarations) {
         if (Event.Type != TranscriptEventType::WallGameDeclaration) {
@@ -552,6 +555,8 @@ void CommonMahjong::ExecuteCall(FTranscriptEvent Event, bool bIsSecondPhase) {
         Event.Type = TranscriptEventType::CallFirstPhase;
     }
     Call->ResolveCall(Event);
+    if (Event.Type == TranscriptEventType::Call && Rules.Matcher)
+        Rules.Matcher->ScoreCall(Event);
     PublishEvent(Event, Call->FilterCall(Event));
 }
 
@@ -757,6 +762,20 @@ void CommonMahjong::RevealWinSnapshots() {
 void CommonMahjong::PublishEvent(const FTranscriptEvent& ActualEvent,
                                  const std::optional<FTranscriptEvent>& FilteredEvent) {
     ApplyEvent(ActualEvent, TileVisibility{});
+    // Settle immediately on the server, including deposits and multi-Ron
+    // priority. All clients, even the winner, see the same delayed payment.
+    if (Options.bDeferWinScoreDisclosure &&
+        (ActualEvent.Type == TranscriptEventType::Win ||
+         ActualEvent.Type == TranscriptEventType::RevealWinSnapshot)) {
+        auto Public = ActualEvent;
+        if (Public.Type == TranscriptEventType::Win)
+            Public.ScoreChanges.clear();
+        else
+            Public.ScoreChanges = Transcript[WinSnapshot[Public.Data.front()].second].ScoreChanges;
+        for (std::size_t It = 0; It < GameInfo.PlayerStates.size(); ++It)
+            Parent.System.Server->SendEvent(static_cast<int32>(It), Public);
+        return;
+    }
     for (std::size_t It = 0; It < GameInfo.PlayerStates.size(); ++It) {
         if (!FilteredEvent || static_cast<int32>(It) == ActualEvent.Player) {
             Parent.System.Server->SendEvent(static_cast<int32>(It), ActualEvent);

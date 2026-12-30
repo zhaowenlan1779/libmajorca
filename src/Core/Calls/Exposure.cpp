@@ -36,7 +36,8 @@ AllowedEvents ExposureCall::GetAllowedEvents(int32 Player, const FHand& SortedHa
         return {};
     }
     const auto Event = GetEventToCall();
-    if (!Event || Event->Player == Player) {
+    if (!Event || Event->Tiles.empty() || Event->Player == Player ||
+        Parent.GameInfo.PlayerStates[Player].ExcludeSuit == static_cast<int32>(Event->Tiles.back().Suit)) {
         return {};
     }
     auto Out = ToAllowedEvents(
@@ -50,6 +51,7 @@ AllowedEvents ExposureCall::GetAllowedEvents(int32 Player, const FHand& SortedHa
 bool ExposureCall::ValidateCall(const FTranscriptEvent& Event) const {
     const auto Source = GetEventToCall();
     if (!Source || Source->Tiles.empty() || Event.Data.size() != 3 ||
+        Parent.GameInfo.PlayerStates[Event.Player].ExcludeSuit == Event.Data[1] ||
         !IsValidExposureSuit(Event.Data[1]) || Event.Data[2] < 1 || Event.Data[2] > 9 ||
         !HasInHand(Event.Player, {Source->Tiles.back()}, Event.Tiles)) {
         return false;

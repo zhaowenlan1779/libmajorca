@@ -1,5 +1,7 @@
 add_library(majorca_ai STATIC
     Analysis.h
+    SichuanAI.h
+    SichuanAI.cpp
     Defense.cpp
     Hand.cpp
     Projection.h
@@ -22,3 +24,14 @@ add_test(NAME arena_wait_weight COMMAND majorca-arena --hand
 add_test(NAME arena_invalid_weights COMMAND majorca-arena --hand
     --players balanced:1:nan:1 balanced attack efficiency)
 set_tests_properties(arena_invalid_weights PROPERTIES WILL_FAIL TRUE)
+
+# Identical policies must tie after rotating every seat, even when labels differ.
+add_test(NAME arena_sichuan_rotation COMMAND majorca-arena --sichuan --hand --seeds 2
+    --players tuned tuned sc:0.5:1:1.5:2:1:3:1 sc:0.5:1:1.5:2:1:3:1)
+set_tests_properties(arena_sichuan_rotation PROPERTIES
+    PASS_REGULAR_EXPRESSION "tuned,16,16,2[.]500,0[.]00,25[.]00,25[.]00")
+add_test(NAME arena_sichuan_match COMMAND majorca-arena --sichuan --extra-han)
+set_tests_properties(arena_sichuan_match PROPERTIES PASS_REGULAR_EXPRESSION "tuned,16,128,")
+add_test(NAME arena_sichuan_invalid COMMAND majorca-arena --sichuan --hand
+    --players tuned tuned tuned sc:1:1:1:1:1:nan)
+set_tests_properties(arena_sichuan_invalid PROPERTIES WILL_FAIL TRUE)

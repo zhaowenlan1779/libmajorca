@@ -1,6 +1,7 @@
 #include <thread>
 #include <boost/json.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include "AI/RiichiAI.h"
 #include "FrontendWeb/Choices.h"
 #include "FrontendWeb/Lobby.h"
@@ -171,10 +172,30 @@ TEST_CASE("Native and web clients play through a hand over real WebSockets") {
 TEST_CASE("Web settings round-trip preset rules and reject invalid overrides") {
     const auto House = StandardRiichiOptions();
     const auto Menu = RuleMenu(House, 2);
-    REQUIRE(Menu.at("presets").as_array().size() == 4);
+    REQUIRE(Menu.at("presets").as_array().size() == 5);
     for (const auto& Item : Menu.at("presets").as_array()) {
         const auto Id = Item.at("id").as_string();
+        if (Id == "sichuan") {
+            const auto R = ConfigureSichuan(Item.at("values").as_object());
+            CHECK(R.Deals == 8);
+            using SeatChange = CommonMahjongOptions::GameSeatChange;
+            CHECK(R.Common().SeatChange == SeatChange::FirstWinnerOrDiscarderOnMultiRon);
+            CHECK(ConfigureSichuan({{"seatChange", 0}}).Common().SeatChange == SeatChange::Rotation);
+            CHECK(ConfigureSichuan({{"seatChange", 1}}).Common().SeatChange ==
+                  SeatChange::FirstWinnerGoesFirst);
+            CHECK(R.bExchangeThree);
+            CHECK(R.bDeclareSuit);
+            CHECK_FALSE(R.bRequireExcludedSuitFirst);
+            CHECK(ConfigureSichuan({{"missingFirst", true}}).bRequireExcludedSuitFirst);
+            CHECK_FALSE(R.bDeferWinScoreDisclosure);
+            CHECK(ConfigureSichuan({{"deferWinScores", true}}).Common().bDeferWinScoreDisclosure);
+            CHECK_FALSE(R.MinimumHan);
+            CHECK_THROWS_AS(ConfigureSichuan({{"cap", 100}}), std::invalid_argument);
+            continue;
+        }
         const auto R = ConfigureRules(House, Id, Item.at("values").as_object());
+        CHECK_FALSE(R.CommonOptions.bDeferWinScoreDisclosure);
+        CHECK(ConfigureRules(House, Id, {{"deferWinScores", true}}).CommonOptions.bDeferWinScoreDisclosure);
         CHECK(R.WinOptions.Nagashi.Enabled == (Id != "wrc"));
         CHECK(R.PatternOptions.HumanWinHan == (Id == "wrc" ? 5 : -1));
         CHECK(R.WinOptions.bStandaloneHumanWin == (Id == "wrc"));
@@ -201,6 +222,115 @@ TEST_CASE("Web settings round-trip preset rules and reject invalid overrides") {
                             R"({"unexpected":true})", R"({"nine":1})"})
         CHECK_THROWS_AS(ConfigureRules(House, "house", json::parse(Bad).as_object()),
                         std::invalid_argument);
+}
+
+TEST_CASE("Sichuan web tables play through private choices to the final standings", "[Sichuan]") {
+    json::value State;
+    int Errors = 0;
+    const bool Defer = GENERATE(false, true);
+    std::array<int, 4> Visible{};
+    int Wins = 0;
+    Table Game([&](Peer, std::string Text) {
+        auto Msg = json::parse(Text);
+        if (Msg.at("type") == "error")
+            ++Errors;
+        if (Msg.at("type") != "state")
+            return;
+        State = std::move(Msg);
+        const auto& View = State.at("view");
+        for (const auto& Item : State.at("events").as_array()) {
+            const auto E = Decode(Item);
+            if (E.Type == TranscriptEventType::Win) {
+                CHECK(E.ScoreChanges.empty() == Defer);
+                ++Wins;
+            }
+            if (E.Type == TranscriptEventType::RevealWinSnapshot) {
+                CHECK_FALSE(View.at("result").is_null());
+                CHECK(E.ScoreChanges.empty() != Defer);
+            }
+            for (std::size_t P = 0; P < E.ScoreChanges.size(); ++P)
+                Visible.at(P) += E.ScoreChanges[P];
+        }
+        for (std::size_t P = 0; P < Visible.size(); ++P) {
+            CHECK(View.at("players").at(P).at("score") == Visible[P]);
+            if (!View.at("result").is_null() && !View.at("finished").as_bool())
+                CHECK(View.at("result").at("changes").at(P) == Visible[P]);
+        }
+    }, 1, SichuanMahjongOptions{.Deals = 1, .Seed = 19, .bDeferWinScoreDisclosure = Defer}, 0ms);
+    Game.Message(1, Join);
+    REQUIRE(State.at("view").at("sichuan") == true);
+    REQUIRE(State.at("actions").as_array().size() == 1);
+    const auto& Exchange = State.at("actions").at(0);
+    CHECK(Exchange.at("kind") == "exchange");
+    CHECK(Exchange.at("count") == 3);
+    CHECK(Exchange.at("sameSuit") == true);
+    const auto& Hand = State.at("view").at("players").at(0).at("hand").as_array();
+    std::map<char, json::array> Suits;
+    for (std::size_t I = 0; I < Hand.size(); ++I)
+        Suits[Hand[I].as_string()[1]].emplace_back(I);
+    const auto Largest = std::max_element(Suits.begin(), Suits.end(), [](const auto& A, const auto& B) {
+        return A.second.size() < B.second.size();
+    });
+    const auto& Same = Largest->second;
+    REQUIRE(Same.size() >= 3);
+    auto Submit = [&](json::array Indices) {
+        auto Msg = json::parse(Act(State, 0));
+        Msg.as_object()["indices"] = std::move(Indices);
+        Game.Message(1, json::serialize(Msg));
+    };
+    Game.Message(1, Act(State, 0));
+    Submit({0, 1});
+    Submit({0, 0, 1});
+    Submit({0, 1, 99});
+    REQUIRE(Errors == 4);
+    REQUIRE(Suits.size() >= 2);
+    Submit({Suits.begin()->second[0], std::next(Suits.begin())->second[0], Same[1]});
+    REQUIRE(Errors == 5);
+    Submit({Same[0], Same[1], Same[2]});
+    for (int I = 0; I < 3; ++I)
+        Game.Tick();
+    REQUIRE(State.at("actions").as_array().size() == 3);
+    for (const auto& A : State.at("actions").as_array()) {
+        REQUIRE(A.at("kind") == "suit");
+        const std::array Names{"Characters", "Bamboos", "Dots"};
+        CHECK(A.at("label") == Names.at(A.at("suit").as_int64()));
+    }
+    for (const auto& E : State.at("events").as_array()) {
+        auto Event = Decode(E);
+        for (auto T : Event.Tiles)
+            CHECK((T.Rank != 0) == (Event.Player == 0));
+    }
+    Game.Message(1, Act(State, 0));
+    bool SawResult = false;
+    for (int I = 0; I < 350; ++I) {
+        const auto& View = State.at("view");
+        if (View.at("finished") == true)
+            break;
+        if (!View.at("result").is_null()) {
+            SawResult = true;
+            int Total = 0;
+            for (auto& Change : View.at("result").at("changes").as_array())
+                Total += Change.as_int64();
+            CHECK(Total == 0);
+            for (auto& Win : View.at("result").at("wins").as_array()) {
+                CHECK(Win.at("sichuan") == true);
+                CHECK(Win.at("dora").as_array().empty());
+                CHECK(Win.at("points").as_int64() > 0);
+            }
+        }
+        if (!State.at("actions").as_array().empty())
+            Game.Message(1, Act(State, 0));
+        else
+            Game.Tick();
+    }
+    CHECK(Errors == 5);
+    CHECK(Wins > 0);
+    CHECK(SawResult);
+    CHECK(State.at("view").at("finished") == true);
+    const auto& Lines = State.at("view").at("result").at("lines").as_array();
+    REQUIRE(Lines.size() == 4);
+    for (const auto& Line : Lines)
+        CHECK(Line.as_string().find(": ") != std::string_view::npos);
 }
 
 TEST_CASE("Web tables isolate rules and resume only with the correct room and token") {

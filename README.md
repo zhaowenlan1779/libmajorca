@@ -22,6 +22,14 @@ On Windows the executable is `build\bin\majorca-server.exe`.
 For LAN play, terminal clients, configuration and the event protocol, see
 [Hosting a table](src/FrontendWeb/README.md). The server defaults to loopback.
 
+## Sichuan Mahjong
+
+Choose **Sichuan · Blood Battle** in the browser. Select three tiles of the same
+suit and confirm the exchange, then choose a suit to clear. The table continues
+after each win until three players have won or the wall runs out. Both opening
+steps are optional. See [Sichuan rules and scoring](SICHUAN_RULES.md) for the
+defaults and worked payments.
+
 ## Other documentation
 
 See [Riichi bots and the match runner](src/AI/README.md) for play styles, benchmarks and discard traces.

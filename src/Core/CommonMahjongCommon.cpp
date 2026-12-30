@@ -1,11 +1,36 @@
 // Copyright 2025 Pengfei Zhu
 // Refer to LICENSE file included.
 
+#include <algorithm>
+#include <stdexcept>
 #include "Core/Calls/Call.h"
 #include "Core/CommonMahjongCommon.h"
 #include "Core/WinMatcher/WinMatcher.h"
 
 MahjongGameView::~MahjongGameView() = default;
+
+// A Charleston leaves the opening Pick in the play transcript for Tsumo,
+// but the exchanged hand no longer has a distinguished last draw.
+static bool LastPickWasExchange(const MahjongGameView& View) {
+    for (auto It = View.FullTranscript.rbegin(); It != View.FullTranscript.rend(); ++It) {
+        if (It->Type == TranscriptEventType::Pick)
+            return false;
+        if (It->Type == TranscriptEventType::CharlestonPick)
+            return true;
+    }
+    return false;
+}
+
+std::vector<FTile> MahjongGameView::GetLastPickedTiles(CallType SkipCallType) const {
+    for (auto It = Transcript.rbegin(); It != Transcript.rend(); ++It) {
+        if (It->Type == TranscriptEventType::Pick)
+            return LastPickWasExchange(*this) ? std::vector<FTile>{} : It->Tiles;
+        if (It->Type == TranscriptEventType::Call &&
+            It->Data.front() != static_cast<int32>(SkipCallType))
+            break;
+    }
+    return {};
+}
 
 const FTranscriptEvent* MahjongGameView::GetDiscardSource(int32 Player) const {
     auto It = Transcript.rbegin();
@@ -14,7 +39,10 @@ const FTranscriptEvent* MahjongGameView::GetDiscardSource(int32 Player) const {
         It->Data.front() == static_cast<int32>(CallType::Riichi)) {
         ++It;
     }
-    return It != Transcript.rend() && It->Player == Player ? &*It : nullptr;
+    if (It == Transcript.rend() || It->Player != Player ||
+        (It->Type == TranscriptEventType::Pick && LastPickWasExchange(*this)))
+        return nullptr;
+    return &*It;
 }
 
 bool MahjongGameView::ShouldEventBeInTranscript(const FTranscriptEvent& Event) const {
@@ -30,15 +58,21 @@ bool MahjongGameView::ShouldEventBeInFullTranscript(const FTranscriptEvent& Even
            Event.Type != TranscriptEventType::RevealWinSnapshot;
 }
 
-void MahjongGameView::RecordEventAndScore(FTranscriptEvent ActualEvent) {
-    int32 TotalScore = 0;
-
-    if (!ActualEvent.ScoreChanges.empty()) {
-        for (std::size_t It = 0; It < GameInfo.PlayerStates.size(); ++It) {
-            GameInfo.PlayerPersistentStates[It].Score += ActualEvent.ScoreChanges[It];
-            TotalScore += ActualEvent.ScoreChanges[It];
-        }
+static void ApplyScoreChanges(FGameInfo& Info, const std::vector<int32>& Changes) {
+    if (Changes.empty())
+        return;
+    if (Changes.size() != Info.PlayerPersistentStates.size())
+        throw std::invalid_argument("Expected one score change per player");
+    int32 Total = 0;
+    for (std::size_t P = 0; P < Changes.size(); ++P) {
+        Info.PlayerPersistentStates[P].Score += Changes[P];
+        Total += Changes[P];
     }
+    Info.CommonData.RiichiAmount -= Total;
+}
+
+void MahjongGameView::RecordEventAndScore(FTranscriptEvent ActualEvent) {
+    ApplyScoreChanges(GameInfo, ActualEvent.ScoreChanges);
 
     if (ShouldEventBeInTranscript(ActualEvent)) {
         Transcript.emplace_back(ActualEvent);
@@ -46,8 +80,6 @@ void MahjongGameView::RecordEventAndScore(FTranscriptEvent ActualEvent) {
     if (ShouldEventBeInFullTranscript(ActualEvent)) {
         FullTranscript.emplace_back(std::move(ActualEvent));
     }
-
-    GameInfo.CommonData.RiichiAmount -= TotalScore;
 }
 
 int32 MahjongGameView::GetStartingPlayer() const {
@@ -142,6 +174,25 @@ const std::vector<FTile>& CommonMahjongCommon::WallTiles() const {
     return Options.WallTiles;
 }
 
+void CommonMahjongCommon::BeginCharleston() {
+    State = GameState::Charleston;
+    NextPickPlayer = NextDiscardPlayer = -1;
+    if (Rules.Opening)
+        Rules.Opening->StartCharleston(GameInfo.PlayerStates.size());
+}
+
+std::optional<CharlestonRoundOptions> CommonMahjongCommon::GetExchangeOptions(int32 Player) const {
+    if (State != GameState::Charleston || !Rules.Opening)
+        return {};
+    return Rules.Opening->GetExchangeOptions(Player);
+}
+
+std::vector<FTranscriptEvent> CommonMahjongCommon::GetCharlestonChoices(int32 Player) const {
+    if (State != GameState::Charleston || !Rules.Opening)
+        return {};
+    return Rules.Opening->GetChoices(Player);
+}
+
 void CommonMahjongCommon::BeginPlay() {
     State = GameState::Playing;
     NextPickNumTiles = GetPickNumTiles();
@@ -214,6 +265,13 @@ void CommonMahjongCommon::ApplyCall(const FTranscriptEvent& Event, TileVisibilit
 }
 
 void CommonMahjongCommon::ApplyEvent(const FTranscriptEvent& Event, TileVisibility Visibility) {
+    if (Rules.Matcher)
+        Rules.Matcher->BeforeEvent(Event, Visibility.Observer);
+    if (State == GameState::Charleston) {
+        Rules.Opening->ApplyEvent(*this, Event, Visibility);
+        RecordEventAndScore(Event);
+        return;
+    }
     switch (Event.Type) {
     case TranscriptEventType::CallAnnouncement:
         // Visible in the replay, never part of play or a trigger for rules.
@@ -246,6 +304,13 @@ void CommonMahjongCommon::ApplyEvent(const FTranscriptEvent& Event, TileVisibili
         WinSnapshot.emplace_back(GameInfo, Transcript.size());
         if (Options.bSkipWinners) {
             GameInfo.PlayerStates[Event.Player].bSkipped = true;
+            if (Options.NumSkippedPlayersToEndGame > 1) {
+                // Multiple winners arrive in seat order. The final one sets the next draw.
+                NextDiscardPlayer = -1;
+                NextPickPlayer = GetNextPlayer(Event.Player);
+                NextPickNumTiles = GetPickNumTiles();
+                bNextPickFromBack = false;
+            }
         }
         break;
     case TranscriptEventType::Chonbo:
@@ -294,9 +359,27 @@ void CommonMahjongCommon::ApplyEvent(const FTranscriptEvent& Event, TileVisibili
                 Event.Tiles.begin(), Event.Tiles.begin() + Snapshot.UraDoraIndicators.size());
         }
         break;
-    case TranscriptEventType::RevealWinSnapshot:
-        WinSnapshot[Event.Data[0]].first.PlayerStates[Event.Player].Hand.PureHand = Event.Tiles;
+    case TranscriptEventType::RevealWinSnapshot: {
+        const std::size_t I = Event.Data.front();
+        auto& [Snapshot, Index] = WinSnapshot[I];
+        Snapshot.PlayerStates[Event.Player].Hand.PureHand = Event.Tiles;
+        if (!Event.ScoreChanges.empty()) {
+            // Reveals aren't recorded. Restore the payment on the original
+            // win in both logs, and in the pre-win scores of later winners.
+            auto& Win = Transcript[Index];
+            const auto Matches = [&](const FTranscriptEvent& E) {
+                return E.Type == TranscriptEventType::Win && E.Player == Win.Player &&
+                       E.WinSourceIndex == Win.WinSourceIndex;
+            };
+            const auto FullWin = std::find_if(FullTranscript.begin(), FullTranscript.end(), Matches);
+            if (FullWin == FullTranscript.end() || !Win.ScoreChanges.empty())
+                throw std::invalid_argument("Unexpected win payment reveal");
+            Win.ScoreChanges = FullWin->ScoreChanges = Event.ScoreChanges;
+            for (std::size_t J = I + 1; J < WinSnapshot.size(); ++J)
+                ApplyScoreChanges(WinSnapshot[J].first, Event.ScoreChanges);
+        }
         break;
+    }
     default:
         assert(false);
         return;

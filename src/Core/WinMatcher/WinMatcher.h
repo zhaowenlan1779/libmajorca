@@ -80,6 +80,9 @@ public:
         return CheckHuriTenForRiichi(Player, SortedHand, WaitingTiles);
     }
 
+    // A ruleset may score completed calls and track missed winning opportunities.
+    virtual void ScoreCall(FTranscriptEvent& Event) const {}
+    virtual void BeforeEvent(const FTranscriptEvent& Event, std::optional<int32> Observer) {}
     virtual bool IsRonAllowed(int32 Player) const = 0;
 
     virtual bool IsRonAutomaticChonbo(int32 Player) const {

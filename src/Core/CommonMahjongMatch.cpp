@@ -1,6 +1,7 @@
 // Copyright 2024 Pengfei Zhu
 // Refer to LICENSE file included.
 
+#include <algorithm>
 #include <spdlog/fmt/ranges.h>
 #include <spdlog/spdlog.h>
 #include "Core/CommonMahjong.h"
@@ -273,29 +274,30 @@ void CommonMahjongMatch::StartMatch() {
 }
 
 void CommonMahjongMatch::RotatePlayerSeats(std::vector<int32>& Seats) const {
-    const auto& LastTranscript = MatchTranscript.back().Transcript;
-    const auto Reason = static_cast<GameEndReason>(LastTranscript.back().Data.front());
+    using SeatChange = CommonMahjongOptions::GameSeatChange;
+    const auto& Events = MatchTranscript.back().Transcript;
+    const auto Reason = static_cast<GameEndReason>(Events.back().Data.front());
     // A special draw or Chonbo configured to advance always passes to the next seat.
-    if (Options.SeatChange == CommonMahjongOptions::GameSeatChange::Rotation ||
-        (Reason != GameEndReason::Normal && Reason != GameEndReason::WallGame)) {
-        for (auto& Seat : Seats) {
-            Seat = (Seat + Seats.size() - 1) % Seats.size();
+    int32 Offset = 1;
+    if (Options.SeatChange != SeatChange::Rotation &&
+        (Reason == GameEndReason::Normal || Reason == GameEndReason::WallGame)) {
+        const auto IsWin = [](const auto& E) { return E.Type == TranscriptEventType::Win; };
+        const auto First = std::find_if(Events.begin(), Events.end(), IsWin);
+        if (First == Events.end())
+            return;
+
+        int32 Dealer = First->Player;
+        if (Options.SeatChange == SeatChange::FirstWinnerOrDiscarderOnMultiRon) {
+            // Only a tie for the first win matters, even if play continues.
+            const auto Second = std::find_if(First + 1, Events.end(), IsWin);
+            if (Second != Events.end() && Second->WinSourceIndex == First->WinSourceIndex) {
+                const auto Source = First->CheckedWinSourceIndex(First - Events.begin());
+                Dealer = Events[Source].Player;
+            }
         }
-        return;
+        Offset = Seats[Dealer];
     }
 
-    int32 FirstWinner = -1;
-    for (const auto& Event : LastTranscript) {
-        if (Event.Type == TranscriptEventType::Win) {
-            FirstWinner = Event.Player;
-            break;
-        }
-    }
-    if (FirstWinner == -1) {
-        return;
-    }
-
-    const int32 Offset = Seats[FirstWinner];
     for (auto& Seat : Seats) {
         Seat = (Seat - Offset + Seats.size()) % Seats.size();
     }

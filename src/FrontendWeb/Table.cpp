@@ -3,6 +3,7 @@
 #include <boost/uuid/random_generator.hpp>
 #include <boost/uuid/uuid_io.hpp>
 #include "AI/RiichiAI.h"
+#include "AI/SichuanAI.h"
 #include "FrontendWeb/Choices.h"
 #include "Network/Protocol.h"
 #include "FrontendWeb/WebView.h"
@@ -43,25 +44,32 @@ struct Table::Router final : MahjongServer {
     Table& Owner;
 };
 
-Table::Table(Sender Output, int32 NumHumans, const RiichiMahjongOptions& Options,
+Table::Table(Sender Output, int32 NumHumans, Ruleset Options,
              std::chrono::milliseconds Delay, std::string Code)
-    : Send(std::move(Output)), Humans(NumHumans), Rules(Options), BotDelay(Delay),
+    : Send(std::move(Output)), Humans(NumHumans), Rules(std::move(Options)), BotDelay(Delay),
       Room(std::move(Code)) {
-    if (Humans < 1 || Humans > 4 || Options.CommonOptions.NumPlayers != 4)
+    const auto* Riichi = std::get_if<RiichiMahjongOptions>(&Rules);
+    if (Humans < 1 || Humans > 4 || (Riichi && Riichi->CommonOptions.NumPlayers != 4))
         throw std::invalid_argument("Expected one to four human players");
     Server.Server = std::make_unique<Router>(*this);
-    Server.Backend = std::make_unique<RiichiMahjongMatch>(Rules, Server);
+    if (Riichi)
+        Server.Backend = std::make_unique<RiichiMahjongMatch>(*Riichi, Server);
+    else
+        Server.Backend = std::make_unique<SichuanMahjongMatch>(std::get<SichuanMahjongOptions>(Rules), Server);
     namespace P = RiichiAI::Profiles;
     constexpr std::array Profiles{P::Aggressive, P::Balanced, P::Defensive};
     for (int32 I = 0; I < 4; ++I) {
         auto& Client = Clients[I];
         Client.SelfPlayerIdx = I;
-        Client.Player = std::make_unique<RiichiMahjongPlayer>(Rules, Client);
-        if (I < Humans)
+        if (Riichi)
+            Client.Player = std::make_unique<RiichiMahjongPlayer>(*Riichi, Client);
+        else
+            Client.Player = std::make_unique<SichuanMahjongPlayer>(std::get<SichuanMahjongOptions>(Rules), Client);
+        if (I < Humans || !Riichi)
             Client.Frontend = std::make_unique<Seat>();
         else
             Client.Frontend = std::make_unique<RiichiAI::Frontend>(
-                static_cast<CommonMahjongPlayer&>(*Client.Player), I, Rules,
+                static_cast<CommonMahjongPlayer&>(*Client.Player), I, *Riichi,
                 RiichiAI::Style::Balanced, Profiles[I - Humans]);
     }
 }
@@ -106,7 +114,7 @@ void Table::Request(Peer Id, const json::object& Msg) {
         const auto* Turn = Msg.if_contains("turn");
         const auto* Index = Msg.if_contains("index");
         if (Turn && Turn->is_int64() && Index && Index->is_int64())
-            return Act(Player, Turn->as_int64(), Index->as_int64());
+            return Act(Player, Turn->as_int64(), Index->as_int64(), Msg.if_contains("indices"));
     }
     Error(Id, "Unexpected message");
 }
@@ -124,7 +132,7 @@ void Table::Join(Peer Id, std::string_view Token, bool Native) {
             S.Token = boost::uuids::to_string(boost::uuids::random_generator()());
         S.Id = Id;
         S.Native = Native;
-        const auto& C = Rules.CommonOptions;
+        const auto& C = static_cast<CommonMahjongMatch&>(*Server.Backend).GetOptions();
         Send(Id, json::serialize(json::object{{"type", "welcome"},
                                               {"version", Version},
                                               {"room", Room},
@@ -171,17 +179,37 @@ void Table::Lobby() {
                          json::object{{"type", "lobby"}, {"joined", Count}, {"needed", Humans}}));
 }
 
-void Table::Act(int32 Player, std::int64_t Turn, std::int64_t Index) {
+void Table::Act(int32 Player, std::int64_t Turn, std::int64_t Index,
+                const json::value* Selection) {
     auto& S = Human(Player);
     if (Turn != S.Turn)
         return Error(S.Id, "This turn has ended", "stale");
     if (Index < 0 || static_cast<std::size_t>(Index) >= S.Actions.size())
         return Error(S.Id, "Invalid choice");
+    const auto& Choice = S.Actions[Index];
+    auto Input = Choice.Event;
+    if (Choice.Exchange) {
+        const auto Count = static_cast<std::size_t>(Choice.Exchange->ExchangeCount);
+        if (!Selection || !Selection->is_array() || Selection->as_array().size() != Count)
+            return Error(S.Id, "Incorrect number of tiles");
+        const auto& View = static_cast<CommonMahjongPlayer&>(*Clients[Player].Player);
+        const auto& Hand = View.GameInfo.PlayerStates[Player].Hand.PureHand;
+        std::vector<bool> Used(Hand.size());
+        for (const auto& I : Selection->as_array()) {
+            if (!I.is_int64() || I.as_int64() < 0 ||
+                static_cast<std::size_t>(I.as_int64()) >= Hand.size() || Used[I.as_int64()])
+                return Error(S.Id, "Invalid exchange index");
+            Used[I.as_int64()] = true;
+            Input.Tiles.push_back(Hand[I.as_int64()]);
+        }
+    } else if (Selection) {
+        return Error(S.Id, "Unexpected tile selection");
+    }
     // Consume the prompt before submitting. The backend can synchronously
     // issue a fresh prompt, or silently wait for the other players' responses.
     const auto Previous = S.Pending;
     S.ProcessCommand(MahjongFrontend::Command::None);
-    if (!Server.Backend->ProcessInput(Player, S.Actions[Index].Event)) {
+    if (!Server.Backend->ProcessInput(Player, std::move(Input))) {
         S.ProcessCommand(Previous);
         Error(S.Id, "Action rejected");
     }
@@ -210,6 +238,12 @@ void Table::Flush() {
             for (const auto& Tile : A.Event.Tiles)
                 Tiles.emplace_back(TileName(Tile));
             Item["tiles"] = std::move(Tiles);
+            if (A.Exchange) {
+                Item["count"] = A.Exchange->ExchangeCount;
+                Item["sameSuit"] = A.Exchange->bSameSuit;
+            }
+            if (A.Event.Type == TranscriptEventType::CharlestonOption)
+                Item["suit"] = A.Event.Data.at(0);
             if (A.Discard >= 0)
                 Item["discard"] = A.Discard;
             Actions.emplace_back(std::move(Item));
@@ -218,8 +252,10 @@ void Table::Flush() {
                            {"turn", S.Turn},
                            {"actions", std::move(Actions)},
                            {"events", std::exchange(S.Events, {})}};
-        if (!S.Native)
-            State["view"] = WebView(View, I, Humans, Rules.WinOptions);
+        if (!S.Native) {
+            auto* Riichi = std::get_if<RiichiMahjongOptions>(&Rules);
+            State["view"] = WebView(View, I, Humans, Riichi ? &Riichi->WinOptions : nullptr);
+        }
         Send(S.Id, json::serialize(State));
     }
 }
@@ -228,11 +264,21 @@ void Table::Tick() {
     if (!Started)
         return;
     for (int32 I = Humans; I < 4; ++I) {
-        auto& Bot = static_cast<RiichiAI::Frontend&>(*Clients[I].Frontend);
-        auto Input = Bot.TakePass();
-        if (!Input && (Clock::now() >= Deadline ||
-                       Bot.Pending() == MahjongFrontend::Command::ReadyForGameEnd))
-            Input = Bot.TakeAction();
+        std::optional<FTranscriptEvent> Input;
+        if (auto* Sichuan = std::get_if<SichuanMahjongOptions>(&Rules)) {
+            auto& Seat = static_cast<Table::Seat&>(*Clients[I].Frontend);
+            using Cmd = MahjongFrontend::Command;
+            if (Seat.Pending == Cmd::ReadyForDiscard && Clock::now() < Deadline)
+                continue;
+            Input = SichuanAI::Choose(static_cast<CommonMahjongPlayer&>(*Clients[I].Player),
+                                      I, std::exchange(Seat.Pending, Cmd::None), *Sichuan);
+        } else {
+            auto& Bot = static_cast<RiichiAI::Frontend&>(*Clients[I].Frontend);
+            Input = Bot.TakePass();
+            if (!Input && (Clock::now() >= Deadline ||
+                           Bot.Pending() == MahjongFrontend::Command::ReadyForGameEnd))
+                Input = Bot.TakeAction();
+        }
         if (Input) {
             if (!Server.Backend->ProcessInput(I, *Input))
                 throw std::logic_error("Bot submitted an illegal action");

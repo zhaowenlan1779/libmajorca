@@ -8,12 +8,14 @@ add_executable(tests
     Calls/Ron_tests.cpp
     Calls/SemiOpenKong_tests.cpp
     Calls/Tsumo_tests.cpp
+    Charleston_tests.cpp
     CoreRegression_tests.cpp
     CoreTestTable.h
     NoGame_tests.cpp
     MahjongRule_tests.cpp
     RiichiWinMatcher_tests.cpp
     RiichiVariants_tests.cpp
+    Sichuan_tests.cpp
     SearchCombination_tests.cpp
 )
 

@@ -38,10 +38,15 @@ void CommonMahjongPlayer::ProcessEvent(FTranscriptEvent Event) {
     }
 
     if (State == GameState::InitialDeal) {
-        if (NextDiscardPlayer == GetStartingPlayer()) {
-            State = GameState::Charleston;
+        if (NextDiscardPlayer != GetStartingPlayer())
+            return;
+        BeginCharleston();
+    }
+    if (State == GameState::Charleston) {
+        if (!Rules.Opening || Rules.Opening->IsComplete())
             OnCharlestonEnd();
-        }
+        else if (const auto Prompt = Rules.Opening->GetPrompt(); Prompt != MahjongFrontend::Command::None)
+            System.Frontend->ProcessCommand(Prompt);
         return;
     }
     if (Event.Type == TranscriptEventType::RevealHand) {
@@ -104,6 +109,7 @@ void CommonMahjongPlayer::HandleGameStart(const FTranscriptEvent& Event) {
     GameInfo = FGameInfo{
         .CommonData = std::move(GameInfo.CommonData),
         .TotalNumTiles = static_cast<int32>(Options.WallTiles.size()),
+        .TotalRetainTiles = Options.RetainTiles,
         .PlayerPersistentStates = std::move(GameInfo.PlayerPersistentStates),
     };
     GameInfo.PlayerStates.resize(GameInfo.PlayerPersistentStates.size());
@@ -130,7 +136,8 @@ static bool IsCallPermitted(const MahjongGameView& GameView, CallOrdering Orderi
 }
 
 void CommonMahjongPlayer::UpdateAllowedCalls() {
-    if (PendingDelayedCall && NextDiscardPlayer != -1) {
+    if (GameInfo.PlayerStates[System.SelfPlayerIdx].bSkipped ||
+        (PendingDelayedCall && NextDiscardPlayer != -1)) {
         CurrentAllowedCalls.clear();
         return;
     }

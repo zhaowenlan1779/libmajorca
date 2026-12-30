@@ -391,6 +391,8 @@ public:
         ReadyForWallGameDeclaration,
         ReadyForGameEnd,
         CancelReady,
+        ReadyForExchange,
+        ReadyForSuit,
     };
     virtual void ProcessCommand(Command Command) = 0;
 };

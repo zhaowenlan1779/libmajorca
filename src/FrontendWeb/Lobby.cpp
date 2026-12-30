@@ -42,8 +42,12 @@ void Lobby::Message(Peer Id, std::string_view Text) {
             !Request["preset"].is_string() || !Request["rules"].is_object())
             return Error("Invalid table settings");
         try {
-            auto Options =
-                ConfigureRules(House, Request["preset"].as_string(), Request["rules"].as_object());
+            Table::Ruleset Options;
+            const auto& Changes = Request["rules"].as_object();
+            if (Request["preset"] == "sichuan")
+                Options = ConfigureSichuan(Changes);
+            else
+                Options = ConfigureRules(House, Request["preset"].as_string(), Changes);
             do {
                 Code = boost::uuids::to_string(boost::uuids::random_generator()()).substr(0, 8);
             } while (Rooms.contains(Code));

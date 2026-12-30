@@ -2,10 +2,6 @@
 #include "FrontendWeb/Choices.h"
 
 namespace MajorcaWeb {
-namespace {
-using Event = TranscriptEventType;
-using Command = MahjongFrontend::Command;
-
 std::string_view CallLabel(CallType Type) {
     switch (Type) {
     case CallType::Chow:
@@ -32,6 +28,10 @@ std::string_view CallLabel(CallType Type) {
         return "Call";
     }
 }
+
+namespace {
+using Event = TranscriptEventType;
+using Command = MahjongFrontend::Command;
 
 void AppendCalls(std::vector<Choice>& Out, const CommonMahjongPlayer& View,
                  const std::vector<FTile>& Hand) {
@@ -63,6 +63,10 @@ void AppendCalls(std::vector<Choice>& Out, const CommonMahjongPlayer& View,
 
 // Web automation uses the event type, independent of the button text.
 std::string_view Choice::Kind() const {
+    if (Event.Type == TranscriptEventType::CharlestonDiscard)
+        return "exchange";
+    if (Event.Type == TranscriptEventType::CharlestonOption)
+        return "suit";
     if (Event.Type == TranscriptEventType::Pass)
         return "pass";
     if (Event.Type == TranscriptEventType::Discard)
@@ -79,7 +83,17 @@ std::string_view Choice::Kind() const {
 
 std::vector<Choice> Choices(const CommonMahjongPlayer& View, int32 Self, Command Ready) {
     std::vector<Choice> Out;
-    if (Ready == Command::ReadyForDiscard || Ready == Command::ReadyForCall) {
+    if (Ready == Command::ReadyForExchange) {
+        if (auto Exchange = View.GetExchangeOptions(Self))
+            Out.push_back({.Event = {.Type = Event::CharlestonDiscard, .Player = Self},
+                           .Label = "Exchange", .Exchange = Exchange});
+    } else if (Ready == Command::ReadyForSuit) {
+        static constexpr std::array Labels{"Characters", "Bamboos", "Dots"};
+        for (auto& E : View.GetCharlestonChoices(Self)) {
+            const auto Label = Labels.at(E.Data.front());
+            Out.push_back({std::move(E), Label});
+        }
+    } else if (Ready == Command::ReadyForDiscard || Ready == Command::ReadyForCall) {
         const auto& Hand = View.GameInfo.PlayerStates[Self].Hand.PureHand;
         AppendCalls(Out, View, Hand);
         if (Ready == Command::ReadyForCall) {

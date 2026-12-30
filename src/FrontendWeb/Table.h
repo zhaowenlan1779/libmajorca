@@ -5,6 +5,7 @@
 #include <functional>
 #include <boost/json/fwd.hpp>
 #include "Core/Rules/RiichiMahjong.h"
+#include "Core/Rules/SichuanMahjong.h"
 #include "FrontendWeb/Listener.h"
 
 namespace MajorcaWeb {
@@ -12,7 +13,8 @@ namespace MajorcaWeb {
 class Table final : public Handler {
 public:
     using Sender = std::function<void(Peer, std::string)>;
-    Table(Sender Send, int32 Humans, const RiichiMahjongOptions& Options,
+    using Ruleset = std::variant<RiichiMahjongOptions, SichuanMahjongOptions>;
+    Table(Sender Send, int32 Humans, Ruleset Options,
           std::chrono::milliseconds Delay, std::string Code = {});
     bool HasSeat(Peer Id) { return Find(Id) >= 0; }
     bool InPlay() const { return Started; }
@@ -32,11 +34,12 @@ private:
     void Lobby();
     void Flush();
     void Error(Peer Id, std::string_view Reason, std::string_view Code = "invalid");
-    void Act(int32 Player, std::int64_t Turn, std::int64_t Index);
+    void Act(int32 Player, std::int64_t Turn, std::int64_t Index,
+             const boost::json::value* Selection);
 
     Sender Send;
     const int32 Humans;
-    const RiichiMahjongOptions Rules;
+    const Ruleset Rules;
     const std::chrono::milliseconds BotDelay;
     const std::string Room;
     Clock::time_point Deadline;

@@ -1,8 +1,11 @@
 import { showMenu } from './menu.js';
-import { installTiles, selectTileSet, selectedTileSet, tile, tileName, tileSets } from './tiles.js';
+import { installTiles, selectTileSet, selectedTileSet, suitIcon, tile, tileName, tileSets } from './tiles.js';
 
 await installTiles();
 const $ = selector => document.querySelector(selector);
+// Suit IDs follow the engine. Both the rack and the declaration prompt use rackOrder.
+const suitCodes = 'msp';
+const rackOrder = 'mpsz';
 const winds = ['East', 'South', 'West', 'North'];
 const sides = ['bottom', 'right', 'top', 'left'];
 const score = number => number.toLocaleString('en-US');
@@ -20,6 +23,10 @@ function plaque(player) {
     const badge = node('b', 'wind', wind[0]);
     badge.title = wind;
     panel.append(badge, node('span', 'name', player.name), node('b', 'score', score(player.score)));
+    if (player.excluded >= 0)
+        panel.append(suitIcon(suitCodes[player.excluded]));
+    if (player.won)
+        panel.append(node('b', 'seat-state', player.winType || 'Won'));
     if (player.riichi) {
         const stick = node('i', 'stick');
         stick.title = 'Riichi';
@@ -61,7 +68,7 @@ function updateRack(rack, player, discards, winning = false) {
     const hand = player.hand.map((code, index) => {
         const drawn = player.drawn && index === player.hand.length - 1;
         const rank = code[0] === '0' ? 4.5 : Number(code[0]) || 0;
-        const order = drawn ? Infinity : 'mpsz'.indexOf(code[1]) * 10 + rank;
+        const order = drawn ? Infinity : rackOrder.indexOf(code[1]) * 10 + rank;
         return {code, index, drawn, order};
     });
     hand.sort((a, b) => a.order - b.order);
@@ -72,7 +79,14 @@ function updateRack(rack, player, discards, winning = false) {
         const i = old.findIndex(piece => piece.dataset.code === code);
         const piece = i < 0 ? tile(code, false, !!discards) : old.splice(i, 1)[0];
         piece.classList.toggle('drawn', drawn);
+        piece.classList.toggle('sideways', !winning && drawn && player.winType === 'Tsumo');
         if (discards) {
+            const excluded = player.excluded >= 0 && code[1] === suitCodes[player.excluded];
+            piece.classList.toggle('excluded', excluded);
+            piece.dataset.handIndex = index;
+            piece.onclick = null;
+            piece.removeAttribute('aria-pressed');
+            piece.setAttribute('aria-label', 'Discard ' + piece.title + (excluded ? ' (excluded suit)' : ''));
             piece.disabled = !discards.has(index);
             if (piece.disabled) delete piece.dataset.action;
             else piece.dataset.action = discards.get(index);
@@ -98,10 +112,19 @@ function updateRack(rack, player, discards, winning = false) {
         if (rack.children[i] !== piece) rack.insertBefore(piece, rack.children[i] ?? null);
     });
     if (winning || discards) {
-        const wideKongs = player.exposures.reduce((n, e) =>
-            n + (e.flowers ? 2 : Number(e.tiles.length === 4 && !e.added)), 0);
-        if (winning) rack.style.setProperty('--width', 15 + .3 * player.exposures.length + wideKongs);
-        else rack.style.setProperty('--kongs', wideKongs);
+        // Count widths in tiles, including the draw slot and gaps. An added
+        // kong stacks the fourth tile, and flowers share a compact group.
+        const slots = pieces.length - player.exposures.length;
+        const held = slots + (pieces.length - 1) * .035 + .24;
+        const sets = player.exposures.reduce((width, e) => {
+            if (e.flowers) return width + (e.tiles.length > 4 ? 2.5 : 1.5);
+            return width + (e.added ? 3 : e.tiles.length) + .9;
+        }, 0);
+        if (winning) rack.style.setProperty('--width', held + .85 * sets + .3);
+        else if (sets) {
+            rack.style.setProperty('--held', held + (player.winType === 'Tsumo' ? .36 : 0));
+            rack.style.setProperty('--sets', sets);
+        }
     }
     return rack;
 }
@@ -127,7 +150,7 @@ function updateRiver(river, discards, highlight) {
         const piece = tileAt(river.children[row], i - row * rowSize, discard.tile);
         piece.classList.toggle('sideways', !!discard.sideways);
         piece.classList.toggle('claimed', !!discard.taken);
-        piece.classList.toggle('latest', highlight && i === discards.length - 1);
+        piece.classList.toggle('latest', highlight && !discard.taken && i === discards.length - 1);
     });
     if (rows) {
         const last = river.lastChild;
@@ -144,15 +167,53 @@ const seats = sides.map(side => {
     const section = node('section', 'player ' + side);
     const rack = node('div', 'row rack');
     const river = node('div', 'river');
-    section.append(rack, river);
+    const notice = node('div', 'call-notice');
+    notice.setAttribute('role', 'status');
+    section.append(rack, river, notice);
     $('#players').append(section);
-    return { section, rack, river };
+    return { section, rack, river, notice };
 });
+
+const callEntries = [];
+
+function logEntry(text) {
+    const entry = node('li', '', text);
+    $('#log').prepend(entry);
+    if ($('#log').childElementCount > 100) $('#log').lastChild.remove();
+    $('#history').disabled = false;
+    return entry;
+}
+
+function recordCalls(view) {
+    // Indices stay stable when an announced claim becomes an accepted call.
+    // Keep both simultaneous Rons, even when they arrive with the result.
+    for (const [i, call] of view.calls.entries()) {
+        const player = view.players[call.player];
+        const tiles = call.tiles?.map(tileName).join(', ');
+        const label = call.label + (call.proposed ? '?' : '');
+        const text = player.name + ' · ' + label + (tiles ? ' · ' + tiles : '');
+        const previous = callEntries[i];
+        if (previous?.textContent === text) continue;
+        if (previous) previous.textContent = text;
+        else callEntries.push(logEntry(text));
+
+        if (view.result || restoring) continue;
+        const side = (player.seat - view.players[self].seat + 4) % 4;
+        const seat = seats[side];
+        clearTimeout(seat.noticeTimer);
+        seat.notice.textContent = call.short;
+        seat.notice.classList.toggle('proposed', call.proposed);
+        seat.noticeTimer = setTimeout(() => seat.notice.replaceChildren(), 1800);
+    }
+    restoring = false;
+}
 
 function drawTable(view, self, discards) {
     for (const id of ['round', 'remaining', 'honba', 'sticks']) {
         $('#' + id).textContent = view[id];
     }
+    $('#indicators').hidden = $('.counters').hidden = $('#riichiHelp').hidden = !!view.sichuan;
+    $('#sichuanHelp').hidden = !view.sichuan;
     updateIndicators($('#dora'), view.dora);
     updateIndicators($('#ura'), view.ura);
 
@@ -161,6 +222,7 @@ function drawTable(view, self, discards) {
         const { section, rack, river } = seats[side];
         section.setAttribute('aria-label', player.name + ' · ' + winds[player.seat]);
         section.classList.toggle('active', view.active === id);
+        section.classList.toggle('won', !!player.winType);
         const last = view.status.startsWith(player.name + ' discarded ');
         updateRack(rack, player, side === 0 ? discards : null);
         updateRiver(river, player.river, last);
@@ -172,7 +234,7 @@ function drawTable(view, self, discards) {
 function yakuTable(win) {
     const table = node('table', 'yaku');
     const header = table.createTHead().insertRow();
-    header.append(node('th', '', 'Yaku'), node('th', '', win.unit));
+    header.append(node('th', '', win.sichuan ? 'Pattern' : 'Yaku'), node('th', '', win.unit));
     if (win.yaku.length > 1) {
         table.classList.add('split');
         const repeat = header.cloneNode(true);
@@ -205,7 +267,11 @@ function winningHand(win, players) {
         group.append(node('h3', '', label), tiles);
         bonuses.append(group);
     }
-    panel.append(bonuses);
+    if (win.sichuan) {
+        const payment = win.from === -1 ? ' each' : '';
+        panel.append(node('p', '', (win.from === -1 ? 'Tsumo' : 'Ron') +
+            ' · ' + win.points + (win.points === 1 ? ' point' : ' points') + payment));
+    } else panel.append(bonuses);
     if (win.yaku) panel.append(yakuTable(win));
     return panel;
 }
@@ -244,39 +310,115 @@ function choiceButton(action, index) {
 
 const autoWin = $('#autoWin');
 const noExposure = $('#noExposure');
+const autoExcluded = $('#autoExcluded');
+const playOptions = [autoWin, noExposure, autoExcluded];
 const playKey = 'majorca.playOptions';
 let deal;
 let offered = [];
 function beginDeal(index) {
     if (deal === index) return;
     deal = index;
-    autoWin.checked = noExposure.checked = false;
+    callEntries.length = 0;
+    for (const seat of seats) {
+        clearTimeout(seat.noticeTimer);
+        seat.notice.replaceChildren();
+    }
+    for (const option of playOptions) option.checked = false;
     // Only restore a refresh of this seat in this very deal, even on repeats.
     try {
         const saved = JSON.parse(sessionStorage.getItem(playKey));
         if (saved?.token === token && saved.deal === deal) {
-            autoWin.checked = saved.autoWin;
-            noExposure.checked = saved.noExposure;
+            for (const option of playOptions) option.checked = !!saved[option.id];
         } else {
             sessionStorage.removeItem(playKey);
         }
     } catch { /* Optional storage. */ }
 }
 
-for (const option of [autoWin, noExposure]) {
+for (const option of playOptions) {
     option.onchange = () => {
         try {
             sessionStorage.setItem(playKey, JSON.stringify({
-                token, deal, autoWin: autoWin.checked, noExposure: noExposure.checked
+                token, deal, ...Object.fromEntries(playOptions.map(input => [input.id, input.checked]))
             }));
         } catch { /* Keep this tab's choice. */ }
         if (!pending && offered.length) showCalls();
     };
 }
 
+// Select physical copies. The visual sort is independent of the server's hand order.
+function showExchange(bar) {
+    const {count, sameSuit} = offered[0];
+    const hand = [...seats[0].rack.querySelectorAll('button.tile')];
+    const selected = new Set();
+    const confirm = node('button', 'primary');
+    const suit = piece => piece.dataset.code[1];
+    const totals = new Map();
+    for (const piece of hand)
+        totals.set(suit(piece), (totals.get(suit(piece)) || 0) + 1);
+    bar.append(node('span', '', 'Pick ' + count + (sameSuit ? ' of one suit' : ' tiles')), confirm);
+    function refresh() {
+        const first = selected.values().next().value;
+        for (const piece of hand) {
+            const picked = selected.has(piece);
+            const eligible = !sameSuit || (first ? suit(piece) === suit(first) : totals.get(suit(piece)) >= count);
+            piece.setAttribute('aria-label', 'Exchange ' + piece.title);
+            piece.setAttribute('aria-pressed', String(picked));
+            piece.disabled = !picked && (!eligible || selected.size === count);
+            piece.classList.toggle('unavailable', piece.disabled);
+            piece.onclick = () => {
+                if (pending) return;
+                if (picked) selected.delete(piece);
+                else selected.add(piece);
+                refresh();
+            };
+        }
+        confirm.textContent = 'Exchange ' + selected.size + '/' + count;
+        confirm.disabled = selected.size !== count;
+    }
+    confirm.onclick = () => act(0, [...selected].map(piece => Number(piece.dataset.handIndex)));
+    refresh();
+}
+
+function showSuits(bar) {
+    const hand = [...seats[0].rack.querySelectorAll('button.tile')];
+    const choices = offered.map((action, index) => {
+        const suit = suitCodes[action.suit];
+        const count = hand.filter(piece => piece.dataset.code[1] === suit).length;
+        return {action, index, suit, count};
+    });
+    const fewest = Math.min(...choices.map(choice => choice.count));
+    choices.sort((a, b) => rackOrder.indexOf(a.suit) - rackOrder.indexOf(b.suit));
+    bar.append(node('span', '', 'Declare missing suit'));
+    for (const {action, index, suit, count} of choices) {
+        const button = choiceButton(action, index);
+        button.classList.add('suit-choice');
+        button.classList.toggle('primary', count === fewest);
+        button.setAttribute('aria-label', action.label + ', ' + count + (count === 1 ? ' tile' : ' tiles') +
+            (count === fewest ? ', fewest' : ''));
+        button.prepend(suitIcon(suit));
+        button.append(node('b', 'suit-count', count));
+        bar.append(button);
+    }
+}
+
 function showCalls() {
     const bar = $('#actions');
     bar.replaceChildren();
+    if (offered[0]?.kind === 'exchange') return showExchange(bar);
+    if (offered[0]?.kind === 'suit') return showSuits(bar);
+    if (!autoExcluded.parentElement.hidden) {
+        clearTimeout(discardTimer);
+        // The DOM is in rack order, with the draw on the right. Never skip
+        // a win, Kong or other choice to make an automatic discard.
+        if (autoExcluded.checked && offered.every(a => a.kind === 'discard')) {
+            const first = seats[0].rack.querySelector('button.excluded[data-action]');
+            if (first) {
+                const index = Number(first.dataset.action);
+                discardTimer = setTimeout(() => act(index), 450);
+            }
+        }
+    }
     const win = offered.findIndex(a => a.kind === 'win');
     if (autoWin.checked && win >= 0) return act(win);
 
@@ -294,7 +436,8 @@ function showCalls() {
 function showActions(view, actions) {
     const bar = $('#actions');
     $('#resultChoices').replaceChildren();
-    $('#playOptions').hidden = !!view.result;
+    autoExcluded.parentElement.hidden = !view.sichuan || !(view.players[self].excluded >= 0);
+    $('#playOptions').hidden = !!view.result || ['suit', 'exchange'].includes(actions[0]?.kind);
     $('#status').hidden = true;
     offered = view.result ? [] : actions;
     if (view.result) {
@@ -316,11 +459,7 @@ function showActions(view, actions) {
         showCalls();
     }
     const text = view.status.replace(/\b[0-9][mpsz]\b/g, tileName);
-    if ($('#log').firstChild?.textContent !== text) {
-        $('#log').prepend(node('li', '', text));
-        if ($('#log').childElementCount > 100) $('#log').lastChild.remove();
-        $('#history').disabled = false;
-    }
+    if (text && $('#log').firstChild?.textContent !== text) logEntry(text);
 }
 
 $('#review').onclick = () => {
@@ -377,7 +516,7 @@ function remember(value) {
 }
 
 let socket, self, turn, pending, retryTimer, discardTimer;
-let retries = 0;
+let retries = 0, restoring = false;
 function goHome() {
     if (token && !finished && !$('#table').hidden &&
         !confirm('Leave this match? You will lose access to your seat.')) return;
@@ -421,7 +560,8 @@ function receive(message) {
         solo = !!room && message.humans === 1;
         $('#menu').hidden = $('#joinTable').hidden = true;
         $('#history').hidden = false;
-        if (message.token !== token) deal = undefined;
+        restoring = message.token === token;
+        if (!restoring) deal = undefined;
         remember(message.token);
         self = message.player;
         retries = 0;
@@ -479,6 +619,7 @@ function receive(message) {
             actions[0].discard === me.hand.length - 1;
         if (autoDiscard) discards.clear();
         drawTable(view, self, discards);
+        recordCalls(view);
         showResult(view);
         showActions(view, actions);
         if (autoDiscard) discardTimer = setTimeout(() => act(0), 450);
@@ -492,11 +633,12 @@ function receive(message) {
     }
 }
 
-function act(index) {
+function act(index, indices) {
+    clearTimeout(discardTimer);
     if (pending || socket.readyState !== WebSocket.OPEN) return;
     pending = true;
     document.querySelectorAll('[data-action]').forEach(button => button.disabled = true);
-    socket.send(JSON.stringify({type: 'act', turn, index}));
+    socket.send(JSON.stringify({type: 'act', turn, index, indices}));
 }
 
 document.addEventListener('click', event => {

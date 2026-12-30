@@ -9,6 +9,7 @@
 #include "Core/CommonMahjongPlayer.h"
 #include "Core/WinMatcher/Patterns/RiichiPatterns.h"
 #include "Core/WinMatcher/WinMatcher.h"
+#include "Frontend/CallName.h"
 #include "FrontendCli/MahjongWidgets.h"
 
 namespace {
@@ -740,26 +741,6 @@ CallLabel::CallLabel(int32 SelfDisplayPosition, const CursesRect& HandRect,
     : CursesWindow(GetCallLabelRect(HandRect, DiscardRect, SelfDisplayPosition)) {}
 
 CallLabel::~CallLabel() = default;
-
-static std::string_view CallShortName(CallType Type) {
-    static const std::map<CallType, std::string_view> CallShortNames{{
-        {CallType::Chow, "Chow"},
-        {CallType::Pung, "Pung"},
-        {CallType::OpenKong, "Kong"},
-        {CallType::Quint, "Quint"},
-        {CallType::Sextet, "Sextet"},
-        {CallType::Ron, "Ron"},
-        {CallType::Tsumo, "Tsumo"},
-        {CallType::SemiOpenKong, "Kong"},
-        {CallType::ConcealedKong, "Kong"},
-        {CallType::Flower, "Flower"},
-        {CallType::Riichi, "Riichi"},
-        {CallType::JokerExchange, "Joker"},
-        {CallType::DeclareNoGame, "NoGame"},
-        {CallType::DeadHand, "Dead"},
-    }};
-    return CallShortNames.at(Type);
-}
 
 void CallLabel::Update(CallType Type, bool Announced, const std::vector<FTile>& Tiles) {
     werase(Window);

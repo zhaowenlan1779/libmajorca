@@ -31,6 +31,9 @@ protected:
         const FHand& SortedHand, const std::optional<FTile>& LastTile) const {
         return {};
     }
+    std::optional<WinningCombination> FindBestCombination(
+        int32 Player, const FHand& SortedHand, const std::optional<FTile>& LastTile,
+        bool ExitEarly) const;
     virtual std::optional<WinningCombination> ScoreCombinations(
         int32 Player, const CombinationSearchResult& Combinations) const {
         return {};

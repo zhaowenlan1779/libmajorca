@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#093f39">
-    <title>Majorca · Riichi Mahjong</title>
+    <title>Majorca · Mahjong</title>
     <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 56 56'%3E%3Crect width='56' height='56' rx='12' fill='%23093f39'/%3E%3Cg fill='%23f5d38c'%3E%3Cpath d='M22 8Q28 7 34 8L28 42ZM9 14L19 9L28 42ZM47 14L37 9L28 42ZM3 26L8 17L28 42ZM53 26L48 17L28 42Z'/%3E%3Ccircle cx='28' cy='47' r='3'/%3E%3C/g%3E%3C/svg%3E">
     <link rel="stylesheet" href="style.css">
     <script type="module" src="app.js"></script>
@@ -22,7 +22,7 @@
                     <circle cx="28" cy="43" r="2.5"/>
                 </g>
             </svg>
-            <div>Majorca<small>Riichi Mahjong</small></div>
+            <div>Majorca<small>Mahjong</small></div>
         </div>
         <nav aria-label="Table controls">
             <button id="joinTable" hidden>Join table</button>
@@ -106,6 +106,7 @@
         <div id="playOptions" class="row" role="group" aria-label="Automatic play">
             <label title="Automatically declare Ron or Tsumo"><input type="checkbox" id="autoWin">Auto win</label>
             <label title="Skip Chow, Pung and open kong"><input type="checkbox" id="noExposure">No exposure</label>
+            <label hidden title="Automatically discard the leftmost tile of your missing suit"><input type="checkbox" id="autoExcluded">Auto discard excluded suits</label>
         </div>
         <div id="status" role="alert" hidden></div>
         <div id="actions"></div>
@@ -140,6 +141,14 @@
             <h1>How to play</h1>
             <p>Your hand is at the bottom. On your turn, select a tile to discard it. The last tile, set apart, is your draw.</p>
             <p>A common winning hand has four sets and a pair. A set can be three consecutive numbers in one suit, three identical tiles, or four identical tiles declared as a kong.</p>
+            <div id="sichuanHelp" hidden>
+                <p>If enabled, exchange three tiles of one suit, then declare a suit to clear. You cannot claim or win with that suit. Some tables also require you to discard it first whenever you hold it.</p>
+                <p>Gold highlights the suits with the fewest tiles. Each player’s missing suit appears next to their score. Your tiles in that suit are dimmed.</p>
+                <p><b>Auto discard excluded suits</b> plays the leftmost dimmed tile unless you have another choice such as a kong. Automatic play settings reset each deal.</p>
+                <p>Win with at most two suits. Sequences must be drawn yourself. Seven pairs is also valid and four identical tiles count as two pairs. A zero-han hand can win.</p>
+                <p>A face-up tile beside a hand marks Ron. A sideways draw marks Tsumo. Winners sit out until the third win or wall exhaustion. At the wall, noten players pay tenpai players. Keeping the missing suit risks a flower pig penalty.</p>
+            </div>
+            <div id="riichiHelp">
             <p>You need at least one scoring pattern (yaku) to win. Declaring riichi with a closed, ready hand is one way to get one. Calling another player's discard can limit your available patterns.</p>
             <p>Choose your riichi declaration discard yourself. After riichi, draws are discarded automatically unless you have a choice, such as Tsumo or a concealed kong.</p>
             <h2>Automatic play</h2>
@@ -152,6 +161,7 @@
             <h2>Table markings</h2>
             <p>A gold edge marks the active seat. A red dot on a stick marks riichi. Turned discards mark riichi declarations and faded discards have been claimed.</p>
             <p>In the center, the number of tiles left appears above the honba counter <i class="stick honba"></i> and the number of riichi sticks <i class="stick"></i>.</p>
+            </div>
         </section>
     </dialog>
 </body>

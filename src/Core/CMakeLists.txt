@@ -26,8 +26,8 @@ add_library(majorca STATIC
     Charleston/Charleston.h
     Charleston/CharlestonRound.cpp
     Charleston/CharlestonRound.h
-    Charleston/NoCharleston.cpp
-    Charleston/NoCharleston.h
+    Charleston/SingleRoundCharleston.cpp
+    Charleston/SingleRoundCharleston.h
     Common.h
     CommonMahjong.cpp
     CommonMahjong.h
@@ -45,6 +45,10 @@ add_library(majorca STATIC
     Rules/RiichiNoGame.cpp
     Rules/RiichiNoGame.h
     Rules/RiichiInterruption.h
+    Rules/SichuanMahjong.cpp
+    Rules/SichuanMahjong.h
+    WinMatcher/SichuanWinMatcher.cpp
+    WinMatcher/SichuanWinMatcher.h
     Rules/RiichiMahjong.cpp
     Rules/RiichiMahjong.h
     SearchCombination.cpp
@@ -56,6 +60,8 @@ add_library(majorca STATIC
     WinMatcher/Patterns/Pattern.h
     WinMatcher/Patterns/RiichiPatterns.cpp
     WinMatcher/Patterns/RiichiPatterns.h
+    WinMatcher/Patterns/SichuanPatterns.cpp
+    WinMatcher/Patterns/SichuanPatterns.h
     WinMatcher/RiichiShanten.cpp
     WinMatcher/RiichiShanten.h
     WinMatcher/RiichiWinMatcher.cpp

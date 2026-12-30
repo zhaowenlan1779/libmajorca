@@ -52,6 +52,62 @@ struct Form {
         return static_cast<T>(Result);
     }
 
+    bool DeferWinScores(bool Value) {
+        return Flag("deferWinScores", "Hide Ron and Tsumo payments until deal end", Value);
+    }
+
+    void Apply(SichuanMahjongOptions& R) {
+        R.Deals = Number("length", "Deals", R.Deals, 1, 64);
+        R.SeatChange = Select("seatChange", "Next dealer", R.SeatChange,
+                              {"Next seat", "First winner", "First winner or discarder if tied"});
+        R.bExchangeThree = Flag("exchange", "Exchange three tiles", R.bExchangeThree);
+        R.bDeclareSuit = Flag("missing", "Declare a missing suit", R.bDeclareSuit);
+        R.bRequireExcludedSuitFirst = Flag("missingFirst", "Require discarding the missing suit first",
+                                           R.bRequireExcludedSuitFirst);
+        R.HuriTen = Select("passing", "After passing Ron, block", R.HuriTen,
+                           {"Nothing", "All Ron", "Equal or lower han"});
+        Group = "Scoring";
+        R.bDeferWinScoreDisclosure = DeferWinScores(R.bDeferWinScoreDisclosure);
+        R.MaxHan = Number("cap", "Maximum han", R.MaxHan, 0, 12);
+        R.SelfDraw = Select("tsumo", "Tsumo bonus", R.SelfDraw, {"1 point each", "1 han"});
+        R.BigHans = Select("big", "Big hans", R.BigHans,
+                           {"Off", "Hand patterns", "Include situational patterns"});
+        Group = "Optional patterns · 0 disables";
+        R.OutsideHand = Number("outside", "Outside hand", R.OutsideHand, 0, 12);
+        R.AllPungs258 = Number("pungs", "2-5-8 Pungs", R.AllPungs258, 0, 12);
+        R.HeavenlyWin = Number("heaven", "Heavenly win", R.HeavenlyWin, 0, 12);
+        R.EarthlyWin = Number("earth", "Earthly win", R.EarthlyWin, 0, 12);
+        R.bEarthlyOnFirstDiscard = Flag("earthRon", "Include dealer’s first discard",
+                                       R.bEarthlyOnFirstDiscard);
+        R.ConcealedHand = Number("closed", "Concealed hand", R.ConcealedHand, 0, 12);
+        R.AllSimples = Number("simple", "All simples", R.AllSimples, 0, 12);
+        Group = "Kong payments";
+        R.OpenKong = Number("open", "Open · from discarder", R.OpenKong, 0, 100);
+        R.ConcealedKong = Number("concealed", "Concealed · each", R.ConcealedKong, 0, 100);
+        R.AddedKong = Number("added", "Added immediately · each", R.AddedKong, 0, 100);
+        R.DelayedAddedKong = Number("later", "Added later · each", R.DelayedAddedKong, 0, 100);
+        R.KongDealIn = Select("dealIn", "Deal-in after a kong", R.KongDealIn,
+                             {"Transfer", "Refund", "Keep"});
+        R.bWholeKongChain = Flag("chain", "Include consecutive kongs", R.bWholeKongChain);
+        R.TransferRecipients = Select("multiple", "Multiple Ron", R.TransferRecipients,
+                                      {"Split, round up", "Nearest winner", "Full amount each"});
+        Group = "Wall game";
+        R.bRefundNoTenKongs = Flag("refund", "Refund kongs if noten", R.bRefundNoTenKongs);
+        R.bReverseTransfersOnRefund = Flag("reverse", "Undo transfers on refund", R.bReverseTransfersOnRefund);
+        R.WaitOptions.LimitNumRealTilesInHand = Flag("copies", "Count exposures for fifth-tile waits",
+            R.WaitOptions.LimitNumRealTilesInHand == 4) ? 4 : -1;
+        R.Penalty = Select("pig", "Flower pig penalty", R.Penalty, {"Minimum han", "Double"});
+        const int Floor = Number("floor", "Minimum han (−1 uses cap)", R.MinimumHan.value_or(-1), -1, 12);
+        if (Floor >= 0)
+            R.MinimumHan = Floor;
+        R.bPayNoTen = Flag("noten", "Pay noten players too", R.bPayNoTen);
+        R.bPayWinners = Flag("winners", "Pay previous winners too", R.bPayWinners);
+        R.bExemptUnavoidable = Flag("exempt", "Exempt unavoidable flower pigs", R.bExemptUnavoidable);
+        for (const auto& Item : Changes)
+            if (!Values.contains(Item.key()))
+                throw std::invalid_argument("Unknown setting");
+    }
+
     void Apply(RiichiMahjongOptions& R) {
         auto& C = R.CommonOptions;
         auto& W = R.WinOptions;
@@ -140,6 +196,7 @@ struct Form {
                  W.bAllowStealConcealedKongFourteenCardinals);
 
         Group = "Scoring & dora";
+        C.bDeferWinScoreDisclosure = DeferWinScores(C.bDeferWinScoreDisclosure);
         P.AllowExposedDanyao = Flag("tanyao", "Open tanyao", P.AllowExposedDanyao);
         W.bRequireMinHanForAllWaits =
             Flag("allWaits", "Require yaku on every wait", W.bRequireMinHanForAllWaits);
@@ -255,10 +312,21 @@ json::object RuleMenu(const RiichiMahjongOptions& House, int Humans) {
         Options.emplace_back(json::object{
             {"id", Preset.Id}, {"name", Preset.Name}, {"values", std::move(F.Values)}});
     }
+    Form F{Empty};
+    SichuanMahjongOptions Sichuan;
+    F.Apply(Sichuan);
+    Options.emplace_back(json::object{{"id", "sichuan"}, {"name", "Sichuan · Blood Battle"},
+                                      {"fields", std::move(F.Fields)}, {"values", std::move(F.Values)}});
     return {{"type", "menu"},
             {"humans", Humans},
             {"presets", std::move(Options)},
             {"fields", std::move(Fields)}};
+}
+
+SichuanMahjongOptions ConfigureSichuan(const json::object& Changes) {
+    SichuanMahjongOptions Rules;
+    Form{Changes}.Apply(Rules);
+    return Rules;
 }
 
 RiichiMahjongOptions ConfigureRules(const RiichiMahjongOptions& House, std::string_view Id,
