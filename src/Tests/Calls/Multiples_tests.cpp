@@ -42,6 +42,27 @@ static void PrepareTranscriptForExposure(MahjongGameView& GameView, int32 Player
 
 constexpr FTile CalledTile{.Suit = TileSuit::Characters, .Rank = 3, .Type = TileType::Aka};
 
+TEST_CASE("Only adjacent calls explicitly linked share priority", "[Core][Calls]") {
+    auto [System, Game] = MakeDummyMahjong();
+    PrepareTranscriptForExposure(Game, 3, CalledTile);
+    Game.NextPickPlayer = 0;
+    Game.GameInfo.PlayerStates[0].Hand.PureHand = ParseTilesSpec("24m");
+    Game.GameInfo.PlayerStates[2].Hand.PureHand = ParseTilesSpec("333m");
+
+    auto& Calls = Game.Rules.Calls;
+    Calls.emplace_back(CallType::Pung, CallOrdering::NoOrdering, std::make_unique<Pung>(Game, false));
+    Calls.emplace_back(CallType::OpenKong, CallOrdering::NoOrdering,
+                       std::make_unique<OpenKong>(Game, false), true);
+    Calls.emplace_back(CallType::Chow, CallOrdering::NextSeatOnly,
+                       std::make_unique<Chow>(Game, false));
+
+    const auto Groups = Game.GetAllowedCalls();
+    REQUIRE(Groups.size() == 2);
+    using Choices = std::vector<std::pair<int32, CallType>>;
+    CHECK(Groups[0].Calls == Choices{{2, CallType::Pung}, {2, CallType::OpenKong}});
+    CHECK(Groups[1].Calls == Choices{{0, CallType::Chow}});
+}
+
 template <typename TestType>
 static std::vector<FTile> GetTestTilesNonWild() {
     if constexpr (std::is_same_v<TestType, Chow>) {

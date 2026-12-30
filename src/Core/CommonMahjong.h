@@ -50,7 +50,7 @@ protected:
     virtual bool ValidateCall(const FTranscriptEvent& Event) const;
     virtual void ExecuteCall(FTranscriptEvent Event, bool bIsSecondPhase);
     virtual void ResetPendingCalls();
-    bool WinPrecedes(int32 A, int32 B) const;
+    bool WinPrecedes(int32 A, int32 B, int32 First = -1) const;
     bool CanPreemptRon(const AllowedCalls& Group, int32 Player) const;
     void AnnounceCall(const FTranscriptEvent& Call);
     void PublishPreemptedCalls();
@@ -79,7 +79,9 @@ protected:
     std::vector<FTranscriptEvent> PreemptedCalls;
     std::vector<FTranscriptEvent> PendingWins;
     std::vector<int32> TenPaiDeclarations;
+    std::vector<int32> WallGameWinners;
     int32 WallGameDeclarationStartingPlayer = -1;
+    int32 WallPaymentStartingPlayer = -1;
 
     friend class CommonMahjongMatch;
 };

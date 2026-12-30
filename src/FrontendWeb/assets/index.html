@@ -25,6 +25,8 @@
             <div>Majorca<small>Riichi Mahjong</small></div>
         </div>
         <nav aria-label="Table controls">
+            <button id="joinTable" hidden>Join table</button>
+            <button id="home" hidden>Menu</button>
             <button id="tiles" aria-label="Tile set" title="Tile set">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                     <rect x="3" y="5" width="13" height="16" rx="2"/>
@@ -48,6 +50,40 @@
         </nav>
     </header>
 
+    <main id="menu" hidden>
+        <form id="setup">
+            <section id="newGame">
+                <div id="sample" class="row" aria-hidden="true"></div>
+                <h1>Create a table</h1>
+                <h2>Rule preset</h2>
+                <div id="presets"></div>
+                <p id="description"></p>
+                <div id="quick">
+                    <label>Players<select id="humans">
+                        <option value="1">You + 3 bots</option>
+                        <option value="2">2 players + 2 bots</option>
+                        <option value="3">3 players + 1 bot</option>
+                        <option value="4">4 players</option>
+                    </select></label>
+                </div>
+                <button class="primary" id="create">Create table</button>
+                <p role="alert" id="menuError"></p>
+            </section>
+            <section id="ruleEditor">
+                <div class="row"><h2>Table rules</h2><button type="button" id="resetRules">Reset preset</button></div>
+                <div id="rules"></div>
+            </section>
+        </form>
+    </main>
+    <dialog id="joinDialog" class="panel">
+        <form id="joinForm">
+            <h1>Join a table</h1>
+            <label>Table code<input id="room" required maxlength="8" pattern="[a-fA-F0-9]{8}" placeholder="8 characters"></label>
+            <button class="primary">Join table</button>
+            <button type="button" id="defaultTable">Join server’s default table</button>
+            <button type="button" id="cancelJoin">Cancel</button>
+        </form>
+    </dialog>
     <main id="table" hidden>
         <aside id="indicators">
             <h2>Dora indicators</h2>
@@ -78,6 +114,7 @@
         <h1>Connecting to table…</h1>
         <p></p>
         <button class="primary" id="retry" hidden>Reconnect</button>
+        <button id="back" hidden>Main menu</button>
     </section>
     <section id="result" class="panel" aria-label="Round result" hidden>
         <h1></h1>
@@ -110,6 +147,7 @@
             <p><b>Auto win</b> declares Ron or Tsumo when available.</p>
             <p><b>No exposure</b> skips Chow, Pung and open kong. You can still declare a concealed or added kong, riichi, Ron or Tsumo.</p>
             <h2>Bonus tiles</h2>
+            <p>If nuki is enabled, select Nuki to set aside an eligible tile and draw a replacement. Flowers preserve a closed hand. Fractional han are rounded down after adding all flowers.</p>
             <p>The next tile after each dora indicator gives a bonus. Numbers wrap from 9 to 1. Winds cycle East, South, West, North. Dragons cycle White, Green, Red. Red fives also give a bonus. Bonuses alone cannot win a hand.</p>
             <h2>Table markings</h2>
             <p>A gold edge marks the active seat. A red dot on a stick marks riichi. Turned discards mark riichi declarations and faded discards have been claimed.</p>

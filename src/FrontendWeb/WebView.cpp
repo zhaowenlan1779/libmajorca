@@ -67,6 +67,7 @@ json::array Exposures(const FHand& Hand, const std::vector<int32>& Seats, int32 
         // A semi-open kong keeps the original pung's called position. The
         // fourth tile was appended when the upgrade succeeded.
         Out.emplace_back(json::object{{"tiles", std::move(Row)}, {"called", Called},
+                                      {"flowers", Exposure.Type == ExposureType::Flowers},
                                       {"added", Exposure.Type == ExposureType::SemiOpenKong}});
     }
     return Out;
@@ -87,6 +88,8 @@ std::string Status(const CommonMahjongPlayer& Player, const Names& Name) {
             return Who + " declared kan";
         if (Type == CallType::Riichi)
             return Who + " declared riichi";
+        if (Type == CallType::Flower)
+            return Who + " extracted " + TileName(It->Tiles.front());
         if (Type == CallType::Chow || Type == CallType::Pung)
             return Who + (Type == CallType::Chow ? " called chi" : " called pon");
     }
@@ -147,8 +150,9 @@ std::string PatternName(int32 Id) {
                                          "Dora",
                                          "Ura dora",
                                          "Red dora",
-                                         "All red bonus"};
-    static_assert(Patterns.size() == ToPatternID(RiichiPatterns::AllAkaBonus) + 1);
+                                         "All red bonus",
+                                         "Nuki bonus"};
+    static_assert(Patterns.size() == ToPatternID(RiichiPatterns::FlowerBonus) + 1);
     return Id >= 0 && Id < static_cast<int32>(Patterns.size()) ? Patterns[Id] : "Yaku";
 }
 
@@ -178,6 +182,12 @@ json::object Result(const CommonMahjongPlayer& Player, const Names& Name, json::
     const auto& Info = Player.GameInfo;
     auto Title = EndTitle(static_cast<GameEndReason>(Player.Transcript.back().Data.front()));
     json::array Lines;
+    const auto& End = Player.Transcript.back().Data;
+    if (End.front() == static_cast<int32>(GameEndReason::WallGame) && End.size() > 2) {
+        Title = "Nagashi mangan";
+        for (std::size_t i = 2; i < End.size(); ++i)
+            Lines.emplace_back(Name[End[i]] + " - Nagashi mangan");
+    }
     json::array Wins;
     std::vector<int32> Changes(Name.size());
     // Riichi deposits have already been debited during play. Aggregate the
@@ -246,9 +256,19 @@ json::object Result(const CommonMahjongPlayer& Player, const Names& Name, json::
         std::vector<int32> Order(Name.size());
         std::iota(Order.begin(), Order.end(), 0);
         std::stable_sort(Order.begin(), Order.end(),
-                         [&](int32 A, int32 B) { return Scores[A].Score > Scores[B].Score; });
-        for (const auto Id : Order)
-            Lines.emplace_back(Name[Id] + " - " + std::to_string(Scores[Id].Score));
+                         [&](int32 A, int32 B) { return Player.RanksAhead(A, B); });
+        const auto& Final = Player.FullTranscript.back();
+        if (Final.Type == EventType::MatchEnd && Final.Data.size() == 2 * Order.size()) {
+            for (std::size_t I = 0; I < Final.Data.size(); I += 2) {
+                const auto Id = Final.Data[I];
+                const auto Net = Final.Data[I + 1];
+                Lines.emplace_back(Name[Id] + " · " + std::to_string(Scores[Id].Score) +
+                                   "  (" + (Net > 0 ? "+" : "") + std::to_string(Net) + ")");
+            }
+        } else {
+            for (const auto Id : Order)
+                Lines.emplace_back(Name[Id] + " - " + std::to_string(Scores[Id].Score));
+        }
     }
     return {{"title", Title}, {"lines", std::move(Lines)}, {"wins", std::move(Wins)},
             {"changes", json::value_from(Changes)}};

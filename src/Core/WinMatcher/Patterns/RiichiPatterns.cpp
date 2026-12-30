@@ -228,11 +228,8 @@ if (LastEvent.Type != TranscriptEventType::Pick || LastEvent.Player != Player ||
     return false;
 }
 
-if (SecondLastEvent.Data[0] == static_cast<int32>(CallType::Flower) &&
-    !Options.FlowerCountsAsKongTsumo) {
-    return false;
-}
-return true;
+const auto Type = static_cast<CallType>(SecondLastEvent.Data.front());
+return IsKongCall(Type) || (Type == CallType::Flower && Options.FlowerCountsAsKongTsumo);
 
 END_DEFINE_PATTERN()
 
@@ -263,8 +260,10 @@ if (mTranscript.size() < 2) {
 
 // KongTsumo cannot combine with LastTsumo
 const auto& BeforeDraw = mTranscript[mTranscript.size() - 2];
-return BeforeDraw.Type != TranscriptEventType::Call ||
-       !IsKongCall(static_cast<CallType>(BeforeDraw.Data.front()));
+if (BeforeDraw.Type != TranscriptEventType::Call)
+    return true;
+const auto Type = static_cast<CallType>(BeforeDraw.Data.front());
+return !IsKongCall(Type) && Type != CallType::Flower;
 
 END_DEFINE_PATTERN()
 

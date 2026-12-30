@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <map>
 #include "Core/WinMatcher/CombinationWinMatcher.h"
 
 struct RiichiPatternOptions;
@@ -107,6 +108,8 @@ struct RiichiWinOptions {
 
     bool bAllowYakumanCombination = true;
     bool bAllowDoubleYakuman = true;
+    bool bStandaloneHumanWin = false;
+    bool bBestTileOnOpeningWin = false;
     bool bCountDoubleWindPairs = true;
     bool bPinHuTsumoFix20 = true;
 
@@ -118,6 +121,8 @@ struct RiichiWinOptions {
 
     int32 TotalNumAkas = 3;
     int32 AllAkaBonus = 0;
+    int32 FuPerFlower = 0;
+    int32 HalfHanPerFlower = 2;
     bool bAllowWildDora = true;
     bool bAllowWildUraDora = true;
 
@@ -171,6 +176,15 @@ struct RiichiWinOptions {
     bool bChonboScoreForSkippedPlayers = true;
 
     // Wall Game
+    struct NagashiOptions {
+        bool Enabled = false;
+        int32 BaseScore = 2000;
+        bool ReplaceWallPayment = true;
+        bool CountsAsWin = false;
+        bool AwardDeposits = false;
+        bool AwardRepeatFees = false;
+    } Nagashi;
+
     bool bHuriTenCountsAsTenPai = true;
     bool bInsufficientCountsAsTenPai = true;
     bool bNoRemainingTileCountsAsTenPai = true;
@@ -248,9 +262,12 @@ private:
 
     // Scoring related
     int32 GetBaseValue(int32 Player, const Combination& Combination) const;
-    int32 ComputeBase(int32 Player, const CombinationSearchResult& Combinations) const;
+    int32 ComputeBase(int32 Player, const CombinationSearchResult& Combinations,
+                      int32 Flowers) const;
     WinningCombination ScorePatterns(int32 Player, const CombinationSearchResult& Combinations,
-                                     const std::vector<FPattern>& Patterns) const;
+                                     std::vector<FPattern> Patterns) const;
+    WinningCombination ScorePatternSet(int32 Player, const CombinationSearchResult& Combinations,
+                                       std::vector<FPattern> Patterns, bool IncludeBonuses) const;
 
     std::vector<FTile> GetDoras(const std::vector<FTile>& DoraIndicators, bool bAllowWild,
                                 const CombinationSearchResult& Combinations) const;
@@ -260,13 +277,21 @@ private:
         const std::pair<FGameInfo, std::size_t>* WinSnapshot) const override;
 
     // Point value related
-    std::pair<int32, int32> ComputeResponsibility(int32 Player,
-                                                  const WinningCombination& Win) const;
+    std::optional<WinningCombination> ScoreWithLastTile(int32 Player, const FHand& SortedHand,
+            const std::optional<FTile>& LastTile, bool ExitEarly) const;
+
+    std::map<int32, int32> ComputeResponsibility(int32 Player,
+                                                const WinningCombination& Win) const;
     virtual std::vector<int32> CalculateScoreChanges(const FTranscriptEvent& Event,
                                                      const WinningCombination& Win) const override;
     virtual std::vector<int32> GetChonboScoreChanges(int32 Player) const override;
     virtual std::vector<int32> GetWallGameScoreChanges(
         std::vector<int32> TenPaiDeclarations) const override;
+    WallGameSettlement SettleWallGame(const std::vector<int32>& TenPai,
+                                      std::span<const int32> Priority,
+                                      bool FirstRepeatFeeOnly) const override;
+    std::vector<int32> Payment(int32 Player, int32 Thrower, const WinningCombination& Win,
+                               int32 RepeatCount, int32 Deposits) const;
 
     std::vector<std::tuple<int32, std::unique_ptr<PatternMatcher>, std::vector<int32>>> Patterns;
 

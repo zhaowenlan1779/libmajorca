@@ -42,5 +42,7 @@ void MahjongCall::SetNextPick(int32 Player, int32 NumTiles, bool bFromBack) {
     Parent.NextPickPlayer = Player;
     Parent.NextDiscardPlayer = -1;
     Parent.NextPickNumTiles = NumTiles;
-    Parent.bNextPickFromBack = bFromBack;
+    // Once the replacement stack is exhausted, leave the indicators untouched.
+    Parent.bNextPickFromBack =
+        bFromBack && Parent.GameInfo.WallIndexBack + NumTiles <= Parent.MaxBackDraws;
 }

@@ -38,6 +38,12 @@ struct WinningCombination {
 
 struct MahjongGameView;
 
+struct WallGameSettlement {
+    std::vector<int32> ScoreChanges;
+    std::vector<int32> Awardees;
+    bool CountsAsWin = false;
+};
+
 class WinMatcher {
 public:
     explicit WinMatcher(MahjongGameView& InParent, const WinMatcherOptions& Options);
@@ -103,6 +109,11 @@ public:
     }
 
     virtual std::vector<int32> GetWallGameScoreChanges(std::vector<int32> TenPaiDeclarations) const;
+    virtual WallGameSettlement SettleWallGame(const std::vector<int32>& TenPai,
+                                              std::span<const int32> Priority,
+                                              bool FirstRepeatFeeOnly) const {
+        return {GetWallGameScoreChanges(TenPai), {}};
+    }
 
 protected:
     FTile TileForFormCheck(FTile Tile) const;

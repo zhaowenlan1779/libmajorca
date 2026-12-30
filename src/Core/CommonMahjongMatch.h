@@ -68,6 +68,7 @@ struct CommonMahjongOptions {
     int32 MaxNumProcessedValidWinners = 3;
 
     bool bRepeatGameFeeOnlyOnFirstRon = false;
+    bool bFirstMeldCallWins = false;
     // A queued call can be announced before priority is resolved. Otherwise
     // only announce losing claims after the accepted call has been published.
     bool bDisclosePreemptableCallsImmediately = false;
@@ -119,7 +120,24 @@ struct CommonMahjongOptions {
     OyaOption OyaEndGameOnLastWin = OyaOption::Never;
     OyaOption OyaEndGameOnLastTenPai = OyaOption::Never;
 
-    bool bTopGoesToFirstPlayer = true;
+    // First and last refer to the opening seat order, regardless of dealer rotation.
+    enum class TiePolicy { PreferFirstPlayer, PreferLastPlayer, SplitTies };
+    TiePolicy Ties = TiePolicy::PreferFirstPlayer;
+
+    constexpr bool RanksAhead(int32 ScoreA, int32 SeatA, int32 ScoreB, int32 SeatB) const {
+        if (ScoreA != ScoreB)
+            return ScoreA > ScoreB;
+        if (Ties == TiePolicy::PreferFirstPlayer)
+            return SeatA < SeatB;
+        if (Ties == TiePolicy::PreferLastPlayer)
+            return SeatA > SeatB;
+        return false;
+    }
+
+    bool bRequireTargetForDealerStop = false;
+    bool bAwardFinalDeposits = false;
+    int32 ReturnScore = 25000;
+    std::vector<int32> PlacementBonus;
 
     bool bIncrementRepeatOnNoTen = true;
     bool bIncrementRepeatOnNoWin = true;
@@ -178,6 +196,7 @@ protected:
     std::unique_ptr<CommonMahjong> Game;
 
     std::vector<FGameTranscript> MatchTranscript;
+    std::vector<int32> StartingSeats;
 
     bool bMatchEnded = false;
     std::mt19937 Gen;

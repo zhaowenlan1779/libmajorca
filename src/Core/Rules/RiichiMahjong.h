@@ -5,6 +5,7 @@
 
 #include <memory>
 #include "Core/Calls/ConcealedKong.h"
+#include "Core/Calls/Flower.h"
 #include "Core/Calls/Multiples.h"
 #include "Core/Calls/Riichi.h"
 #include "Core/Calls/Ron.h"
@@ -48,10 +49,14 @@ struct RiichiMahjongOptions {
     SemiOpenKongOptions SemiOpenKong;
     ConcealedKongOptions ConcealedKong;
     NoGameOptions NoGame;
+    FlowerOptions Flower{.bAllowFlowerAfterCall = false};
 };
 
 // Standard four-player wall, including one red five in each numbered suit.
 RiichiMahjongOptions StandardRiichiOptions();
+
+enum class RiichiPreset { MahjongSoul, Tenhou, WRC2025 };
+RiichiMahjongOptions PresetRiichiOptions(RiichiPreset Preset);
 
 class RiichiDiscardRules {
 public:

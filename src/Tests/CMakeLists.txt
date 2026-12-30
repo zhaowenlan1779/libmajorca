@@ -13,6 +13,7 @@ add_executable(tests
     NoGame_tests.cpp
     MahjongRule_tests.cpp
     RiichiWinMatcher_tests.cpp
+    RiichiVariants_tests.cpp
     SearchCombination_tests.cpp
 )
 

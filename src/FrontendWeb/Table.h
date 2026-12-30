@@ -3,6 +3,7 @@
 #include <array>
 #include <chrono>
 #include <functional>
+#include <boost/json/fwd.hpp>
 #include "Core/Rules/RiichiMahjong.h"
 #include "FrontendWeb/Listener.h"
 
@@ -12,9 +13,12 @@ class Table final : public Handler {
 public:
     using Sender = std::function<void(Peer, std::string)>;
     Table(Sender Send, int32 Humans, const RiichiMahjongOptions& Options,
-          std::chrono::milliseconds Delay);
+          std::chrono::milliseconds Delay, std::string Code = {});
+    bool HasSeat(Peer Id) { return Find(Id) >= 0; }
+    bool InPlay() const { return Started; }
     void Connected(Peer) override {}
     void Message(Peer Id, std::string_view Text) override;
+    void Request(Peer Id, const boost::json::object& Msg);
     void Disconnected(Peer Id) override;
     void Tick() override;
 
@@ -34,6 +38,7 @@ private:
     const int32 Humans;
     const RiichiMahjongOptions Rules;
     const std::chrono::milliseconds BotDelay;
+    const std::string Room;
     Clock::time_point Deadline;
     bool Started = false;
     std::array<MahjongClientSystem, 4> Clients;

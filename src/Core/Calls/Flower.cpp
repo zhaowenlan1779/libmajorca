@@ -73,22 +73,15 @@ bool Flower::CheckBasic(int32 Player) const {
         return false;
     }
 
-    if (Parent.GetNumRemainingTiles() < Options.MinRemainingTiles) {
-        return false;
-    }
-
-    if (!Options.bAllowFlowerAfterCall &&
-        Parent.Transcript.back().Type == TranscriptEventType::Call) {
-        // Do not allow kong after a call
+    if (Parent.GetNumRemainingTiles() < std::max(1, Options.MinRemainingTiles)) {
         return false;
     }
 
     const auto& PlayerStates = Parent.GameInfo.PlayerStates;
-    if (PlayerStates[Player].bRiichi && !Options.bAllowAfterRiichi) {
-        return false;
-    }
-
-    return true;
+    if (PlayerStates[Player].bRiichi)
+        return Options.bAllowAfterRiichi && Parent.GetLastPickedTiles().size() == 1;
+    // The dealer's opening pick contains the full hand.
+    return Options.bAllowFlowerAfterCall || Parent.HasDrawnTile(Player);
 }
 
 bool Flower::ValidateCall(const FTranscriptEvent& Event) const {
@@ -147,14 +140,16 @@ FTile Flower::GetAssignedTile(const FTranscriptEvent& Event) const {
 }
 
 void Flower::ResolveCall(FTranscriptEvent& Event) const {
+    if (Event.Type == TranscriptEventType::Call)
+        return;
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
-    Event.bIsLastPickedTile = std::find(LastPickedTiles.begin(), LastPickedTiles.end(),
-                                        Event.Tiles[0]) != LastPickedTiles.end();
+    Event.bIsLastPickedTile = !LastPickedTiles.empty() && LastPickedTiles.back() == Event.Tiles[0];
 }
 
 void Flower::ApplyCall(TileVisibility Visibility, const FTranscriptEvent& Event) {
     auto& Hand = Parent.GameInfo.PlayerStates[Event.Player].Hand;
     Visibility.RemoveFromHand(Hand, Event.Player, Event.Tiles[0]);
+    Parent.NextPickPlayer = Parent.GetNextPlayer(Event.Player);
     Parent.NextDiscardPlayer = -1;
 }
 

@@ -539,6 +539,25 @@ TEST_CASE("Four kongs tactics and responsibility depend on a replacement draw",
         CHECK(Move.Data.front() == static_cast<int>(CallType::OpenKong));
 }
 
+TEST_CASE("A tied dealer evaluates placement by opening seat after rotation", "[AI][Ties]") {
+    using Policy = CommonMahjongOptions::TiePolicy;
+    const auto Ties = GENERATE(Policy::PreferFirstPlayer, Policy::PreferLastPlayer, Policy::SplitTies);
+    auto O = StandardRiichiOptions();
+    O.CommonOptions.Ties = Ties;
+    MahjongClientSystem Client;
+    Client.SelfPlayerIdx = 0;
+    Client.Frontend = std::make_unique<RecordingFrontend>();
+    Client.Player = std::make_unique<RiichiMahjongPlayer>(O, Client);
+    auto& View = static_cast<RiichiMahjongPlayer&>(*Client.Player);
+    Client.Player->ProcessEvent({.Type = Event::GameStart, .Data = {1, 1, 0, 3, 0, 1, 2}});
+    Client.Player->ProcessEvent({.Type = Event::GameEnd,
+                                 .Data = {static_cast<int32>(GameEndReason::WallGame), 0}});
+    Client.Player->ProcessEvent({.Type = Event::GameStart, .Data = {2, 4, 0, 0, 1, 2, 3}});
+    View.GameInfo.PlayerPersistentStates[0].Score = View.GameInfo.PlayerPersistentStates[1].Score = 30000;
+    const auto Move = Decide(View, 0, O, Style::Balanced, MahjongFrontend::Command::ReadyForGameEnd);
+    CHECK(Move.Data[0] == (Ties == Policy::PreferFirstPlayer));
+}
+
 TEST_CASE("An optional dealer repeat accounts for extensions", "[AI][Variants]") {
     Table T;
     T.PrepareTurn();

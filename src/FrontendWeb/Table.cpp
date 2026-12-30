@@ -44,8 +44,9 @@ struct Table::Router final : MahjongServer {
 };
 
 Table::Table(Sender Output, int32 NumHumans, const RiichiMahjongOptions& Options,
-             std::chrono::milliseconds Delay)
-    : Send(std::move(Output)), Humans(NumHumans), Rules(Options), BotDelay(Delay) {
+             std::chrono::milliseconds Delay, std::string Code)
+    : Send(std::move(Output)), Humans(NumHumans), Rules(Options), BotDelay(Delay),
+      Room(std::move(Code)) {
     if (Humans < 1 || Humans > 4 || Options.CommonOptions.NumPlayers != 4)
         throw std::invalid_argument("Expected one to four human players");
     Server.Server = std::make_unique<Router>(*this);
@@ -85,7 +86,10 @@ void Table::Message(Peer Id, std::string_view Text) {
     const auto Packet = json::parse(Text, Ec);
     if (Ec || !Packet.is_object())
         return Error(Id, "Invalid JSON message");
-    const auto& Msg = Packet.as_object();
+    Request(Id, Packet.as_object());
+}
+
+void Table::Request(Peer Id, const json::object& Msg) {
     const auto* Type = Msg.if_contains("type");
     const auto Player = Find(Id);
     if (Type && *Type == "join" && Player == -1) {
@@ -123,6 +127,8 @@ void Table::Join(Peer Id, std::string_view Token, bool Native) {
         const auto& C = Rules.CommonOptions;
         Send(Id, json::serialize(json::object{{"type", "welcome"},
                                               {"version", Version},
+                                              {"room", Room},
+                                              {"humans", Humans},
                                               {"player", I},
                                               {"token", S.Token},
                                               {"manualTenpai", !C.bAutoDetermineTenPai},

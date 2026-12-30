@@ -563,6 +563,36 @@ struct CheckingServer final : MahjongServer {
 };
 } // namespace
 
+TEST_CASE("Wall declarations start with East and follow seat order", "[Core][Match]") {
+    auto Options = MakeOptions(MultiRon::AllowAll);
+    Options.CommonOptions.bAutoDetermineTenPai = GENERATE(false, true);
+    Table T(Options);
+    T.PrepareTurn();
+    auto& G = T.Game();
+    // South discards last. West would draw next, but East must declare first.
+    G.GameInfo.CommonData.PlayerSeats = {1, 3, 0, 2};
+    T.Hand(2).PureHand = ParseTilesSpec("479m14578s1479p4z");
+    G.GameInfo.WallIndex += G.GetNumRemainingTiles();
+    REQUIRE(T.DiscardOne());
+
+    const std::vector<int32> Order{2, 0, 3, 1};
+    if (!Options.CommonOptions.bAutoDetermineTenPai) {
+        const auto Declare = [&](int32 P) {
+            return T.Match.ProcessInput(
+                P, {.Type = Event::WallGameDeclaration, .Player = P, .Data = {0}});
+        };
+        CHECK_FALSE(Declare(3));
+        for (const auto P : Order)
+            REQUIRE(Declare(P));
+    }
+    std::vector<int32> Declarations;
+    for (const auto& E : G.FullTranscript)
+        if (E.Type == Event::WallGameDeclaration)
+            Declarations.push_back(E.Player);
+    CHECK(Declarations == Order);
+    CHECK(G.Transcript.back().Type == Event::GameEnd);
+}
+
 TEST_CASE("Four client views follow every event through a wall game", "[Core][Match]") {
     MahjongServerSystem System;
     auto Options = MakeOptions(MultiRon::AllowAll);
@@ -885,6 +915,51 @@ TEST_CASE("Rejected inputs leave every pending response available", "[Core][Call
     CHECK(T.Game().Transcript == Before);
     REQUIRE(T.Match.ProcessInput(2, {.Type = Event::Pass, .Player = 2}));
     CHECK(T.Game().NextDiscardPlayer == 1);
+}
+
+TEST_CASE("Meld priority can follow receipt order while Ron is pending", "[Core][Calls]") {
+    const auto Preset = GENERATE(RiichiPreset::WRC2025, RiichiPreset::Tenhou);
+    const bool ChowFirst = GENERATE(false, true);
+    const bool Kong = GENERATE(false, true);
+    Table T(PresetRiichiOptions(Preset));
+    T.PrepareTurn();
+    T.Hand(1).PureHand = ParseTilesSpec("23m444m77s23466p1p");
+    if (Kong)
+        T.Hand(2).PureHand = ParseTilesSpec("111m4789s1479p12z");
+    T.Hand(3).PureHand = ParseTilesSpec("23m456s234789p33z");
+    REQUIRE(T.DiscardOne());
+
+    const FTranscriptEvent Chow{.Type = Event::Call, .Player = 1,
+                                .Tiles = ParseTilesSpec("123m"),
+                                .Data = {static_cast<int32>(CallType::Chow), 0, 1}};
+    const auto Type = Kong ? CallType::OpenKong : CallType::Pung;
+    const FTranscriptEvent Other{.Type = Event::Call, .Player = 2,
+                                 .Tiles = ParseTilesSpec(Kong ? "1111m" : "111m"),
+                                 .Data = {static_cast<int32>(Type), 0, 1}};
+    for (const auto& Call : {ChowFirst ? Chow : Other, ChowFirst ? Other : Chow}) {
+        REQUIRE(T.Match.ProcessInput(Call.Player, Call));
+        CHECK(T.Game().Transcript.back().Type == Event::Discard);
+    }
+    REQUIRE(T.Match.ProcessInput(3, {.Type = Event::Pass, .Player = 3}));
+    const int Winner = ChowFirst && Preset == RiichiPreset::WRC2025 ? 1 : 2;
+    CHECK(T.Game().NextDiscardPlayer == Winner);
+    CHECK(T.Hand(Winner).Exposures.size() == 1);
+    CHECK(T.Hand(3 - Winner).Exposures.empty());
+}
+
+TEST_CASE("A lone Chow stays below Ron when the other melds are unavailable", "[Core][Calls]") {
+    Table T(PresetRiichiOptions(RiichiPreset::WRC2025));
+    T.PrepareTurn();
+    T.Hand(1).PureHand = ParseTilesSpec("23m444m77s23466p1p");
+    T.Hand(2).PureHand = ParseTilesSpec("479m14578s1479p1z");
+    T.Hand(3).PureHand = ParseTilesSpec("23m456s234789p33z");
+    REQUIRE(T.DiscardOne());
+    REQUIRE(T.Match.ProcessInput(1, {.Type = Event::Call, .Player = 1,
+                                     .Tiles = ParseTilesSpec("123m"),
+                                     .Data = {static_cast<int32>(CallType::Chow), 0, 1}}));
+    REQUIRE(T.Call(3, CallType::Ron));
+    CHECK(T.Hand(1).Exposures.empty());
+    CHECK(T.Game().WinSnapshot.size() == 1);
 }
 
 TEST_CASE("Preemptable calls disclose only the selected information at the selected time",

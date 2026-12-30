@@ -1,7 +1,7 @@
 #include <charconv>
 #include <iostream>
 #include <spdlog/spdlog.h>
-#include "FrontendWeb/Table.h"
+#include "FrontendWeb/Lobby.h"
 
 namespace {
 int Number(std::string_view Text, int Min, int Max) {
@@ -47,11 +47,11 @@ int main(int argc, char** argv) try {
         }
     }
     spdlog::set_level(spdlog::level::warn);
-    for (auto File : {"index.html", "app.js", "style.css", "tiles.js", "riichi.svg"})
+    for (auto File : {"index.html", "app.js", "menu.js", "style.css", "tiles.js", "riichi.svg"})
         if (!std::filesystem::is_regular_file(Assets / File))
             throw std::runtime_error("Missing web asset: " + (Assets / File).string());
     Listener* Socket = nullptr;
-    Table Match([&](Peer Id, std::string Text) { Socket->Send(Id, std::move(Text)); }, Humans,
+    Lobby Match([&](Peer Id, std::string Text) { Socket->Send(Id, std::move(Text)); }, Humans,
                 Options, std::chrono::milliseconds(Delay));
     Listener Server(Bind, static_cast<unsigned short>(Port), Assets, Match);
     Socket = &Server;

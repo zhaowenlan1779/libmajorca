@@ -190,10 +190,10 @@ button.tile[data-set="black"]:enabled:is(:hover,:focus-visible)::before {
 
 /* The compass and all four seat positions share one origin. */
 #table {
-    /* Six tiles plus five .1em gaps span the island. Reserve space for
-       three rows, then fit longer rivers without resizing anyone's hand. */
-    --span: 6.5;
-    --discard: calc(37 * var(--u) / (var(--span) / 2 + 1.45 * var(--rows, 3)));
+    /* Six upright tiles plus five .032em gaps span the island.
+       Reserve a fixed depth of three rows on each side. */
+    --span: 6.16;
+    --discard: calc(37 * var(--u) / (var(--span) / 2 + 3 * 1.45));
     --half: calc(var(--discard) * var(--span) / 2);
     --offset: max(5.6 * var(--u), 50vw - 81 * var(--u));
     --inset: calc(var(--offset) + 7 * var(--u));
@@ -324,10 +324,13 @@ button.tile[data-set="black"]:enabled:is(:hover,:focus-visible)::before {
     width: calc(2 * var(--half));
     font-size: var(--discard);
 }
-.river .row { gap: .1em; height: 1.45em; align-items: end; }
-/* Take the extra width of a sideways tile from the five gaps, keeping
-   the same tile dimensions and the same six-tile span in every row. */
-.river .row:has(.sideways) { gap: calc(.1em - .36em / 5); }
+/* A sideways tile extends the row past the island without moving earlier discards. */
+.river .row { width: max-content; gap: .032em; height: 1.45em; align-items: end; }
+/* Once the third row reaches the next hand, let it grow toward the other end. */
+.river .row:nth-child(3) {
+    max-width: calc(var(--half) + 38.5 * var(--u));
+    justify-content: flex-end;
+}
 .claimed { opacity: .32; filter: grayscale(.8); }
 .latest::before {
     outline: .075em solid #ffce58;
@@ -565,10 +568,8 @@ footer {
 }
 @media (max-aspect-ratio: 4/5) {
     :root { --bar: max(90px, 12dvh); }
-    .identity { font-size: 5.8vw; }
-    .top .rack { top: min(-46 * var(--u), -30dvh); }
+    .top .rack { top: min(-46 * var(--u), -31dvh); }
     .bottom .rack { top: max(47 * var(--u), 28dvh); }
-    #indicators { top: min(-37em, -24dvh); }
     footer { gap: .25em; flex-direction: column-reverse; }
     #actions { max-width: 100%; }
     #status { font-size: .92em; }
@@ -589,4 +590,149 @@ footer {
 @media (max-height: 560px) and (min-aspect-ratio: 1/1) {
     #indicators { top: -34em; }
     #ura::before, #indicators h2 { font-size: calc(1.65 * var(--u)); }
+}
+/* On narrower tables the extended third rows need the upper corners. */
+@media (min-aspect-ratio: 3/5) and (max-aspect-ratio: 6/5) {
+    #indicators { position: fixed; top: 1.5em; left: 50%; translate: -106% 0; }
+    #ura { left: 112%; right: auto; }
+    nav { font-size: min(1em, 2.85vw); }
+}
+@media (aspect-ratio < 3/5) {
+    .identity { font-size: 5.8vw; }
+    #indicators { top: -26.5dvh; }
+}
+
+/* Table setup */
+#menu {
+    height: 100dvh;
+    overflow: auto;
+    position: relative;
+    display: grid;
+    padding: max(76px, 11dvh) 4vw 5dvh;
+    font-size: clamp(14px, 1.7dvh, 18px);
+}
+#setup {
+    margin: auto;
+    width: min(100%, 63em);
+    display: grid;
+    grid-template-columns: 46fr 54fr;
+    border-radius: 1.45em;
+    border: 1px solid #ccb88177;
+    background: linear-gradient(128deg, #14473ffc, #082f2bfa);
+    box-shadow: 0 1.8em 6em #00191666;
+}
+#newGame, #ruleEditor { padding: 2.2em 2.5em; min-width: 0; }
+#newGame { text-align: center; align-self: center; }
+#sample { justify-content: center; font-size: 3.25em; margin: .1em 0 .55em; }
+#sample .tile:first-child { transform: rotate(-14deg) translate(.02em,.14em); }
+#sample .tile:nth-child(2) { z-index: 1; }
+#sample .tile:last-child { transform: rotate(14deg) translate(-.02em,.14em); }
+#newGame h1 { font: 500 2.45em/1.25 var(--serif); margin: 0 0 .75em; letter-spacing: -.03em; }
+#setup h2 { font-size: .77em; text-align: left; }
+#presets, #quick { display: grid; grid-template-columns: 1fr 1fr; gap: .6em; }
+#presets { margin-top: .8em; }
+#presets button { padding: .72em .3em; }
+#presets button[aria-pressed=true] {
+    background: #efd38c1a;
+    color: var(--gold);
+    border-color: var(--gold);
+    box-shadow: inset 0 0 0 1px var(--gold);
+}
+#description, #menuError {
+    color: var(--muted);
+    font-size: .9em;
+    text-align: left;
+    margin: 1em 0;
+    min-height: 4.2em;
+}
+#menuError { color: #ffbfa9; margin-bottom: 0; min-height: 0; }
+#menuError:empty { display: none; }
+#quick { margin-bottom: 1.45em; text-align: left; }
+#setup label, #joinForm label { font-size: .94em; }
+#setup select, #setup input[type=number], #joinForm input {
+    color: #fff9e9;
+    background: #072e29;
+    border: 1px solid #c5d3c555;
+    border-radius: .5em;
+    font: inherit;
+    min-width: 0;
+    max-width: 56%;
+    padding: .55em;
+}
+#quick select, #joinForm input { width: 100%; max-width: none; margin-top: .45em; }
+#quick label { min-width: 0; }
+#create { width: 100%; padding: .86em; }
+#joinForm { display: grid; gap: 1.2em; }
+#joinDialog::backdrop { background: #011916aa; }
+#room { text-transform: uppercase; letter-spacing: .15em; }
+#back { margin-top: 1em; }
+#ruleEditor {
+    contain: size;
+    border-left: 1px solid #c4d9b629;
+    background: #00191438;
+    border-radius: 0 1.45em 1.45em 0;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+}
+#ruleEditor > .row { justify-content: space-between; margin-bottom: 1em; }
+#resetRules { padding: .3em 0; border: none; font-size: .84em; background: none; color: var(--gold); }
+#rules { flex: 1; height: 0; overflow: auto; scrollbar-width: thin; scrollbar-color: #80a79e transparent; }
+#rules details { border-top: 1px solid #c4d9b62e; }
+#rules summary {
+    font: 500 1.34em var(--serif);
+    list-style: none;
+    padding: .91em .3em .91em 0;
+    cursor: pointer;
+}
+#rules summary::after { content: '+'; float: right; color: var(--gold); font: 400 1em system-ui; line-height: 1; }
+#rules details[open] summary::after { content: '−'; }
+#rules details[open] summary, #rules summary:hover { color: var(--gold); }
+#rules label { display: flex; align-items: center; justify-content: space-between; gap: .5em; padding: .52em .55em .52em 0; }
+#rules details[open] { padding-bottom: 1em; }
+#rules input[type=number] { width: 7em; }
+#rules input[type=checkbox] {
+    appearance: none;
+    flex: none;
+    width: 2.5em;
+    height: 1.45em;
+    border-radius: 1em;
+    padding: .18em;
+    margin: 0;
+    background: #42635b;
+    cursor: pointer;
+    font-size: .95em;
+}
+#rules input[type=checkbox]::after { display: block; content: ''; border-radius: 50%; background: white; width: 1.09em; height: 1.09em; }
+#rules input:checked { background: var(--gold); }
+#rules input:checked::after { transform: translateX(1.05em); background: #123730; }
+#picker { display: grid; grid-template-columns: repeat(9, 1fr); margin: .45em .1em .7em; gap: .2em; font-size: clamp(20px, 2.6vw, 35px); }
+#picker button { display: flex; justify-content: center; border: none; padding: 0; background: none; opacity: .53; }
+#picker button[aria-pressed=true] { opacity: 1; outline: .08em solid var(--gold); border-radius: .14em; }
+#picker button:hover { opacity: 1; }
+.flowers b { font-size: .39em; padding: .3em; }
+.flowers:has(.tile:nth-child(2)) {
+    display: grid;
+    grid-template-columns: repeat(2, .5em);
+    gap: .08em;
+    align-content: center;
+}
+.flowers:has(.tile:nth-child(2)) .tile { font-size: .47em; }
+@media (max-width: 940px) {
+    #newGame, #ruleEditor { padding: 1.75em 1.5em; }
+    #menu { padding-inline: 2vw; }
+}
+@media (max-width: 720px) {
+    #setup { grid-template-columns: 1fr; max-width: 32em; }
+    #sample { font-size: 2.5em; }
+    #description { min-height: auto; }
+    #ruleEditor { contain: none; border: none; border-top: 1px solid #c4d9b629; border-radius: 0 0 1.45em 1.45em; }
+    #rules { height: auto; flex: auto; }
+    #menu { padding: 70px 3vw 2em; }
+    #picker { font-size: clamp(19px, 7.4vw, 34px); }
+}
+#joinTable, #home { padding-inline: .7em; }
+#rules details { scroll-margin-top: 70px; }
+@media (max-height: 740px), (max-width: 720px) {
+    body:has(#menu:not([hidden])) header { inset: 0 0 auto; padding: 10px 3vw; background: #073c36; }
 }

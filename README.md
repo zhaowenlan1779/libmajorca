@@ -13,7 +13,9 @@ cmake --build build --target majorca-server
 ./build/bin/majorca-server
 ```
 
-Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/) to play against three bots.
+Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/), choose a rule preset and
+select **Create table**. You can fill the other seats with bots or invite friends
+by table code. **Table rules** includes nagashi mangan and an optional nuki tile picker.
 Select a tile to discard it. Calls and other decisions appear below the table.
 On Windows the executable is `build\bin\majorca-server.exe`.
 

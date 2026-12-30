@@ -19,18 +19,11 @@ bool CommonMahjongMatch::IsPlayerTop(int32 Player,
         return PlayerStates[i].Score + (PendingScores.empty() ? 0 : PendingScores[i]);
     };
     for (std::size_t i = 0; i < PlayerStates.size(); ++i) {
-        if (static_cast<int32>(i) == Player) {
-            continue;
-        }
-        if (Score(i) > Score(Player)) {
-            return false;
-        }
-        if (Score(i) == Score(Player) &&
-            (!Options.bTopGoesToFirstPlayer || static_cast<int32>(i) < Player)) {
+        if (Options.RanksAhead(Score(i), StartingSeats[i], Score(Player), StartingSeats[Player])) {
             return false;
         }
     }
-    return true;
+    return !Options.bRequireTargetForDealerStop || Score(Player) >= Options.TopMinScore;
 }
 
 CommonMahjongMatch::OyaDecision CommonMahjongMatch::CheckOyaRepeat(
@@ -53,7 +46,7 @@ CommonMahjongMatch::OyaDecision CommonMahjongMatch::CheckOyaRepeat(
 
     const OyaDecision Repeat{Deal::RepeatIncrement, Options.bIsOyaRepeatOptional};
     const bool bIsTop = IsPlayerTop(OyaPlayer, Event.ScoreChanges);
-    std::vector<int32> Winners;
+    auto Winners = Game->WallGameWinners;
     for (const auto& E : Game->Transcript) {
         if (E.Type == TranscriptEventType::Win)
             Winners.emplace_back(E.Player);
@@ -150,17 +143,60 @@ void CommonMahjongMatch::OnGameEnd(FTranscriptEvent Event) {
     Game->RevealWinSnapshots();
 
     PendingDecision = CheckOyaRepeat(Event);
-    Event.Data.emplace_back(static_cast<int32>(PendingDecision.Optional));
+    // GameEnd carries the reason, repeat prompt flag, then any wall awardees.
+    Event.Data.insert(Event.Data.begin() + 1, static_cast<int32>(PendingDecision.Optional));
 
     Game->PublishEvent(Event);
 
     bWaitingForGameEndOk = true;
 }
 
+// Distribute indivisible points in opening seat order without losing any to rounding.
+static int32 Share(int32 Total, int32 Count, int32 Index) {
+    const auto Remainder = Total % Count;
+    return Total / Count + (Index < Remainder) - (Index < -Remainder);
+}
+
 void CommonMahjongMatch::EndMatch() {
     bMatchEnded = true;
+    const auto& Info = Game->GameInfo;
+    const auto Score = [&](int32 P) { return Info.PlayerPersistentStates[P].Score; };
+    std::vector<int32> Order(Options.NumPlayers);
+    for (int32 P = 0; P < static_cast<int32>(Order.size()); ++P)
+        Order[StartingSeats[P]] = P;
+    std::stable_sort(Order.begin(), Order.end(), [&](int32 A, int32 B) {
+        return Options.RanksAhead(Score(A), StartingSeats[A], Score(B), StartingSeats[B]);
+    });
+    FTranscriptEvent End{.Type = TranscriptEventType::MatchEnd};
+    const auto Deposits = Options.bAwardFinalDeposits ? Info.CommonData.RiichiAmount : 0;
+    if (Deposits)
+        End.ScoreChanges.resize(Order.size());
+    const bool HasBonuses = Options.PlacementBonus.size() == Order.size();
+    const auto Oka = static_cast<int32>(Order.size()) * Options.ReturnScore -
+                     std::accumulate(Options.StartScore.begin(), Options.StartScore.end(), 0);
+    // Determine tied places before awarding deposits, including any rounding remainder.
+    for (std::size_t I = 0, J; I < Order.size(); I = J) {
+        J = I + 1;
+        while (Options.Ties == CommonMahjongOptions::TiePolicy::SplitTies && J < Order.size() &&
+               Score(Order[J]) == Score(Order[I]))
+            ++J;
+        if (I == 0 && Deposits) {
+            for (auto K = I; K < J; ++K)
+                End.ScoreChanges[Order[K]] = Share(Deposits, J - I, K - I);
+        }
+        if (!HasBonuses)
+            break;
+        const auto Bonus = std::accumulate(Options.PlacementBonus.begin() + I,
+                                           Options.PlacementBonus.begin() + J, I == 0 ? Oka : 0);
+        for (auto K = I; K < J; ++K) {
+            const auto P = Order[K];
+            const auto Final = Score(P) + (Deposits ? End.ScoreChanges[P] : 0);
+            End.Data.insert(End.Data.end(), {P, Final - Options.ReturnScore + Share(Bonus, J - I, K - I)});
+        }
+    }
+    Game->RecordEventAndScore(End);
     for (int32 Player = 0; Player < static_cast<int32>(Options.NumPlayers); ++Player) {
-        System.Server->SendEvent(Player, {.Type = TranscriptEventType::MatchEnd});
+        System.Server->SendEvent(Player, End);
     }
 }
 
@@ -215,6 +251,7 @@ void CommonMahjongMatch::StartMatch() {
     MatchTranscript.clear();
     Gen.seed(Options.Seed ? *Options.Seed : std::random_device{}());
     std::shuffle(PlayerSeats.begin(), PlayerSeats.end(), Gen);
+    StartingSeats = PlayerSeats;
 
     SPDLOG_INFO("Starting match, player seats={}", fmt::join(PlayerSeats, ", "));
 

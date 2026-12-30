@@ -3,6 +3,8 @@
 #include <catch2/catch_test_macros.hpp>
 #include "AI/RiichiAI.h"
 #include "FrontendWeb/Choices.h"
+#include "FrontendWeb/Lobby.h"
+#include "FrontendWeb/RuleForm.h"
 #include "FrontendWeb/Table.h"
 #include "Network/Protocol.h"
 #include "Network/RemoteClient.h"
@@ -164,5 +166,71 @@ TEST_CASE("Native and web clients play through a hand over real WebSockets") {
     CHECK(Discards > 0);
     CHECK(SawResult);
     CHECK(Player.GameInfo.CommonData.TotalGameIndex == 2);
+}
+
+TEST_CASE("Web settings round-trip preset rules and reject invalid overrides") {
+    const auto House = StandardRiichiOptions();
+    const auto Menu = RuleMenu(House, 2);
+    REQUIRE(Menu.at("presets").as_array().size() == 4);
+    for (const auto& Item : Menu.at("presets").as_array()) {
+        const auto Id = Item.at("id").as_string();
+        const auto R = ConfigureRules(House, Id, Item.at("values").as_object());
+        CHECK(R.WinOptions.Nagashi.Enabled == (Id != "wrc"));
+        CHECK(R.PatternOptions.HumanWinHan == (Id == "wrc" ? 5 : -1));
+        CHECK(R.WinOptions.bStandaloneHumanWin == (Id == "wrc"));
+        CHECK(R.WinOptions.TotalNumAkas == (Id == "wrc" ? 0 : 3));
+        CHECK(R.CommonOptions.StartScore.front() == (Id == "wrc" ? 30000 : 25000));
+        using Policy = CommonMahjongOptions::TiePolicy;
+        CHECK(R.CommonOptions.Ties == (Id == "wrc" ? Policy::SplitTies : Policy::PreferFirstPlayer));
+        using Ron = CommonMahjongOptions::MultiRonOption;
+        CHECK(R.CommonOptions.TripleRon == (Id == "soul" ? Ron::AllowAll :
+            Id == "wrc" ? Ron::AllowOne : Ron::NoGame));
+    }
+    const auto R = ConfigureRules(House, "tenhou", {{"renhou", 3}, {"ties", 1},
+                                                     {"nuki", {"4z", "1s"}}, {"halfHan", 1},
+                                                     {"rinshan", true}, {"base", 3000}});
+    CHECK(R.Flower.NukiTiles == ParseTilesSpec("4z1s"));
+    CHECK(R.CommonOptions.Ties == CommonMahjongOptions::TiePolicy::PreferLastPlayer);
+    CHECK(R.PatternOptions.HumanWinHan == 3);
+    CHECK(R.WinOptions.bStandaloneHumanWin);
+    CHECK(R.WinOptions.HalfHanPerFlower == 1);
+    CHECK(R.PatternOptions.FlowerCountsAsKongTsumo);
+    CHECK(R.WinOptions.Nagashi.BaseScore == 3000);
+    for (const auto& Bad : {R"({"ties":3})", R"({"nuki":["8z"]})", R"({"nuki":["1s","1s"]})",
+                            R"({"halfHan":1.5})", R"({"base":-10})", R"({"triple":3})",
+                            R"({"unexpected":true})", R"({"nine":1})"})
+        CHECK_THROWS_AS(ConfigureRules(House, "house", json::parse(Bad).as_object()),
+                        std::invalid_argument);
+}
+
+TEST_CASE("Web tables isolate rules and resume only with the correct room and token") {
+    std::array<json::value, 6> Latest;
+    std::array<json::value, 6> Welcome;
+    Lobby Rooms([&](Peer Id, std::string Text) {
+        auto Msg = json::parse(Text);
+        if (Msg.at("type") == "welcome")
+            Welcome[Id] = Msg;
+        Latest[Id] = std::move(Msg);
+    }, 1, StandardRiichiOptions(), 0ms);
+    Rooms.Message(1, R"({"type":"menu"})");
+    CHECK(Latest[1].at("type") == "menu");
+    Rooms.Message(1, R"({"type":"create","version":1,"preset":"soul","humans":2,"rules":{"start":42000}})");
+    REQUIRE(Latest[1].at("type") == "lobby");
+    Rooms.Message(2, R"({"type":"create","version":1,"preset":"wrc","humans":1,"rules":{}})");
+    REQUIRE(Latest[2].at("view").at("players").at(0).at("score") == 30000);
+    CHECK(Welcome[1].at("room") != Welcome[2].at("room"));
+    json::object JoinRoom{{"type","join"},{"version",1},{"room",Welcome[1].at("room")},{"token",""}};
+    Rooms.Message(3, json::serialize(JoinRoom));
+    REQUIRE(Latest[1].at("type") == "state");
+    CHECK(Latest[3].at("view").at("players").at(0).at("score") == 42000);
+    Rooms.Disconnected(1);
+    JoinRoom["token"] = Welcome[2].at("token");
+    Rooms.Message(4, json::serialize(JoinRoom));
+    CHECK(Latest[4].at("code") == "token");
+    JoinRoom["token"] = Welcome[1].at("token");
+    Rooms.Message(4, json::serialize(JoinRoom));
+    CHECK(Latest[4].at("view") == Latest[1].at("view"));
+    Rooms.Message(5, Join);
+    CHECK(Latest[5].at("view").at("players").at(0).at("score") == 25000);
 }
 } // namespace

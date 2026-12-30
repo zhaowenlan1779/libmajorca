@@ -135,7 +135,7 @@ void Play(unsigned Seed, const Lineup& Bots, Results& Out, bool Short, bool Red,
         for (int I = 0; I < 4; ++I) {
             if (T.Player(P).GameInfo.PlayerPersistentStates[I].Score != Scores[I].Score)
                 throw std::runtime_error("Client scores disagree");
-            if (Scores[I].Score > Scores[P].Score || (Scores[I].Score == Scores[P].Score && I < P))
+            if (T.Player(P).RanksAhead(I, P))
                 ++Rank;
         }
         auto& S = *T.StatsBySeat[P];

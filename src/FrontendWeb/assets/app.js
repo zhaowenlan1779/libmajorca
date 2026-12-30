@@ -1,3 +1,4 @@
+import { showMenu } from './menu.js';
 import { installTiles, selectTileSet, selectedTileSet, tile, tileName, tileSets } from './tiles.js';
 
 await installTiles();
@@ -29,8 +30,18 @@ function plaque(player) {
     return panel;
 }
 
-function exposureGroup({tiles, called, added}) {
+function exposureGroup({tiles, called, added, flowers}) {
     const group = node('div', 'row exposure');
+    if (flowers) {
+        group.classList.add('flowers');
+        group.title = 'Nuki · ' + tiles.map(tileName).join(', ');
+        if (tiles.length <= 4) {
+            for (const code of tiles) group.append(tile(code));
+        } else {
+            group.append(tile(tiles.at(-1)), node('b', '', '×' + tiles.length));
+        }
+        return group;
+    }
     const base = added ? tiles.slice(0, -1) : tiles;
     base.forEach((code, i) => {
         const piece = tile(code, i === called);
@@ -75,7 +86,8 @@ function updateRack(rack, player, discards, winning = false) {
         pieces.push(node('span', 'draw-slot'));
     }
     for (const exposure of player.exposures) {
-        const key = exposure.tiles.join('') + ':' + exposure.called + (exposure.added ? '+' : '');
+        const key = exposure.tiles.join('') + ':' + exposure.called + (exposure.added ? '+' : '') +
+            (exposure.flowers ? 'f' : '');
         const i = old.findIndex(group => group.dataset.exposure === key);
         const group = i < 0 ? exposureGroup(exposure) : old.splice(i, 1)[0];
         group.dataset.exposure = key;
@@ -86,7 +98,8 @@ function updateRack(rack, player, discards, winning = false) {
         if (rack.children[i] !== piece) rack.insertBefore(piece, rack.children[i] ?? null);
     });
     if (winning || discards) {
-        const wideKongs = player.exposures.filter(e => e.tiles.length === 4 && !e.added).length;
+        const wideKongs = player.exposures.reduce((n, e) =>
+            n + (e.flowers ? 2 : Number(e.tiles.length === 4 && !e.added)), 0);
         if (winning) rack.style.setProperty('--width', 15 + .3 * player.exposures.length + wideKongs);
         else rack.style.setProperty('--kongs', wideKongs);
     }
@@ -103,19 +116,22 @@ function tileAt(row, index, code) {
 }
 
 function updateRiver(river, discards, highlight) {
-    const rows = Math.ceil(discards.length / 6);
+    // Only the first two rows wrap. All subsequent discards extend the third.
+    const rowSize = 6;
+    const maxRows = 3;
+    const rows = Math.min(maxRows, Math.ceil(discards.length / rowSize));
     while (river.childElementCount > rows) river.lastChild.remove();
     while (river.childElementCount < rows) river.append(node('div', 'row'));
     discards.forEach((discard, i) => {
-        const row = river.children[Math.floor(i / 6)];
-        const piece = tileAt(row, i % 6, discard.tile);
+        const row = Math.min(maxRows - 1, Math.floor(i / rowSize));
+        const piece = tileAt(river.children[row], i - row * rowSize, discard.tile);
         piece.classList.toggle('sideways', !!discard.sideways);
         piece.classList.toggle('claimed', !!discard.taken);
         piece.classList.toggle('latest', highlight && i === discards.length - 1);
     });
     if (rows) {
         const last = river.lastChild;
-        const count = discards.length - 6 * (rows - 1);
+        const count = discards.length - rowSize * (rows - 1);
         while (last.childElementCount > count) last.lastChild.remove();
     }
 }
@@ -134,8 +150,6 @@ const seats = sides.map(side => {
 });
 
 function drawTable(view, self, discards) {
-    const rows = Math.max(3, ...view.players.map(player => Math.ceil(player.river.length / 6)));
-    $('#table').style.setProperty('--rows', rows);
     for (const id of ['round', 'remaining', 'honba', 'sticks']) {
         $('#' + id).textContent = view[id];
     }
@@ -214,6 +228,7 @@ function showResult(view) {
             node('b', '', score(player.score)));
         return row;
     }));
+    $('#changes').hidden = view.finished;
 }
 
 function choiceButton(action, index) {
@@ -292,6 +307,11 @@ function showActions(view, actions) {
         };
         bar.replaceChildren(details);
         actions.forEach((action, i) => $('#resultChoices').append(choiceButton(action, i)));
+        if (view.finished) {
+            const menu = node('button', 'primary', 'Main menu');
+            menu.onclick = goHome;
+            $('#resultChoices').append(menu);
+        }
     } else {
         showCalls();
     }
@@ -335,21 +355,43 @@ for (const name of panels) {
 }
 
 const sessionKey = 'majorca.seat.v1';
-let token = '';
-try { token = sessionStorage.getItem(sessionKey) || ''; } catch { /* Storage unavailable. */ }
+const roomKey = 'majorca.room.v1';
+let token = '', room = '', finished = false, solo = false;
+try {
+    token = sessionStorage.getItem(sessionKey) || '';
+    room = sessionStorage.getItem(roomKey) || '';
+} catch { /* Storage unavailable. */ }
 // A disconnected native client can hand its seat to this browser.
 const recovery = new URLSearchParams(location.hash.slice(1)).get('seat');
 if (recovery) {
     token = recovery;
+    room = '';
     history.replaceState(null, '', location.pathname);
 }
 function remember(value) {
     token = value;
-    try { sessionStorage.setItem(sessionKey, value); } catch { /* Keep the in-memory token. */ }
+    try {
+        sessionStorage.setItem(sessionKey, value);
+        sessionStorage.setItem(roomKey, room);
+    } catch { /* Keep the in-memory token. */ }
 }
 
 let socket, self, turn, pending, retryTimer, discardTimer;
 let retries = 0;
+function goHome() {
+    if (token && !finished && !$('#table').hidden &&
+        !confirm('Leave this match? You will lose access to your seat.')) return;
+    if (socket.readyState === WebSocket.OPEN && room)
+        socket.send(JSON.stringify({type: 'leave'}));
+    room = '';
+    remember('');
+    deal = undefined;
+    finished = false;
+    $('#log').replaceChildren();
+    history.replaceState(null, '', location.pathname);
+    connect();
+}
+$('#back').onclick = $('#home').onclick = goHome;
 function connection(title, text, retry = false) {
     clearTimeout(discardTimer);
     offered = [];
@@ -357,24 +399,48 @@ function connection(title, text, retry = false) {
     $('#connection h1').textContent = title;
     $('#connection p').textContent = text;
     $('#retry').hidden = !retry;
+    $('#menu').hidden = $('#joinTable').hidden = $('#home').hidden = true;
+    $('#back').hidden = !retry;
     $('#table').hidden = $('footer').hidden = $('#result').hidden = true;
 }
 
 function receive(message) {
     switch (message.type) {
+    case 'menu':
+        retries = 0;
+        $('#menu').hidden = $('#joinTable').hidden = false;
+        $('#connection').hidden = $('#history').hidden = true;
+        $('#create').disabled = false;
+        showMenu(message, packet => {
+            $('#create').disabled = true;
+            socket.send(JSON.stringify(packet));
+        });
+        break;
     case 'welcome':
+        room = message.room || '';
+        solo = !!room && message.humans === 1;
+        $('#menu').hidden = $('#joinTable').hidden = true;
+        $('#history').hidden = false;
         if (message.token !== token) deal = undefined;
         remember(message.token);
         self = message.player;
         retries = 0;
         break;
     case 'lobby':
-        connection('Waiting for players', `${message.joined} of ${message.needed} players connected`);
+        connection(room ? 'Table ' + room.toUpperCase() : 'Waiting for players',
+            `${message.joined} of ${message.needed} players connected` +
+            (room ? '. Share the table code to invite the others.' : ''));
+        $('#back').hidden = false;
         break;
     case 'error':
         // A higher-priority call can supersede a choice in transit. Its
         // replacement state has already arrived, so leave that prompt alone.
         if (message.code === 'stale') break;
+        if (!$('#menu').hidden) {
+            $('#create').disabled = false;
+            $('#menuError').textContent = message.message;
+            break;
+        }
         if (message.code === 'token') {
             remember('');
             connect();
@@ -399,6 +465,8 @@ function receive(message) {
         turn = message.turn;
         pending = false;
         $('#connection').hidden = true;
+        // An unfinished multiplayer table needs the token to recover this seat.
+        $('#home').hidden = !solo && !view.finished;
         $('#table').hidden = $('footer').hidden = false;
         const discards = new Map();
         actions.forEach((action, i) => {
@@ -414,7 +482,11 @@ function receive(message) {
         showResult(view);
         showActions(view, actions);
         if (autoDiscard) discardTimer = setTimeout(() => act(0), 450);
-        if (view.finished) socket.onclose = null;
+        finished = view.finished;
+        if (finished) {
+            socket.onclose = null;
+            remember('');
+        }
         break;
     }
     }
@@ -442,7 +514,8 @@ function connect() {
     connection('Connecting to table…', '');
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     socket = new WebSocket(protocol + '//' + location.host + '/play');
-    socket.onopen = () => socket.send(JSON.stringify({type: 'join', version: 1, token}));
+    socket.onopen = () => socket.send(JSON.stringify(token || location.hash === '#join'
+        ? {type: 'join', version: 1, token, room} : {type: 'menu'}));
     socket.onmessage = event => receive(JSON.parse(event.data));
     socket.onclose = () => {
         const delay = Math.min(15, 2 ** retries++);

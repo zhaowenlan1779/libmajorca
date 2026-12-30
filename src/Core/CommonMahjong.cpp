@@ -290,6 +290,8 @@ void CommonMahjong::PlayerPick() {
 }
 
 void CommonMahjong::OnWallGame() {
+    // Declarations start with East. Payment priority still follows the final discard.
+    WallPaymentStartingPlayer = NextPickPlayer;
     PublishEvent({
         .Type = TranscriptEventType::WallGame,
     });
@@ -458,10 +460,23 @@ bool CommonMahjong::HandleWallGameDeclaration(int32 Player, FTranscriptEvent Eve
 
     if (NextPickPlayer == WallGameDeclarationStartingPlayer) {
         if (!CheckGameEnd()) {
+            std::vector<int32> Priority;
+            for (int32 i = 0; i < static_cast<int32>(GameInfo.PlayerStates.size()); ++i)
+                if (!GameInfo.PlayerStates[i].bSkipped)
+                    Priority.push_back(i);
+            std::sort(Priority.begin(), Priority.end(), [this](int32 A, int32 B) {
+                return WinPrecedes(A, B, WallPaymentStartingPlayer);
+            });
+            auto Settlement = GetWinMatcher().SettleWallGame(
+                TenPaiDeclarations, Priority, Options.bRepeatGameFeeOnlyOnFirstRon);
+            if (Settlement.CountsAsWin)
+                WallGameWinners = Settlement.Awardees;
+            std::vector<int32> Data{static_cast<int32>(GameEndReason::WallGame)};
+            Data.insert(Data.end(), Settlement.Awardees.begin(), Settlement.Awardees.end());
             Parent.OnGameEnd({
                 .Type = TranscriptEventType::GameEnd,
-                .Data = {static_cast<int32>(GameEndReason::WallGame)},
-                .ScoreChanges = GetWinMatcher().GetWallGameScoreChanges(TenPaiDeclarations),
+                .Data = std::move(Data),
+                .ScoreChanges = std::move(Settlement.ScoreChanges),
             });
         }
     } else {
@@ -480,41 +495,38 @@ std::vector<CommonMahjong::AllowedCalls> CommonMahjong::GetAllowedCalls() const 
     }
 
     std::vector<AllowedCalls> Out;
-    for (const auto& [Type, Ordering, Call] : Rules.Calls) {
-        if (!CanOfferCall(Type, *Call)) {
+    std::size_t GroupStart = 0;
+    for (const auto& [Type, Ordering, Call, bSamePriorityAsPrevious] : Rules.Calls) {
+        if (!bSamePriorityAsPrevious) {
+            GroupStart = Out.size();
+        }
+        if (Ordering == CallOrdering::BeforeDiscard || !CanOfferCall(Type, *Call)) {
             continue;
         }
-        if (Ordering == CallOrdering::BeforeDiscard) {
-            continue;
-        }
-        if (Ordering == CallOrdering::NextSeatOnly) {
-            if (Call->CheckCall(NextPickPlayer, SortedHands[NextPickPlayer])) {
-                Out.emplace_back(
-                    AllowedCalls{.Calls = {{NextPickPlayer, Type}}, .bAllowSimultaneous = false});
-            }
-        } else if (Ordering == CallOrdering::NearestSeatFirst) {
-            int32 Player = NextPickPlayer;
-            do {
-                if (Call->CheckCall(Player, SortedHands[Player])) {
-                    Out.emplace_back(
-                        AllowedCalls{.Calls = {{Player, Type}}, .bAllowSimultaneous = false});
+
+        auto Priority = GroupStart;
+        int32 Player = NextPickPlayer;
+        do {
+            if (Call->CheckCall(Player, SortedHands[Player])) {
+                if (Priority >= Out.size()) {
+                    Out.resize(Priority + 1);
+                    Out[Priority].bAllowSimultaneous = Ordering == CallOrdering::AllowSimultaneous;
                 }
-                Player = GetNextPlayer(Player);
-            } while (Player != NextPickPlayer);
-        } else {
-            AllowedCalls It{.bAllowSimultaneous = Ordering == CallOrdering::AllowSimultaneous};
-            int32 Player = NextPickPlayer;
-            do {
-                if (Call->CheckCall(Player, SortedHands[Player])) {
-                    It.Calls.emplace_back(Player, Type);
-                }
-                Player = GetNextPlayer(Player);
-            } while (Player != NextPickPlayer);
-            if (!It.Calls.empty()) {
-                Out.emplace_back(std::move(It));
+                auto& Group = Out[Priority];
+                assert(Group.bAllowSimultaneous == (Ordering == CallOrdering::AllowSimultaneous));
+                Group.Calls.emplace_back(Player, Type);
             }
-        }
+            if (Ordering == CallOrdering::NextSeatOnly) {
+                break;
+            }
+            // Reserve the same position for this seat across all calls in the group.
+            if (Ordering == CallOrdering::NearestSeatFirst) {
+                ++Priority;
+            }
+            Player = GetNextPlayer(Player);
+        } while (Player != NextPickPlayer);
     }
+    std::erase_if(Out, [](const AllowedCalls& Group) { return Group.Calls.empty(); });
     return Out;
 }
 
@@ -557,13 +569,13 @@ void CommonMahjong::PlayerChonbo(int32 Player, ChonboReason Reason) {
         });
 }
 
-bool CommonMahjong::WinPrecedes(int32 A, int32 B) const {
+bool CommonMahjong::WinPrecedes(int32 A, int32 B, int32 First) const {
     if (A == B)
         return false;
     if (Options.WinOrdering == CommonMahjongOptions::WinOrdering::OyaFirst)
         return GameInfo.CommonData.PlayerSeats[A] < GameInfo.CommonData.PlayerSeats[B];
 
-    int32 Player = NextPickPlayer;
+    int32 Player = First == -1 ? NextPickPlayer : First;
     while (Player != A && Player != B)
         Player = GetNextPlayer(Player);
     return Options.WinOrdering == CommonMahjongOptions::WinOrdering::NextSeatFirst ? Player == A

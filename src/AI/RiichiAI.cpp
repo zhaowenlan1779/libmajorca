@@ -32,7 +32,8 @@ struct Situation {
     bool Dealer = false;
     bool CanFinishFirst = false;
     int KnownDora = 0;
-    Situation(const FGameInfo& G, int Self, const CommonMahjongOptions& Rules) {
+    Situation(const CommonMahjongPlayer& View, int Self, const CommonMahjongOptions& Rules) {
+        const auto& G = View.GameInfo;
         const auto& C = G.CommonData;
         Dealer = C.PlayerSeats[Self] == 0;
         Final = C.SetIndex > Rules.RegularNumSets ||
@@ -40,7 +41,7 @@ struct Situation {
         const int Mine = G.PlayerPersistentStates[Self].Score;
         for (int I = 0; I < static_cast<int>(G.PlayerStates.size()); ++I) {
             int Delta = G.PlayerPersistentStates[I].Score - Mine;
-            if (Delta > 0 || (Delta == 0 && I != Self && (!Rules.bTopGoesToFirstPlayer || I < Self))) {
+            if (View.RanksAhead(I, Self)) {
                 ++Place;
                 if (!Gap || Delta < Gap)
                     Gap = Delta;
@@ -400,7 +401,7 @@ std::vector<Evaluation> RankDiscards(CommonMahjongPlayer& View, int Self,
     for (auto T : G.DoraIndicators)
         if (int I = Dora(Index(T)); I >= 0)
             ++Bonus[I];
-    Situation S(G, Self, Rules.CommonOptions);
+    Situation S(View, Self, Rules.CommonOptions);
     S.KnownDora = UnavailableDora(G, Self, Bonus);
     std::vector<Opponent> Others;
     if (Policy == Style::Balanced && !State.bRiichi) {
@@ -495,7 +496,7 @@ FTranscriptEvent Decide(CommonMahjongPlayer& View, int Self, const RiichiMahjong
                         Style Policy, Command Cmd, Weights Tuning) {
     const auto& G = View.GameInfo;
     const auto& Scorer = View.GetWinMatcher();
-    const Situation S(G, Self, Rules.CommonOptions);
+    const Situation S(View, Self, Rules.CommonOptions);
     if (Cmd == Command::ReadyForGameEnd)
         return {.Type = Event::GameEndOk, .Player = Self, .Data = {!S.CanFinishFirst}};
     if (Cmd == Command::ReadyForWallGameDeclaration)
@@ -523,6 +524,16 @@ FTranscriptEvent Decide(CommonMahjongPlayer& View, int Self, const RiichiMahjong
     if (Ranked.empty())
         throw std::logic_error("No penalty-free Riichi discard");
     const auto& Best = Ranked.front();
+    for (const auto& [Type, Allowed] : Calls) {
+        if (Type != CallType::Flower)
+            continue;
+        for (const auto& Candidate : Allowed.Calls) {
+            auto Hand = G.PlayerStates[Self].Hand;
+            EraseSingle(Hand.PureHand, Candidate.Event.Tiles.front());
+            if (Shanten(CountTiles(Hand.PureHand), ExposureCount(Hand)) <= Best.Hand.Shanten)
+                return Candidate.Event;
+        }
+    }
     if (auto Abort = First(Calls, CallType::DeclareNoGame);
         Abort && Best.Hand.Shanten >= 3 && !(S.Final && S.Place == 4))
         return *Abort;

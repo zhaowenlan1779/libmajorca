@@ -24,6 +24,8 @@ std::string_view CallLabel(CallType Type) {
         return "Ron";
     case CallType::Tsumo:
         return "Tsumo";
+    case CallType::Flower:
+        return "Nuki";
     case CallType::DeclareNoGame:
         return "Nine nines";
     default:

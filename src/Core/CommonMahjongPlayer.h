@@ -25,6 +25,14 @@ public:
         return State == GameState::MatchEnd;
     }
 
+    bool RanksAhead(int32 A, int32 B) const {
+        const auto& Opening = MatchTranscript.empty() ? GameInfo.CommonData
+                                                       : MatchTranscript.front().CommonData;
+        const auto& Scores = GameInfo.PlayerPersistentStates;
+        return Options.RanksAhead(Scores[A].Score, Opening.PlayerSeats[A], Scores[B].Score,
+                                  Opening.PlayerSeats[B]);
+    }
+
 protected:
     virtual void ProcessEvent(FTranscriptEvent Event) override;
 

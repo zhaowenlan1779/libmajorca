@@ -23,6 +23,7 @@ struct MahjongGameView {
     int32 NextDiscardPlayer = -1;
     int32 NextPickNumTiles = -1;
     bool bNextPickFromBack = false;
+    int32 MaxBackDraws = std::numeric_limits<int32>::max();
 
     virtual ~MahjongGameView();
 
@@ -76,6 +77,9 @@ struct MahjongRules {
         CallType Type;
         CallOrdering Ordering;
         std::unique_ptr<MahjongCall> Handler;
+        // Join the preceding rule's priority group, even when it has no eligible callers.
+        // Entries in a group must agree on whether responses are simultaneous.
+        bool bSamePriorityAsPrevious = false;
     };
 
     // Handlers may reference both dependencies, so destroy them first.

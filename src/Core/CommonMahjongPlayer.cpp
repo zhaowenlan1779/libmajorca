@@ -21,6 +21,7 @@ void CommonMahjongPlayer::ProcessEvent(FTranscriptEvent Event) {
                 static_cast<int32>(Event.Type));
 
     if (Event.Type == TranscriptEventType::MatchEnd) {
+        RecordEventAndScore(Event);
         State = GameState::MatchEnd;
         CurrentAllowedCalls.clear();
         System.Frontend->ProcessCommand(MahjongFrontend::Command::CancelReady);
@@ -138,15 +139,14 @@ void CommonMahjongPlayer::UpdateAllowedCalls() {
     SortHand(SortedHand);
 
     CurrentAllowedCalls.clear();
-    for (const auto& [Type, Ordering, Call] : Rules.Calls) {
-        if (!CanOfferCall(Type, *Call)) {
+    for (const auto& Entry : Rules.Calls) {
+        if (!CanOfferCall(Entry.Type, *Entry.Handler) ||
+            !IsCallPermitted(*this, Entry.Ordering, System.SelfPlayerIdx)) {
             continue;
         }
-        if (IsCallPermitted(*this, Ordering, System.SelfPlayerIdx)) {
-            if (auto Events = Call->GetAllowedEvents(System.SelfPlayerIdx, SortedHand);
-                !Events.Calls.empty()) {
-                CurrentAllowedCalls.emplace_back(Type, std::move(Events));
-            }
+        auto Events = Entry.Handler->GetAllowedEvents(System.SelfPlayerIdx, SortedHand);
+        if (!Events.Calls.empty()) {
+            CurrentAllowedCalls.emplace_back(Entry.Type, std::move(Events));
         }
     }
 }

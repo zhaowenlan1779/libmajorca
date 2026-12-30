@@ -1,9 +1,9 @@
 # Hosting a table
 
-One server runs one four-player Riichi match in memory. Restart it to start a fresh
-match. The host runs the match, the C++ player for each seat and any bots. The
-browser only renders its own table and submits choices. The existing terminal
-frontend can join the same table or continue running its original offline game.
+One server hosts independent four-player Riichi matches in memory. The host
+runs each match, the C++ player for each seat and any bots. The browser
+renders its own table and submits choices. The default table also accepts
+the terminal client, which can still run offline.
 
 [`Network`](../Network) provides the shared event codec and the native client's
 connection to a remote game. `FrontendWeb` owns the HTTP listener, WebSocket
@@ -35,17 +35,24 @@ them, or run from the repository root with `--assets src/FrontendWeb/assets` and
 
 ## Start and join
 
-The default command `./build/bin/majorca-server` starts a solo game at
-[http://127.0.0.1:8080/](http://127.0.0.1:8080/). For two people and two
-bots on a trusted LAN, substitute the host's actual LAN address for the
-example address below.
+Run `./build/bin/majorca-server` and open [the menu](http://127.0.0.1:8080/).
+Pick a preset, adjust the rules, choose how many people will play and select
+**Create table**. A solo match starts immediately. For multiplayer, share
+the eight-character code with the other players. They open the same server
+and select **Join table**. After final standings choose **Main menu** to
+start a new match.
+
+For two people and two bots on a trusted LAN, substitute the host's actual
+LAN address for the example address below.
 
 ```sh
 ./build/bin/majorca-server --bind 192.168.1.23 --port 8080 --humans 2
 ```
 
-Each person opens `http://192.168.1.23:8080/` in a fresh browser tab or uses
-the terminal client from the same build.
+For a mixed browser and terminal game, browser players choose **Join table**
+then **Join server’s default table** (or visit `http://192.168.1.23:8080/#join`).
+This unnamed table uses the command-line settings. Custom rooms require
+the browser because the native client runs its own standard rules.
 
 ```sh
 ./build/bin/frontend --connect 192.168.1.23 8080
@@ -78,7 +85,76 @@ on refresh or a temporary outage. Keep that tab open. If the terminal
 client detects a disconnect during play, it prints a private browser link
 to recover the same seat while the host is still running. Anyone with the
 token can resume the disconnected seat. A disconnected seat waits for
-its owner. Losing the token permanently can require restarting the match.
+its owner. An empty custom match expires after 30 minutes. Losing the token
+permanently can require starting a new table.
+
+## Presets and scoring
+
+**House** starts with the server's ordinary four-player configuration. The
+other presets target untimed four-player play. The menu exposes common
+settings in seven groups. Choosing another preset resets the edits.
+
+| Preset | Points in / return | Uma | Multiple Ron | Nagashi |
+| --- | --- | --- | --- | --- |
+| [Mahjong Soul ranked](https://mahjongsoul.com/news/46/) | 25k / 25k | 15–5 | Pay all | Yes |
+| [Tenhou ranked, open tanyao and red fives](https://tenhou.net/man/) | 25k / 30k | 20–10 | Pay two, abort three | Yes |
+| [WRC 2025](https://www.worldriichi.org/wrc-rules) | 30k / 30k | 15–5 | Nearest only | No |
+
+The online presets award honba and deposits to the first Ron, stop a leading
+last dealer at the target, and break ties by initial seats. Both delay open
+and added kong indicators and allow a change of form in riichi if waits stay
+the same. Mahjong Soul allows thirteen orphans to rob a concealed kong and
+uses the most valuable winning tile for a heavenly hand. Tenhou applies
+responsibility to the entire hand. Final results in parentheses include
+the return adjustment, oka and placement bonus in raw points.
+
+WRC has no red fives, abortive draws, bankruptcy or extension. Riichi
+can be declared late or below 1,000 points. WRC preserves hand structure
+on riichi kongs, rounds 1,920 up to mangan, counts a double wind pair as
+2 fu, and sets standalone renhou to five han. Under **Scoring & dora**,
+choose a different han value or enter zero to disable renhou. The engine
+compares renhou alone with the ordinary hand including its bonuses.
+Each must independently meet the yaku minimum. WRC splits tied placement
+bonuses and leaves end deposits on the table. The server uses receipt
+order for competing meld calls, with
+Ron always taking priority. It cannot judge simultaneous spoken calls.
+Match clocks, tournament bells, physical table penalties and account
+rankings are outside these presets.
+
+Under **Match → Tied scores**, choose the earlier or later seat in East 1,
+or split ties. With **Split ties**, joint leaders count as first for dealer
+stop decisions. Tied players share their placement bonuses, including any
+oka for first place. If the table awards remaining deposits, joint leaders
+share those too. Indivisible points go in opening seat order.
+
+### Nagashi mangan
+
+Each player with at least one discard, all terminals or honors and none
+taken, receives a separate tsumo payment. Calling another player's discard
+is allowed. Base points default to 2,000. Both online presets replace
+tenpai payments, use tenpai for dealer continuation and carry deposits
+forward without paying honba. The editor lets you change each choice
+independently. With several qualifying players, the configured winner order
+starts from the final discard by default. Only the first gets any awarded
+deposits. The multiple-Ron fee setting controls honba.
+
+### Flowers and nuki
+
+Choose any of the 34 ordinary tile kinds in **Flowers & nuki**. Selecting a
+five includes its red copy. Selecting nothing disables nuki. The C++ options
+also accept actual flower tiles in a custom wall via `Flower.NukiTiles`.
+Extraction is optional and preserves a closed hand. After riichi only the
+draw can be extracted. A successful extraction draws a replacement. After
+the four standard replacement tiles are used, further replacements come
+from the front to protect the dora and ura indicators.
+
+The editor accepts han in steps of 0.5. The engine stores half-han units
+in `WinOptions.HalfHanPerFlower` and truncates the total once. Three flowers
+at 0.5 give one bonus han. Like dora, these bonuses cannot satisfy a yaku
+requirement and do not add to yakuman. `FuPerFlower` applies before ordinary
+fu rounding and adds directly to the fixed 25 fu of seven pairs. You may
+independently enable rinshan on the replacement draw, Ron on the extraction
+and chankan on that Ron.
 
 ## Automatic play
 
@@ -114,16 +190,19 @@ client and the browser a shared transport. A WebAssembly port would still
 need a [browser-compatible networking API](https://emscripten.org/docs/porting/networking.html).
 The hosted C++ player also keeps hand analysis and rule checks out of JavaScript.
 
-The HTTP listener serves only `/`, `/style.css`, `/app.js`, `/tiles.js` and `/riichi.svg`.
+The HTTP listener serves only `/`, `/style.css`, `/app.js`, `/menu.js`, `/tiles.js` and `/riichi.svg`.
 Upgrade `/play` to a WebSocket. Browser origins must match the HTTP host.
 Native clients omit Origin. Each message is one UTF-8 JSON text frame.
 Incoming messages are limited to 64 KiB. Connections have timeouts and bounded
 write queues. The table processes actions serially and sends state after
 each synchronous backend operation has finished.
 
-1. Send `{"type":"join","version":1,"token":""}`. A fresh native client adds
+1. Send `{"type":"menu"}` for field definitions and presets. Create a room
+   with e.g. `{"type":"create","version":1,"humans":2,"preset":"soul","rules":{"nuki":["4z"],"halfHan":1}}`.
+   Alternatively send `{"type":"join","version":1,"token":""}`, adding
+   `room` for a named table. A fresh native client adds
    `"native":true`. A browser resuming a seat supplies its previous token.
-2. The server sends `welcome` with `player` (0 to 3), `version`, `token` and
+2. The server sends `welcome` with `player` (0 to 3), `room`, `version`, `token` and
    the three rule switches. A `lobby` message reports `joined` and `needed`.
 3. A `state` message holds the seat's `turn`, `events` since the previous
    update and `actions`. For browsers it also contains a fresh `view` with

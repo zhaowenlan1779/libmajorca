@@ -16,6 +16,8 @@ class DummyCommonMahjong : public CommonMahjong {
 public:
     using CommonMahjong::CommonMahjong;
     using CommonMahjong::ExecuteCall;
+    using CommonMahjong::GetAllowedCalls;
+    using CommonMahjong::Rules;
 
     void RegisterCall(CallType Type, std::unique_ptr<MahjongCall> Call) {
         Rules.Calls.emplace_back(Type, CallOrdering::NoOrdering, std::move(Call));

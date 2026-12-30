@@ -71,6 +71,7 @@ enum class RiichiPatterns {
     UraDora,
     AkaDora,
     AllAkaBonus,
+    FlowerBonus,
 };
 
 constexpr int32 RiichiPatternGroupID = 0;

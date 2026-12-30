@@ -28,6 +28,10 @@ MahjongRules MakeRiichiRules(CommonMahjongCommon& View, const RiichiMahjongOptio
     Rules.Matcher = std::make_unique<RiichiWinMatcher>(View, Options.PatternOptions, WinOptions);
     auto& Matcher = *Rules.Matcher;
     auto& Calls = Rules.Calls;
+    View.MaxBackDraws = Options.GeneralOptions.FirstDoraLocationFromBack - 1;
+    if (!Options.Flower.NukiTiles.empty())
+        Calls.emplace_back(CallType::Flower, CallOrdering::BeforeDiscard,
+                           std::make_unique<Flower>(View, Options.Flower));
     Calls.emplace_back(CallType::Ron, CallOrdering::AllowSimultaneous,
                        std::make_unique<Ron>(View, Matcher, Options.Ron));
     const auto CanDiscard = [Rules = RiichiDiscardRules(Options)](const FExposure& Exposure,
@@ -38,10 +42,12 @@ MahjongRules MakeRiichiRules(CommonMahjongCommon& View, const RiichiMahjongOptio
     auto PungCall = std::make_unique<Pung>(View, false);
     auto ChowCall = std::make_unique<Chow>(View, false);
     PungCall->CanDiscardAfter = ChowCall->CanDiscardAfter = CanDiscard;
+    const bool bFirstMeldCallWins = Options.CommonOptions.bFirstMeldCallWins;
     Calls.emplace_back(CallType::Pung, CallOrdering::NoOrdering, std::move(PungCall));
     Calls.emplace_back(CallType::OpenKong, CallOrdering::NoOrdering,
-                       std::make_unique<OpenKong>(View, false));
-    Calls.emplace_back(CallType::Chow, CallOrdering::NextSeatOnly, std::move(ChowCall));
+                       std::make_unique<OpenKong>(View, false), bFirstMeldCallWins);
+    Calls.emplace_back(CallType::Chow, CallOrdering::NextSeatOnly, std::move(ChowCall),
+                       bFirstMeldCallWins);
     Calls.emplace_back(CallType::Tsumo, CallOrdering::BeforeDiscard,
                        std::make_unique<Tsumo>(View, Matcher, Options.Tsumo));
     auto Declaration = Options.Riichi;
@@ -235,6 +241,13 @@ void RiichiMahjong::ExecuteCall(FTranscriptEvent Event, bool bIsSecondPhase) {
     bool bShouldAddDora = false;
     bool bShouldAddImmediately = false;
     const auto Type = static_cast<CallType>(Event.Data.front());
+    // A second successful kong reveals the previous delayed indicator before
+    // the new replacement draw, even if the player never discarded.
+    if (IsKongCall(Type) && (bIsSecondPhase || !Rules.FindCall(Type)->ShouldDelayExecution()) &&
+        (NumDorasPending || NumUrasPending)) {
+        AddDoras(NumDorasPending, NumUrasPending);
+        NumDorasPending = NumUrasPending = 0;
+    }
     if (Type == CallType::ConcealedKong) {
         bShouldAddDora = bIsSecondPhase || !Rules.FindCall(Type)->ShouldDelayExecution();
         bShouldAddImmediately = RiichiOptions.bAddDoraImmediatelyForConcealedKong;
@@ -292,5 +305,67 @@ RiichiMahjongOptions StandardRiichiOptions() {
                 .AllTiles = ParseTilesSpec("123456789m123456789s123456789p1234567z"),
                 .WallTiles = ParseTilesSpec(
                     "111122223333444455506666777788889999m111122223333444455506666777788889999s"
-                    "111122223333444455506666777788889999p1111222233334444555566667777z")}};
+                    "111122223333444455506666777788889999p1111222233334444555566667777z")},
+            .WinOptions = {.Nagashi = {.Enabled = true}}};
+}
+
+RiichiMahjongOptions PresetRiichiOptions(RiichiPreset Preset) {
+    auto Rules = StandardRiichiOptions();
+    auto& C = Rules.CommonOptions;
+    auto& W = Rules.WinOptions;
+    W.YakumanResponsibility = {ToPatternID(RiichiPatterns::MajorDragons),
+                              ToPatternID(RiichiPatterns::MajorWinds)};
+    C.PlacementBonus = {15000, 5000, -5000, -15000};
+    W.bAllowDoubleYakuman = Preset == RiichiPreset::MahjongSoul;
+    Rules.Riichi.bCancelIfRon = true;
+    if (Preset == RiichiPreset::WRC2025) {
+        C.StartScore.assign(4, 30000);
+        C.ReturnScore = 30000;
+        C.Ties = CommonMahjongOptions::TiePolicy::SplitTies;
+        C.MaxNumSets = C.RegularNumSets;
+        C.MinScore = std::numeric_limits<int32>::min();
+        C.DoubleRon = C.TripleRon = CommonMahjongOptions::MultiRonOption::AllowOne;
+        C.bFirstMeldCallWins = true;
+        C.bAutoDetermineTenPai = false;
+        for (auto& Tile : C.WallTiles)
+            Tile.Type = TileType::Normal;
+        W.TotalNumAkas = 0;
+        W.Nagashi.Enabled = false;
+        W.bCountDoubleWindPairs = false;
+        W.YakumanResponsibility.push_back(ToPatternID(RiichiPatterns::FourKongs));
+        W.bResponsibilityPaysRepeatFeeForTsumo = true;
+        W.bResponsibilityForcePayRepeatFeeWhenFullyCovered = false;
+        Rules.PatternOptions.HumanWinHan = 5;
+        W.bStandaloneHumanWin = true;
+        Rules.Riichi.bAllowNegative = true;
+        Rules.Riichi.MinRemainingTiles = 0;
+        Rules.NoGame.bAllowNineNine = false;
+        Rules.NoGame.bAbortOnFourRiichi = false;
+        Rules.NoGame.bAbortOnFourWinds = false;
+        Rules.NoGame.FourKongs = NoGameOptions::FourKongsTiming::Disabled;
+    } else {
+        C.OyaEndGameOnLastWin = C.OyaEndGameOnLastTenPai =
+            CommonMahjongOptions::OyaOption::AlwaysIfTop;
+        C.bRequireTargetForDealerStop = true;
+        C.bAwardFinalDeposits = true;
+        C.bRepeatGameFeeOnlyOnFirstRon = true;
+        W.RoundUpManKan = 2000;
+        W.WaitOptions.LimitNumRealTilesInHand = -1;
+        W.bResponsibilityPaysRepeatFeeForRon = W.bResponsibilityPaysRepeatFeeForTsumo = true;
+        W.bResponsibilityPaysRepeatFeeForRonOnCombineYakuman = true;
+        W.bResponsibilityPaysRepeatFeeForTsumoOnCombineYakuman = true;
+        Rules.ConcealedKong.bDisallowChangingFormAfterRiichi = false;
+        Rules.GeneralOptions.bAddDoraImmediatelyForOpenKong = false;
+        Rules.GeneralOptions.bAddDoraImmediatelyForSemiOpenKong = false;
+        if (Preset == RiichiPreset::Tenhou) {
+            C.ReturnScore = 30000;
+            C.PlacementBonus = {20000, 10000, -10000, -20000};
+            W.bResponsibilityForFullValue = true;
+        } else {
+            C.TripleRon = CommonMahjongOptions::MultiRonOption::AllowAll;
+            W.bBestTileOnOpeningWin = true;
+            W.bAllowStealConcealedKongFourteenCardinals = true;
+        }
+    }
+    return Rules;
 }

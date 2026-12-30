@@ -1,4 +1,4 @@
-add_library(majorca_web STATIC Listener.cpp Table.cpp Choices.cpp WebView.cpp)
+add_library(majorca_web STATIC Listener.cpp Lobby.cpp RuleForm.cpp Table.cpp Choices.cpp WebView.cpp)
 target_link_libraries(majorca_web PUBLIC majorca_net majorca_ai)
 if(WIN32)
     target_compile_definitions(majorca_web PRIVATE _WIN32_WINNT=0x0A00)

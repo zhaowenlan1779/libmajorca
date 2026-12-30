@@ -34,7 +34,16 @@ RiichiWinMatcher::RiichiWinMatcher(MahjongGameView& InParent,
 RiichiWinMatcher::~RiichiWinMatcher() = default;
 
 static bool IsCardinal(const FTile& Tile) {
-    return Tile.Suit == TileSuit::Symbols || Tile.Rank == 1 || Tile.Rank == 9;
+    return Tile.Suit == TileSuit::Symbols ||
+           (IsNumberedSuit(Tile.Suit) && (Tile.Rank == 1 || Tile.Rank == 9));
+}
+
+static int32 CountFlowers(const FHand& Hand) {
+    int32 Count = 0;
+    for (const auto& Exposure : Hand.Exposures)
+        if (Exposure.Type == ExposureType::Flowers)
+            Count += static_cast<int32>(Exposure.Tiles.size());
+    return Count;
 }
 
 int32 RiichiWinMatcher::GetBaseValue(int32 Player, const Combination& Combination) const {
@@ -70,15 +79,16 @@ int32 RiichiWinMatcher::GetBaseValue(int32 Player, const Combination& Combinatio
 }
 
 int32 RiichiWinMatcher::ComputeBase(int32 Player,
-                                    const CombinationSearchResult& Combinations) const {
+                                    const CombinationSearchResult& Combinations, int32 Flowers) const {
 
     if (Combinations.Combinations.empty()) {
         // A win awarded without a complete hand has no fu.
         return 0;
     }
+    const auto Bonus = Flowers * RiichiOptions.FuPerFlower;
     if (Combinations.Combinations.size() != 5) {
         // Special form
-        return 25;
+        return 25 + Bonus;
     }
 
     const bool bTsumo = IsTsumo();
@@ -115,7 +125,7 @@ int32 RiichiWinMatcher::ComputeBase(int32 Player,
     }
 
     // Round up to next 10
-    return (Score + 9) / 10 * 10;
+    return (Score + Bonus + 9) / 10 * 10;
 }
 
 std::optional<FPattern> RiichiWinMatcher::FindPattern(int32 Player, const FHand& SortedHand,
@@ -272,7 +282,7 @@ std::optional<WinningCombination> RiichiWinMatcher::ScoreWinCommonPatternsOnly(
             // Check the common yaku before ScorePatterns adds bonus tiles.
             if (!CheckMinimumHan(Out))
                 continue;
-            auto Win = ScorePatterns(Player, Result, Out);
+            auto Win = ScorePatterns(Player, Result, std::move(Out));
             if (!BestWin.has_value() || BestWin < Win) {
                 BestWin = std::move(Win);
             }
@@ -331,9 +341,32 @@ std::vector<FTile> RiichiWinMatcher::GetDoras(const std::vector<FTile>& DoraIndi
 
 WinningCombination RiichiWinMatcher::ScorePatterns(int32 Player,
                                                    const CombinationSearchResult& Combinations,
-                                                   const std::vector<FPattern>& InPatterns) const {
+                                                   std::vector<FPattern> InPatterns) const {
+    if (RiichiOptions.bStandaloneHumanWin) {
+        const auto Human = std::find_if(InPatterns.begin(), InPatterns.end(), [](const auto& P) {
+            return P.PatternId == ToPatternID(RiichiPatterns::HumanWin);
+        });
+        if (Human != InPatterns.end()) {
+            const auto Standalone = *Human;
+            InPatterns.erase(Human);
+            if (Standalone.BaseScore >= RiichiOptions.MinRequiredHan) {
+                auto Renhou = ScorePatternSet(Player, Combinations, {Standalone}, false);
+                if (!CheckMinimumHan(InPatterns))
+                    return Renhou;
+                auto Ordinary = ScorePatternSet(Player, Combinations, std::move(InPatterns), true);
+                return Ordinary > Renhou ? std::move(Ordinary) : std::move(Renhou);
+            }
+        }
+    }
+    return ScorePatternSet(Player, Combinations, std::move(InPatterns), true);
+}
 
-    WinningCombination Out{.Fu = ComputeBase(Player, Combinations), .Patterns = InPatterns};
+WinningCombination RiichiWinMatcher::ScorePatternSet(
+    int32 Player, const CombinationSearchResult& Combinations, std::vector<FPattern> InPatterns,
+    bool IncludeBonuses) const {
+    const auto Flowers = IncludeBonuses ? CountFlowers(GameInfo().PlayerStates[Player].Hand) : 0;
+    WinningCombination Out{.Fu = ComputeBase(Player, Combinations, Flowers),
+                           .Patterns = std::move(InPatterns)};
     for (const auto& Pattern : Out.Patterns) {
         Out.Han += Pattern.BaseScore;
     }
@@ -347,7 +380,13 @@ WinningCombination RiichiWinMatcher::ScorePatterns(int32 Player,
     }
 
     // Doras; do not count dora for yakuman
-    if (Out.Han < 1000) {
+    if (IncludeBonuses && Out.Han < 1000) {
+        const int32 Bonus = Flowers * RiichiOptions.HalfHanPerFlower / 2;
+        if (Bonus > 0) {
+            Out.Patterns.push_back({.PatternId = ToPatternID(RiichiPatterns::FlowerBonus),
+                                    .BaseScore = Bonus});
+            Out.Han += Bonus;
+        }
         int32 TotalDoras = 0;
         int32 TotalUras = 0;
         int32 TotalAkas = 0;
@@ -444,14 +483,14 @@ std::optional<CombinationSearchResult> RiichiWinMatcher::ValidateSpecial(
                                      .OriginalTiles = ParseTilesSpec("19m19s19p1234567z")}}};
 }
 
-std::pair<int32, int32> RiichiWinMatcher::ComputeResponsibility(
+std::map<int32, int32> RiichiWinMatcher::ComputeResponsibility(
     int32 Player, const WinningCombination& Win) const {
     if (Win.BaseScore < RiichiOptions.YakumanBaseScore) {
-        return {-1, 0};
+        return {};
     }
 
-    int32 ResponsibilityBearer = -1;
-    int32 ResponsibilityScore = 0;
+    std::map<int32, int32> Shares;
+    int32 Remaining = Win.BaseScore;
 
     for (const auto& Pattern : Win.Patterns) {
         if (std::find(RiichiOptions.YakumanResponsibility.begin(),
@@ -492,16 +531,18 @@ std::pair<int32, int32> RiichiWinMatcher::ComputeResponsibility(
                 break;
             }
 
-            ResponsibilityBearer = Exposure.FromPlayer;
-            ResponsibilityScore += RiichiOptions.YakumanBaseScore * Pattern.BaseScore / 1000;
+            if (RiichiOptions.bResponsibilityForFullValue)
+                return {{Exposure.FromPlayer, Win.BaseScore}};
+            const auto Amount =
+                std::min(Remaining, RiichiOptions.YakumanBaseScore * Pattern.BaseScore / 1000);
+            Shares[Exposure.FromPlayer] += Amount;
+            Remaining -= Amount;
+            if (!Remaining)
+                return Shares;
+            break;
         }
     }
-
-    if (RiichiOptions.bResponsibilityForFullValue && ResponsibilityBearer != -1) {
-        ResponsibilityScore = Win.BaseScore;
-    }
-    ResponsibilityScore = std::min(Win.BaseScore, ResponsibilityScore);
-    return {ResponsibilityBearer, ResponsibilityScore};
+    return Shares;
 }
 
 std::vector<int32> RiichiWinMatcher::CalculateScoreChanges(const FTranscriptEvent& Event,
@@ -529,8 +570,14 @@ std::vector<int32> RiichiWinMatcher::CalculateScoreChanges(const FTranscriptEven
         }
     }
 
+    const auto& Common = GameInfo().CommonData;
+    return Payment(Player, Thrower, Win, Common.GameRepeatIndex, Common.RiichiAmount);
+}
+
+std::vector<int32> RiichiWinMatcher::Payment(int32 Player, int32 Thrower,
+                                             const WinningCombination& Win, int32 RepeatCount,
+                                             int32 Deposits) const {
     int32 BaseScore = Win.BaseScore;
-    int32 RepeatCount = GameInfo().CommonData.GameRepeatIndex;
 
     const auto& PlayerSeats = GameInfo().CommonData.PlayerSeats;
     const auto& PlayerStates = GameInfo().PlayerStates;
@@ -558,10 +605,11 @@ std::vector<int32> RiichiWinMatcher::CalculateScoreChanges(const FTranscriptEven
     }
 
     // Check for responsibility
-    auto [ResponsibilityBearer, ResponsibilityScore] = ComputeResponsibility(Player, Win);
-
-    if (ResponsibilityBearer != -1 && (!RiichiOptions.bNoResponsibilityForSkippedPlayers ||
-                                       !PlayerStates[ResponsibilityBearer].bSkipped)) {
+    for (auto [ResponsibilityBearer, Share] : ComputeResponsibility(Player, Win)) {
+        if (RiichiOptions.bNoResponsibilityForSkippedPlayers &&
+            PlayerStates[ResponsibilityBearer].bSkipped)
+            continue;
+        int32 ResponsibilityScore = Share;
         if (Thrower != -1) {
             ResponsibilityScore /= 2;
         }
@@ -652,7 +700,7 @@ std::vector<int32> RiichiWinMatcher::CalculateScoreChanges(const FTranscriptEven
                        RiichiOptions.ScoreResolution * RiichiOptions.ScoreResolution;
         TotalPlus += -RawScores[i];
     }
-    RawScores[Player] = TotalPlus + GameInfo().CommonData.RiichiAmount;
+    RawScores[Player] = TotalPlus + Deposits;
     return RawScores;
 }
 
@@ -718,6 +766,13 @@ bool RiichiWinMatcher::CheckMinimumHan(const std::vector<FPattern>& InPatterns) 
 
     int32 TotalHan = 0;
     for (const auto& Pattern : InPatterns) {
+        // A standalone yaku cannot contribute to the ordinary hand's minimum.
+        if (RiichiOptions.bStandaloneHumanWin &&
+            Pattern.PatternId == ToPatternID(RiichiPatterns::HumanWin)) {
+            if (Pattern.BaseScore >= RiichiOptions.MinRequiredHan)
+                return true;
+            continue;
+        }
         if (!RiichiOptions.bDisallowSituationalYakusOnly ||
             !SituationalYakuIDs.count(Pattern.PatternId)) {
             TotalHan += Pattern.BaseScore;
@@ -793,6 +848,21 @@ std::optional<WinningCombination> RiichiWinMatcher::ScoreWin(
     WinSnapshot = InWinSnapshot;
     SCOPE_EXIT({ WinSnapshot = nullptr; });
 
+    if (RiichiOptions.bBestTileOnOpeningWin && !ExitEarly && IsTsumoAllowed(Player) &&
+        Transcript().back().Tiles.size() == 14 && GameInfo().CommonData.PlayerSeats[Player] == 0) {
+        std::optional<WinningCombination> Best;
+        for (const auto& Tile : std::set<FTile>(SortedHand.PureHand.begin(), SortedHand.PureHand.end())) {
+            auto Score = ScoreWithLastTile(Player, SortedHand, Tile, false);
+            if (Score > Best)
+                Best = std::move(Score);
+        }
+        return Best;
+    }
+    return ScoreWithLastTile(Player, SortedHand, LastTile, ExitEarly);
+}
+
+std::optional<WinningCombination> RiichiWinMatcher::ScoreWithLastTile(
+    int32 Player, const FHand& SortedHand, const std::optional<FTile>& LastTile, bool ExitEarly) const {
     if (IsFourKongsTsumoWithoutPair(Player, SortedHand)) {
         // Use the registered yakuman value without matching any other patterns.
         for (const auto& [Id, Pattern, Children] : Patterns) {
@@ -862,7 +932,7 @@ std::optional<WinningCombination> RiichiWinMatcher::ScoreWin(
         for (const auto& Result : Combs) {
             auto CombPatterns = FindPatterns(Player, SortedHand, Result,
                                              RiichiOptions.bIgnoreAtoTsukeYakuInScoring);
-            auto Win = ScorePatterns(Player, Result, CombPatterns);
+            auto Win = ScorePatterns(Player, Result, std::move(CombPatterns));
             if (!BestWin.has_value() || BestWin < Win) {
                 BestWin = std::move(Win);
                 if (ExitEarly) {
@@ -1297,6 +1367,42 @@ std::vector<int32> RiichiWinMatcher::GetChonboScoreChanges(int32 Player) const {
     }
     RawScores[Player] = TotalMinus;
     return RawScores;
+}
+
+WallGameSettlement RiichiWinMatcher::SettleWallGame(const std::vector<int32>& TenPai,
+                                                    std::span<const int32> Priority,
+                                                    bool FirstRepeatFeeOnly) const {
+    const auto& Rule = RiichiOptions.Nagashi;
+    const auto& Info = GameInfo();
+    WallGameSettlement Result;
+    if (Rule.Enabled) {
+        for (const auto Player : Priority) {
+            const auto& State = Info.PlayerStates[Player];
+            const auto& River = State.Discards;
+            if (!State.bDisqualified && !River.Tiles.empty() &&
+                std::all_of(River.Tiles.begin(), River.Tiles.end(), IsCardinal) &&
+                std::find(River.TileOrientations.begin(), River.TileOrientations.end(),
+                          TileOrientation::Taken) == River.TileOrientations.end())
+                Result.Awardees.push_back(Player);
+        }
+    }
+    if (Result.Awardees.empty() || !Rule.ReplaceWallPayment)
+        Result.ScoreChanges = GetWallGameScoreChanges(TenPai);
+    else
+        Result.ScoreChanges.resize(Info.PlayerStates.size());
+
+    Result.CountsAsWin = Rule.CountsAsWin;
+    int32 Deposits = Rule.AwardDeposits ? Info.CommonData.RiichiAmount : 0;
+    int32 Repeats = Rule.AwardRepeatFees ? Info.CommonData.GameRepeatIndex : 0;
+    for (const auto Player : Result.Awardees) {
+        const auto Changes = Payment(Player, -1, {.BaseScore = Rule.BaseScore}, Repeats, Deposits);
+        for (std::size_t i = 0; i < Changes.size(); ++i)
+            Result.ScoreChanges[i] += Changes[i];
+        Deposits = 0;
+        if (FirstRepeatFeeOnly)
+            Repeats = 0;
+    }
+    return Result;
 }
 
 std::vector<int32> RiichiWinMatcher::GetWallGameScoreChanges(

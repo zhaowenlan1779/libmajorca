@@ -1097,8 +1097,6 @@ static void DrawWinningHand(WINDOW* Window, int Width, const FHand& Hand,
         X += 2;
     Add(Winner, TileOrientation::Normal, HighlightType::Selected);
     for (const auto& Exposure : Hand.Exposures) {
-        if (Exposure.Type == ExposureType::Flowers)
-            continue;
         X += 2;
         for (std::size_t i = 0; i < Exposure.Tiles.size(); ++i) {
             const bool Called = static_cast<int32>(i) == Exposure.CalledTileIndex;
@@ -1241,6 +1239,7 @@ void WinDialog::UpdateWin(const FGameInfo& GameInfo, const WinningCombination& W
         {ToPatternID(RiichiPatterns::UraDora), "Ura Dora"},
         {ToPatternID(RiichiPatterns::AkaDora), "Aka Dora"},
         {ToPatternID(RiichiPatterns::AllAkaBonus), "All Aka Doras"},
+        {ToPatternID(RiichiPatterns::FlowerBonus), "Nuki bonus"},
     };
 
     const bool bHasYakuman = Win.Han >= 1000;
@@ -1304,6 +1303,10 @@ void WinDialog::UpdateNoGame(const FGameInfo& GameInfo, const FTranscriptEvent& 
         const auto& State = GameInfo.PlayerStates[P];
         const auto Seat = GameInfo.CommonData.PlayerSeats[P];
         const auto Y = 7 + Seat * 3;
+        if (Reason == GameEndReason::WallGame && NoGameEvent.Data.size() > 2 &&
+            std::find(NoGameEvent.Data.begin() + 2, NoGameEvent.Data.end(),
+                      static_cast<int32>(P)) != NoGameEvent.Data.end())
+            mvwaddstr(Window, Y + 1, 12, "Nagashi mangan");
         if (State.bHandRevealed || State.DeclaredTenPai.has_value())
             mvwaddstr(Window, Y, 4, SeatNames[Seat]);
         if (State.DeclaredTenPai.has_value())

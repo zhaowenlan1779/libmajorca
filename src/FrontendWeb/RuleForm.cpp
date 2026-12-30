@@ -1,0 +1,275 @@
+#include "FrontendWeb/RuleForm.h"
+#include "FrontendWeb/WebView.h"
+
+namespace MajorcaWeb {
+namespace json = boost::json;
+
+namespace {
+struct Preset {
+    const char* Id;
+    const char* Name;
+    std::optional<RiichiPreset> Rules;
+};
+constexpr Preset Presets[] = {{"soul", "Mahjong Soul", RiichiPreset::MahjongSoul},
+                              {"tenhou", "Tenhou", RiichiPreset::Tenhou},
+                              {"wrc", "WRC 2025", RiichiPreset::WRC2025},
+                              {"house", "House", std::nullopt}};
+
+// One set of field definitions supplies both the editor and the server-side validation.
+struct Form {
+    const json::object& Changes;
+    json::array Fields;
+    json::object Values;
+    const char* Group = "Match";
+
+    const json::value* Field(const char* Key, const char* Label, json::value Value) {
+        Fields.emplace_back(json::object{{"key", Key}, {"label", Label}, {"group", Group}});
+        Values[Key] = std::move(Value);
+        return Changes.if_contains(Key);
+    }
+    bool Flag(const char* Key, const char* Label, bool Value) {
+        auto V = Field(Key, Label, Value);
+        if (V && !V->is_bool())
+            throw std::invalid_argument(Label);
+        return V ? V->as_bool() : Value;
+    }
+    int Number(const char* Key, const char* Label, int Value, int Min, int Max, int Step = 1) {
+        auto V = Field(Key, Label, Value);
+        auto& Spec = Fields.back().as_object();
+        Spec["min"] = Min;
+        Spec["max"] = Max;
+        Spec["step"] = Step;
+        if (V && (!V->is_int64() || V->as_int64() < Min || V->as_int64() > Max ||
+                  (V->as_int64() - Min) % Step))
+            throw std::invalid_argument(Label);
+        return V ? static_cast<int>(V->as_int64()) : Value;
+    }
+    template <typename T>
+    T Select(const char* Key, const char* Label, T Value, json::array Choices) {
+        auto Result =
+            Number(Key, Label, static_cast<int>(Value), 0, static_cast<int>(Choices.size()) - 1);
+        Fields.back().as_object()["choices"] = std::move(Choices);
+        return static_cast<T>(Result);
+    }
+
+    void Apply(RiichiMahjongOptions& R) {
+        auto& C = R.CommonOptions;
+        auto& W = R.WinOptions;
+        auto& G = R.GeneralOptions;
+        auto& P = R.PatternOptions;
+        const bool Extension = C.MaxNumSets > C.RegularNumSets;
+        C.RegularNumSets = 1 + Select("length", "Match length", C.RegularNumSets - 1,
+                                      {"East only", "East & South"});
+        C.MaxNumSets = C.RegularNumSets + Flag("extension", "Extra wind below target", Extension);
+        C.StartScore.assign(4,
+                            Number("start", "Starting points", C.StartScore[0], 1000, 100000, 100));
+        C.TopMinScore =
+            Number("target", "Target for first place", C.TopMinScore, 1000, 100000, 100);
+        C.MinScore = Flag("bankruptcy", "End on a negative score", C.MinScore == 0)
+                         ? 0
+                         : std::numeric_limits<int32>::min();
+        C.ReturnScore = Number("return", "Return points", C.ReturnScore, 1000, 100000, 100);
+        const int Uma = Select("uma", "Placement bonus (thousands)",
+                               C.PlacementBonus.empty()            ? 0
+                               : C.PlacementBonus.front() == 15000 ? 1
+                                                                   : 2,
+                               {"None", "+15 / +5 / −5 / −15", "+20 / +10 / −10 / −20"});
+        C.PlacementBonus = Uma == 1   ? std::vector<int32>{15000, 5000, -5000, -15000}
+                           : Uma == 2 ? std::vector<int32>{20000, 10000, -10000, -20000}
+                                      : std::vector<int32>(4);
+        C.Ties = Select("ties", "Tied scores", C.Ties,
+                        {"Earlier opening seat", "Later opening seat", "Split ties"});
+        C.bAwardFinalDeposits =
+            Flag("sticks", "Give leftover deposits to first place", C.bAwardFinalDeposits);
+
+        Group = "Dealer & draws";
+        const json::array Stop{"Never", "Optional", "Automatic in first", "Optional in first"};
+        C.OyaEndGameOnLastWin = Select("stopWin", "Last dealer win", C.OyaEndGameOnLastWin, Stop);
+        C.OyaEndGameOnLastTenPai =
+            Select("stopTenpai", "Last dealer tenpai", C.OyaEndGameOnLastTenPai, Stop);
+        C.bRequireTargetForDealerStop =
+            Flag("stopTarget", "Require target to stop in first", C.bRequireTargetForDealerStop);
+        C.bIsOyaRepeatOptional =
+            Flag("optional", "Dealer may decline a repeat", C.bIsOyaRepeatOptional);
+        C.bIncrementRepeatOnDecline =
+            Flag("increment", "Add honba when declining", C.bIncrementRepeatOnDecline);
+        C.bAutoDetermineTenPai =
+            Flag("tenpai", "Declare tenpai automatically", C.bAutoDetermineTenPai);
+        C.bRevealNoTenAtWallGame = Flag("reveal", "Reveal no-ten hands", C.bRevealNoTenAtWallGame);
+        const json::array Next{"Advance, reset honba", "Advance, add honba", "Repeat, add honba",
+                               "Repeat, same honba"};
+        C.AfterNoGame = Select("abort", "After an abortive draw", C.AfterNoGame, Next);
+        C.AfterOyaChonbo = Select("dealerChonbo", "After dealer chonbo", C.AfterOyaChonbo, Next);
+        C.AfterOtherChonbo = Select("chonbo", "After other chonbo", C.AfterOtherChonbo, Next);
+
+        Group = "Calls & riichi";
+        const json::array Ron{"Nearest winner", "Pay everyone", "Abortive draw"};
+        C.DoubleRon = Select("double", "Double Ron", C.DoubleRon, Ron);
+        C.TripleRon = Select("triple", "Triple Ron", C.TripleRon, Ron);
+        C.WinOrdering = Select("order", "Winner priority", C.WinOrdering,
+                               {"Dealer first", "Next seat first", "Last seat first"});
+        C.bRepeatGameFeeOnlyOnFirstRon =
+            Flag("first", "Only first winner receives honba", C.bRepeatGameFeeOnlyOnFirstRon);
+        C.bFirstMeldCallWins =
+            Flag("priority", "First meld request takes priority", C.bFirstMeldCallWins);
+        C.bDisclosePreemptableCallsImmediately = Flag("immediate", "Show pending calls immediately",
+                                                      C.bDisclosePreemptableCallsImmediately);
+        C.bDisclosePreemptedCallsAfterResolution =
+            Flag("preempted", "Announce preempted calls", C.bDisclosePreemptedCallsAfterResolution);
+        C.bDiscloseProposedTiles =
+            Flag("proposed", "Include proposed tiles", C.bDiscloseProposedTiles);
+        R.Riichi.MinRemainingTiles =
+            Number("minimum", "Live tiles required for riichi", R.Riichi.MinRemainingTiles, 0, 10);
+        R.Riichi.bAllowNegative =
+            Flag("negative", "Riichi below 1,000 points", R.Riichi.bAllowNegative);
+        R.Riichi.bCancelIfRon = Flag("cancel", "Cancel riichi on Ron", R.Riichi.bCancelIfRon);
+        R.Riichi.bAllowRiichiAfterExposure =
+            Flag("exposed", "Allow exposed riichi", R.Riichi.bAllowRiichiAfterExposure);
+        R.Riichi.bAllowRiichiImmediatelyAfterExposure = Flag(
+            "direct", "Allow it just after a call", R.Riichi.bAllowRiichiImmediatelyAfterExposure);
+        W.WaitOptions.LimitNumRealTilesInHand = Flag("copies", "Count exposed copies for tenpai",
+                                                     W.WaitOptions.LimitNumRealTilesInHand == 4)
+                                                    ? 4
+                                                    : -1;
+        R.ConcealedKong.bAllowAfterRiichi =
+            Flag("kong", "Concealed kong in riichi", R.ConcealedKong.bAllowAfterRiichi);
+        R.ConcealedKong.bDisallowChangingFormAfterRiichi = Flag(
+            "form", "Also preserve hand form", R.ConcealedKong.bDisallowChangingFormAfterRiichi);
+        W.bAllowStealConcealedKongFourteenCardinals =
+            Flag("orphans", "Thirteen orphans may rob a concealed kong",
+                 W.bAllowStealConcealedKongFourteenCardinals);
+
+        Group = "Scoring & dora";
+        P.AllowExposedDanyao = Flag("tanyao", "Open tanyao", P.AllowExposedDanyao);
+        W.bRequireMinHanForAllWaits =
+            Flag("allWaits", "Require yaku on every wait", W.bRequireMinHanForAllWaits);
+        W.RoundUpManKan =
+            Flag("kiriage", "Round 1,920 up to mangan", W.RoundUpManKan == 1920) ? 1920 : 2000;
+        W.bCountDoubleWindPairs =
+            Flag("wind", "Double wind pair worth 4 fu", W.bCountDoubleWindPairs);
+        W.bAllowDoubleYakuman =
+            Flag("doubleYakuman", "Double yakuman variants", W.bAllowDoubleYakuman);
+        W.bAllowYakumanCombination =
+            Flag("combine", "Combine multiple yakuman", W.bAllowYakumanCombination);
+        const int Renhou = Number("renhou", "Standalone renhou (han, 0 off)",
+                                  W.bStandaloneHumanWin ? P.HumanWinHan : 0, 0, 13);
+        W.bStandaloneHumanWin = Renhou > 0;
+        P.HumanWinHan = Renhou ? Renhou : -1;
+        W.bAllowFourKongsTsumoWithoutPair =
+            Flag("fourWin", "Fourth kong tsumo without a pair", W.bAllowFourKongsTsumoWithoutPair);
+        const int Pao = Select("pao", "Responsibility payments",
+                               static_cast<int>(W.YakumanResponsibility.size() > 0) +
+                                   (W.YakumanResponsibility.size() == 3),
+                               {"Off", "Big dragons & winds", "Also four kongs"});
+        W.YakumanResponsibility.clear();
+        if (Pao)
+            W.YakumanResponsibility = {ToPatternID(RiichiPatterns::MajorDragons),
+                                       ToPatternID(RiichiPatterns::MajorWinds)};
+        if (Pao == 2)
+            W.YakumanResponsibility.push_back(ToPatternID(RiichiPatterns::FourKongs));
+        W.bResponsibilityForFullValue =
+            Flag("full", "Responsibility covers entire hand", W.bResponsibilityForFullValue);
+        const bool Red = Flag("red", "One red five per suit", W.TotalNumAkas == 3);
+        if (Red != (W.TotalNumAkas == 3)) {
+            if (Red)
+                C.WallTiles = StandardRiichiOptions().CommonOptions.WallTiles;
+            else
+                for (auto& Tile : C.WallTiles)
+                    Tile.Type = TileType::Normal;
+            W.TotalNumAkas = Red ? 3 : 0;
+        }
+        W.bUraDoraForRiichi = Flag("ura", "Ura dora", W.bUraDoraForRiichi);
+        G.NumUraDorasToStart = W.bUraDoraForRiichi;
+        G.NumDorasToAddPerKong = Flag("kanDora", "Kong dora", G.NumDorasToAddPerKong);
+        G.NumUraDorasToAddPerKong = W.bUraDoraForRiichi && G.NumDorasToAddPerKong;
+        G.bAddDoraImmediatelyForOpenKong = G.bAddDoraImmediatelyForSemiOpenKong =
+            Flag("kanNow", "Immediate open and added kong dora", G.bAddDoraImmediatelyForOpenKong);
+
+        Group = "Abortive draws";
+        auto& A = R.NoGame;
+        A.bAllowNineNine = Flag("nine", "Nine nines", A.bAllowNineNine);
+        A.bAbortOnFourWinds = Flag("winds", "Four winds", A.bAbortOnFourWinds);
+        A.bAbortOnFourRiichi = Flag("riichi", "Four riichi", A.bAbortOnFourRiichi);
+        A.FourKongs =
+            Select("four", "Four kongs", A.FourKongs, {"Play on", "Immediately", "After discard"});
+        A.FourKongsBySamePlayer = Select("same", "All by one player", A.FourKongsBySamePlayer,
+                                         {"Same rule", "Play on, cap at four", "Abort on fifth"});
+
+        Group = "Nagashi mangan";
+        auto& N = W.Nagashi;
+        N.Enabled = Flag("nagashi", "Award nagashi mangan", N.Enabled);
+        N.BaseScore = Number("base", "Base points", N.BaseScore, 100, 32000, 100);
+        N.ReplaceWallPayment = Flag("replace", "Replace tenpai payments", N.ReplaceWallPayment);
+        N.CountsAsWin = Flag("asWin", "Count as a win for dealer rotation", N.CountsAsWin);
+        N.AwardDeposits = Flag("deposits", "Award deposits to first winner", N.AwardDeposits);
+        N.AwardRepeatFees = Flag("fees", "Pay honba using the Ron policy", N.AwardRepeatFees);
+
+        Group = "Flowers & nuki";
+        json::array Extractable;
+        for (const auto& Tile : R.Flower.NukiTiles)
+            Extractable.emplace_back(TileName(Tile));
+        const auto* Tiles = Field("nuki", "Extractable tiles", std::move(Extractable));
+        if (Tiles) {
+            R.Flower.NukiTiles.clear();
+            if (!Tiles->is_array() || Tiles->as_array().size() > C.AllTiles.size())
+                throw std::invalid_argument("Nuki tiles");
+            for (const auto& Code : Tiles->as_array()) {
+                auto It = std::find_if(C.AllTiles.begin(), C.AllTiles.end(),
+                                       [&](auto T) { return Code == json::value(TileName(T)); });
+                auto& List = R.Flower.NukiTiles;
+                if (It == C.AllTiles.end() ||
+                    std::find(List.begin(), List.end(), *It) != List.end())
+                    throw std::invalid_argument("Nuki tile");
+                List.push_back(*It);
+            }
+        }
+        W.FuPerFlower = Number("fu", "Fu per flower", W.FuPerFlower, 0, 100);
+        W.HalfHanPerFlower = Number("halfHan", "Han per flower", W.HalfHanPerFlower, 0, 12);
+        P.FlowerCountsAsKongTsumo =
+            Flag("rinshan", "Replacement win scores rinshan", P.FlowerCountsAsKongTsumo);
+        R.Flower.bAllowAfterRiichi =
+            Flag("afterRiichi", "Extract the draw after riichi", R.Flower.bAllowAfterRiichi);
+        W.bAllowStealFlower = Flag("rob", "Allow Ron on nuki", W.bAllowStealFlower);
+        P.FlowerCountsAsStealKong =
+            Flag("robYaku", "Robbing nuki scores chankan", P.FlowerCountsAsStealKong);
+        const bool Interrupt = Flag("interrupt", "Interrupt ippatsu and first-turn hands", true);
+        P.YiPaTsuInterruptions.Flower = P.DoubleRiichiInterruptions.Flower =
+            P.YakumanInterruptions.Flower = A.Interruptions.Flower = Interrupt;
+
+        for (const auto& Item : Changes)
+            if (!Values.contains(Item.key()))
+                throw std::invalid_argument("Unknown setting");
+    }
+};
+} // namespace
+
+json::object RuleMenu(const RiichiMahjongOptions& House, int Humans) {
+    json::array Options;
+    json::array Fields;
+    const json::object Empty;
+    for (auto& Preset : Presets) {
+        auto R = Preset.Rules ? PresetRiichiOptions(*Preset.Rules) : House;
+        Form F{Empty};
+        F.Apply(R);
+        Fields = std::move(F.Fields);
+        Options.emplace_back(json::object{
+            {"id", Preset.Id}, {"name", Preset.Name}, {"values", std::move(F.Values)}});
+    }
+    return {{"type", "menu"},
+            {"humans", Humans},
+            {"presets", std::move(Options)},
+            {"fields", std::move(Fields)}};
+}
+
+RiichiMahjongOptions ConfigureRules(const RiichiMahjongOptions& House, std::string_view Id,
+                                    const json::object& Changes) {
+    for (auto& Preset : Presets) {
+        if (Id == Preset.Id) {
+            auto Rules = Preset.Rules ? PresetRiichiOptions(*Preset.Rules) : House;
+            Form{Changes}.Apply(Rules);
+            return Rules;
+        }
+    }
+    throw std::invalid_argument("Unknown preset");
+}
+} // namespace MajorcaWeb

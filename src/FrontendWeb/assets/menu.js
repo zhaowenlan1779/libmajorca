@@ -1,0 +1,151 @@
+import { tile } from './tiles.js';
+
+const $ = selector => document.querySelector(selector);
+const summaries = {
+    soul: 'Four-player ranked rules. Red fives, triple Ron and double yakuman variants.',
+    tenhou: 'Four-player ranked rules. Red fives, a draw on triple Ron and a larger placement bonus.',
+    wrc: 'Championship rules. No red fives or abortive draws. Only the nearest Ron wins.',
+    house: 'The server’s standard rules, including its wall and dealer settings.'
+};
+
+function button(text) {
+    const item = document.createElement('button');
+    item.type = 'button';
+    item.textContent = text;
+    return item;
+}
+
+function tilePicker(values, changed) {
+    const grid = document.createElement('div');
+    grid.id = 'picker';
+    for (const suit of 'mpsz') {
+        for (let rank = 1; rank <= (suit === 'z' ? 7 : 9); rank++) {
+            const code = rank + suit;
+            const option = button('');
+            const face = tile(code);
+            option.append(face);
+            option.setAttribute('aria-label', face.title);
+            option.setAttribute('aria-pressed', values.nuki.includes(code));
+            option.onclick = () => {
+                const remove = values.nuki.includes(code);
+                if (remove) values.nuki = values.nuki.filter(item => item !== code);
+                else values.nuki.push(code);
+                option.setAttribute('aria-pressed', !remove);
+                changed();
+            };
+            grid.append(option);
+        }
+    }
+    return grid;
+}
+
+function control(field, values, changed) {
+    const {key, label, choices, min, max, step} = field;
+    const row = document.createElement(key === 'nuki' ? 'div' : 'label');
+    row.textContent = label;
+    if (key === 'nuki') {
+        row.append(tilePicker(values, changed));
+        return row;
+    }
+    const input = document.createElement(choices ? 'select' : 'input');
+    input.name = key;
+    const flag = typeof values[key] === 'boolean';
+    const units = key === 'halfHan' ? 2 : 1;
+    if (choices) {
+        choices.forEach((name, index) => input.add(new Option(name, index)));
+        input.value = values[key];
+    } else if (flag) {
+        input.type = 'checkbox';
+        input.checked = values[key];
+    } else {
+        Object.assign(input, {type: 'number', required: true, min: min / units,
+            max: max / units, step: step / units, value: values[key] / units});
+    }
+    input.oninput = () => {
+        values[key] = flag ? input.checked : Number(input.value) * units;
+        changed();
+    };
+    row.append(input);
+    return row;
+}
+
+function revealInvalidField(event) {
+    const section = event.target.closest('details');
+    if (section) section.open = true;
+}
+
+export function showMenu(menu, send) {
+    const form = $('#setup');
+    const editor = $('#rules');
+    const humans = $('#humans');
+    humans.value = menu.humans;
+    $('#menuError').textContent = '';
+    $('#sample').replaceChildren(...['1s','5m','6z'].map(code => tile(code)));
+    let preset, values;
+    function changed() {
+        const count = Object.keys(values).filter(key =>
+            JSON.stringify(values[key]) !== JSON.stringify(preset.values[key])).length;
+        $('#resetRules').disabled = count === 0;
+        $('#resetRules').textContent = count ? 'Reset changes (' + count + ')' : 'Preset defaults';
+    }
+    function select(next) {
+        preset = next;
+        values = {...next.values, nuki: [...next.values.nuki]};
+        $('#description').textContent = summaries[next.id];
+        for (const item of $('#presets').children)
+            item.setAttribute('aria-pressed', item.dataset.preset === next.id);
+        $('#quick [name=length]')?.parentElement.remove();
+        const active = editor.querySelector('details[open] summary')?.textContent;
+        editor.replaceChildren();
+        const groups = new Map();
+        for (const field of menu.fields) {
+            const row = control(field, values, changed);
+            if (field.key === 'length') {
+                $('#quick').prepend(row);
+                continue;
+            }
+            if (!groups.has(field.group)) {
+                const section = document.createElement('details');
+                const title = document.createElement('summary');
+                title.textContent = field.group;
+                section.open = active === field.group;
+                section.ontoggle = () => {
+                    if (section.open) section.scrollIntoView({block: 'start'});
+                };
+                section.append(title);
+                groups.set(field.group, section);
+                editor.append(section);
+            }
+            groups.get(field.group).append(row);
+        }
+        changed();
+    }
+    $('#presets').replaceChildren(...menu.presets.map(option => {
+        const item = button(option.name);
+        item.dataset.preset = option.id;
+        item.onclick = () => select(option);
+        return item;
+    }));
+    select(menu.presets.find(p => p.id === 'house'));
+    $('#resetRules').onclick = () => select(preset);
+    form.addEventListener('invalid', revealInvalidField, true);
+    form.onsubmit = event => {
+        event.preventDefault();
+        send({type: 'create', version: 1, humans: Number(humans.value),
+              preset: preset.id, rules: values});
+    };
+    const join = room => {
+        $('#joinDialog').close();
+        send({type: 'join', version: 1, room, token: ''});
+    };
+    $('#joinTable').onclick = () => {
+        $('#room').value = '';
+        $('#joinDialog').showModal();
+    };
+    $('#joinForm').onsubmit = event => {
+        event.preventDefault();
+        join($('#room').value.trim().toLowerCase());
+    };
+    $('#defaultTable').onclick = () => join('');
+    $('#cancelJoin').onclick = () => $('#joinDialog').close();
+}
