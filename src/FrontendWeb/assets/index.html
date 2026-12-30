@@ -55,8 +55,7 @@
             <section id="newGame">
                 <div id="sample" class="row" aria-hidden="true"></div>
                 <h1>Create a table</h1>
-                <h2>Rule preset</h2>
-                <div id="presets"></div>
+                <div id="presets" role="group" aria-label="Rule preset"></div>
                 <p id="description"></p>
                 <div id="quick">
                     <label>Players<select id="humans">
@@ -146,7 +145,8 @@
                 <p>Gold highlights the suits with the fewest tiles. Each player’s missing suit appears next to their score. Your tiles in that suit are dimmed.</p>
                 <p><b>Auto discard excluded suits</b> plays the leftmost dimmed tile unless you have another choice such as a kong. Automatic play settings reset each deal.</p>
                 <p>Win with at most two suits. Sequences must be drawn yourself. Seven pairs is also valid and four identical tiles count as two pairs. A zero-han hand can win.</p>
-                <p>A face-up tile beside a hand marks Ron. A sideways draw marks Tsumo. Winners sit out until the third win or wall exhaustion. At the wall, noten players pay tenpai players. Keeping the missing suit risks a flower pig penalty.</p>
+                <p>A face-up tile beside a hand marks Ron. A sideways draw marks Tsumo. Winners sit out until the deal ends. In Blood Battle, the third win ends play. At the wall, noten players pay tenpai players. Keeping the missing suit risks a flower pig penalty.</p>
+                <p><b>Competitive 2v2</b> pairs you with the player opposite you. Partners share a score and never pay each other. You can win on a partner’s discard for zero points. Both partners winning ends the deal immediately, without wall payments. Dealing in after a kong refunds its original payers.</p>
             </div>
             <div id="riichiHelp">
             <p>You need at least one scoring pattern (yaku) to win. Declaring riichi with a closed, ready hand is one way to get one. Calling another player's discard can limit your available patterns.</p>

@@ -15,6 +15,14 @@ constexpr Preset Presets[] = {{"soul", "Mahjong Soul", RiichiPreset::MahjongSoul
                               {"wrc", "WRC 2025", RiichiPreset::WRC2025},
                               {"house", "House", std::nullopt}};
 
+SichuanMahjongOptions SichuanPreset(std::string_view Id) {
+    if (Id == "sichuan")
+        return {};
+    if (Id == "sichuan2v2")
+        return SichuanMahjongOptions::CompetitiveDoubles();
+    throw std::invalid_argument("Unknown preset");
+}
+
 // One set of field definitions supplies both the editor and the server-side validation.
 struct Form {
     const json::object& Changes;
@@ -56,6 +64,15 @@ struct Form {
         return Flag("deferWinScores", "Hide Ron and Tsumo payments until deal end", Value);
     }
 
+    void CallDisclosure(auto& C) {
+        C.bDisclosePreemptableCallsImmediately = Flag("immediate", "Show pending calls immediately",
+                                                      C.bDisclosePreemptableCallsImmediately);
+        C.bDisclosePreemptedCallsAfterResolution =
+            Flag("preempted", "Announce preempted calls", C.bDisclosePreemptedCallsAfterResolution);
+        C.bDiscloseProposedTiles =
+            Flag("proposed", "Include proposed tiles", C.bDiscloseProposedTiles);
+    }
+
     void Apply(SichuanMahjongOptions& R) {
         R.Deals = Number("length", "Deals", R.Deals, 1, 64);
         R.SeatChange = Select("seatChange", "Next dealer", R.SeatChange,
@@ -64,6 +81,8 @@ struct Form {
         R.bDeclareSuit = Flag("missing", "Declare a missing suit", R.bDeclareSuit);
         R.bRequireExcludedSuitFirst = Flag("missingFirst", "Require discarding the missing suit first",
                                            R.bRequireExcludedSuitFirst);
+        Group = "Calls";
+        CallDisclosure(R);
         R.HuriTen = Select("passing", "After passing Ron, block", R.HuriTen,
                            {"Nothing", "All Ron", "Equal or lower han"});
         Group = "Scoring";
@@ -86,14 +105,18 @@ struct Form {
         R.ConcealedKong = Number("concealed", "Concealed · each", R.ConcealedKong, 0, 100);
         R.AddedKong = Number("added", "Added immediately · each", R.AddedKong, 0, 100);
         R.DelayedAddedKong = Number("later", "Added later · each", R.DelayedAddedKong, 0, 100);
-        R.KongDealIn = Select("dealIn", "Deal-in after a kong", R.KongDealIn,
-                             {"Transfer", "Refund", "Keep"});
+        if (!R.bTeams) {
+            R.KongDealIn = Select("dealIn", "Deal-in after a kong", R.KongDealIn,
+                                  {"Transfer", "Refund", "Keep"});
+            R.TransferRecipients = Select("multiple", "Multiple Ron", R.TransferRecipients,
+                                          {"Split, round up", "Nearest winner", "Full amount each"});
+        }
         R.bWholeKongChain = Flag("chain", "Include consecutive kongs", R.bWholeKongChain);
-        R.TransferRecipients = Select("multiple", "Multiple Ron", R.TransferRecipients,
-                                      {"Split, round up", "Nearest winner", "Full amount each"});
         Group = "Wall game";
         R.bRefundNoTenKongs = Flag("refund", "Refund kongs if noten", R.bRefundNoTenKongs);
-        R.bReverseTransfersOnRefund = Flag("reverse", "Undo transfers on refund", R.bReverseTransfersOnRefund);
+        if (!R.bTeams)
+            R.bReverseTransfersOnRefund =
+                Flag("reverse", "Undo transfers on refund", R.bReverseTransfersOnRefund);
         R.WaitOptions.LimitNumRealTilesInHand = Flag("copies", "Count exposures for fifth-tile waits",
             R.WaitOptions.LimitNumRealTilesInHand == 4) ? 4 : -1;
         R.Penalty = Select("pig", "Flower pig penalty", R.Penalty, {"Minimum han", "Double"});
@@ -168,12 +191,7 @@ struct Form {
             Flag("first", "Only first winner receives honba", C.bRepeatGameFeeOnlyOnFirstRon);
         C.bFirstMeldCallWins =
             Flag("priority", "First meld request takes priority", C.bFirstMeldCallWins);
-        C.bDisclosePreemptableCallsImmediately = Flag("immediate", "Show pending calls immediately",
-                                                      C.bDisclosePreemptableCallsImmediately);
-        C.bDisclosePreemptedCallsAfterResolution =
-            Flag("preempted", "Announce preempted calls", C.bDisclosePreemptedCallsAfterResolution);
-        C.bDiscloseProposedTiles =
-            Flag("proposed", "Include proposed tiles", C.bDiscloseProposedTiles);
+        CallDisclosure(C);
         R.Riichi.MinRemainingTiles =
             Number("minimum", "Live tiles required for riichi", R.Riichi.MinRemainingTiles, 0, 10);
         R.Riichi.bAllowNegative =
@@ -310,21 +328,25 @@ json::object RuleMenu(const RiichiMahjongOptions& House, int Humans) {
         F.Apply(R);
         Fields = std::move(F.Fields);
         Options.emplace_back(json::object{
-            {"id", Preset.Id}, {"name", Preset.Name}, {"values", std::move(F.Values)}});
+            {"id", Preset.Id}, {"group", "Riichi"}, {"name", Preset.Name},
+            {"values", std::move(F.Values)}});
     }
-    Form F{Empty};
-    SichuanMahjongOptions Sichuan;
-    F.Apply(Sichuan);
-    Options.emplace_back(json::object{{"id", "sichuan"}, {"name", "Sichuan · Blood Battle"},
-                                      {"fields", std::move(F.Fields)}, {"values", std::move(F.Values)}});
+    for (auto Id : {"sichuan", "sichuan2v2"}) {
+        Form F{Empty};
+        auto R = SichuanPreset(Id);
+        F.Apply(R);
+        Options.emplace_back(json::object{
+            {"id", Id}, {"group", "Sichuan"}, {"name", R.bTeams ? "Competitive 2v2" : "Blood Battle"},
+            {"fields", std::move(F.Fields)}, {"values", std::move(F.Values)}});
+    }
     return {{"type", "menu"},
             {"humans", Humans},
             {"presets", std::move(Options)},
             {"fields", std::move(Fields)}};
 }
 
-SichuanMahjongOptions ConfigureSichuan(const json::object& Changes) {
-    SichuanMahjongOptions Rules;
+SichuanMahjongOptions ConfigureSichuan(const json::object& Changes, std::string_view Preset) {
+    auto Rules = SichuanPreset(Preset);
     Form{Changes}.Apply(Rules);
     return Rules;
 }

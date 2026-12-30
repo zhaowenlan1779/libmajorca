@@ -8,6 +8,28 @@
 #include "Core/Rules/SichuanMahjong.h"
 #include "Core/WinMatcher/SichuanWinMatcher.h"
 
+SichuanMahjongOptions SichuanMahjongOptions::CompetitiveDoubles() {
+    SichuanMahjongOptions R;
+    R.bTeams = true;
+    R.bDeferWinScoreDisclosure = true;
+    R.SeatChange = CommonMahjongOptions::GameSeatChange::Rotation;
+    R.bExchangeThree = R.bDeclareSuit = false;
+    R.HuriTen = RecentRound::Disabled;
+    R.OutsideHand = R.AllPungs258 = R.HeavenlyWin = R.EarthlyWin = 0;
+    R.KongDealIn = DealIn::Refund;
+    R.bWholeKongChain = false;
+    R.bExemptUnavoidable = true;
+    return R;
+}
+
+int32 SichuanMahjongOptions::Partner(const FGameCommonData& Common, int32 Player) const {
+    if (!bTeams)
+        return -1;
+    const auto& Seats = Common.PlayerSeats;
+    const auto Opposite = (Seats[Player] + 2) % 4;
+    return static_cast<int32>(std::find(Seats.begin(), Seats.end(), Opposite) - Seats.begin());
+}
+
 CommonMahjongOptions SichuanMahjongOptions::Common() const {
     if (Deals < 1 || MaxHan < 0 || MaxHan > 24 || MinimumHan.value_or(0) < 0)
         throw std::invalid_argument("Invalid Sichuan match length or han limit");
@@ -26,6 +48,9 @@ CommonMahjongOptions SichuanMahjongOptions::Common() const {
     C.TripleRon = CommonMahjongOptions::MultiRonOption::AllowAll;
     C.bRevealNoTenAtWallGame = true;
     C.bDeferWinScoreDisclosure = bDeferWinScoreDisclosure;
+    C.bDisclosePreemptableCallsImmediately = bDisclosePreemptableCallsImmediately;
+    C.bDisclosePreemptedCallsAfterResolution = bDisclosePreemptedCallsAfterResolution;
+    C.bDiscloseProposedTiles = bDiscloseProposedTiles;
     C.Seed = Seed;
     C.RetainTiles = 0;
     C.NumGamesPerSet = Deals;
@@ -75,9 +100,23 @@ Penalty CheckDiscard(const FPlayerInfo& State, bool RequireExcludedSuitFirst,
 
 SichuanMahjong::SichuanMahjong(const SichuanMahjongOptions& Config, CommonMahjongMatch& Match,
                                FGameInfo Info)
-    : CommonMahjong(Match, std::move(Info), Config.Common()),
-      bRequireExcludedSuitFirst(Config.bRequireExcludedSuitFirst) {
+    : CommonMahjong(Match, std::move(Info), Config.Common()), Config(Config) {
     Rules = MakeRules(*this, Config);
+}
+
+bool SichuanMahjong::CheckGameEnd() {
+    // Called after the entire batch of simultaneous wins has been settled.
+    if (Config.bTeams) {
+        const auto& Players = GameInfo.PlayerStates;
+        for (int32 P = 0; P < 4; ++P) {
+            if (Players[P].bSkipped && Players[Config.Partner(GameInfo.CommonData, P)].bSkipped) {
+                Parent.OnGameEnd({.Type = TranscriptEventType::GameEnd,
+                                  .Data = {static_cast<int32>(GameEndReason::Normal)}});
+                return true;
+            }
+        }
+    }
+    return CommonMahjong::CheckGameEnd();
 }
 
 SichuanMahjongPlayer::SichuanMahjongPlayer(const SichuanMahjongOptions& Config,
@@ -90,7 +129,7 @@ SichuanMahjongPlayer::SichuanMahjongPlayer(const SichuanMahjongOptions& Config,
 Penalty SichuanMahjong::ValidateDiscards(int32 P, const std::vector<FTile>& Tiles,
                                          const std::vector<TileOrientation>& Orientations,
                                          bool) const {
-    return CheckDiscard(GameInfo.PlayerStates[P], bRequireExcludedSuitFirst, Tiles, Orientations);
+    return CheckDiscard(GameInfo.PlayerStates[P], Config.bRequireExcludedSuitFirst, Tiles, Orientations);
 }
 
 Penalty SichuanMahjongPlayer::ValidateDiscards(int32 P, const std::vector<FTile>& Tiles,

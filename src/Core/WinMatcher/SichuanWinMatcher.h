@@ -18,6 +18,7 @@ public:
     bool IsTsumoAllowed(int32 Player) const override;
     bool IsTenPaiAtWallGame(int32 Player) const override;
     bool IsFlowerPig(int32 Player) const;
+    int32 Partner(int32 Player) const;
     void ScoreCall(FTranscriptEvent&) const override;
     std::vector<int32> CalculateScoreChanges(const FTranscriptEvent&,
                                              const WinningCombination&) const override;
@@ -32,6 +33,7 @@ private:
         int32 Player, const CombinationSearchResult& Result) const override;
     int32 BestWait(int32 Player) const;
     int32 Points(int32 Han) const;
+    void Pay(std::vector<int32>& Delta, int32 From, int32 To, int32 Amount) const;
     MahjongGameView& View;
     SichuanMahjongOptions Config;
     std::vector<std::tuple<int32, std::unique_ptr<PatternMatcher>, std::vector<int32>>>

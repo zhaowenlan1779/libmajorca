@@ -20,16 +20,22 @@ struct Table {
     Suits Excluded{};
     Suits Exposed{};
     int Opponents = 0;
+    int Active = 0;
+    int Partner;
     int Remaining;
 
-    Table(const CommonMahjongPlayer& View, int P, const Counts& Held, const Weights& Tuning)
-        : Tuning(Tuning), Remaining(View.GetNumRemainingTiles()) {
+    Table(const CommonMahjongPlayer& View, int P, const Counts& Held, const Weights& Tuning,
+          const Rules& Config)
+        : Tuning(Tuning), Partner(Config.Partner(View.GameInfo.CommonData, P)),
+          Remaining(View.GetNumRemainingTiles()) {
         for (int I = 0; I < 27; ++I)
             Unseen[I] = 4 - Held[I];
         const auto& Players = View.GameInfo.PlayerStates;
         for (int Other = 0; Other < static_cast<int>(Players.size()); ++Other) {
             const auto& State = Players[Other];
-            if (Other != P && !State.bSkipped) {
+            if (!State.bSkipped)
+                ++Active;
+            if (Other != P && Other != Partner && !State.bSkipped) {
                 ++Opponents;
                 if (State.ExcludeSuit >= 0)
                     ++Excluded[State.ExcludeSuit];
@@ -83,7 +89,7 @@ double Value(Counts Hand, const Suits& Exposed, int Void, const Table& Board) {
     // A flower pig pays even with a safe discard. Budget two spare turns
     // for skipped draws and drawing back into the suit we need to clear.
     if (ToClear && Board.Tuning.Clear > 0) {
-        const int Turns = Board.Remaining / (Board.Opponents + 1);
+        const int Turns = Board.Remaining / Board.Active;
         const int Shortfall = std::max(0, ToClear + 2 - Turns);
         Score -= Board.Tuning.Clear * (8 * ToClear + 400 * Shortfall);
     }
@@ -187,6 +193,14 @@ double Chance(int Outs, int Unknown, int Draws) {
 
 bool PassRon(const CommonMahjongPlayer& View, int P, const Counts& Held, const Table& Board,
              const Rules& Config) {
+    if (Board.Partner >= 0) {
+        if (View.GameInfo.PlayerStates[Board.Partner].bSkipped)
+            return false; // Finish the deal before another opponent can score.
+        if (View.Transcript.back().Player == Board.Partner) {
+            // A partner's discard pays nothing. Do not rob their added kong.
+            return View.Transcript.back().Type != Event::Discard || Board.Remaining >= Board.Active;
+        }
+    }
     if (!Board.Tuning.PassRon || Board.Remaining < 18 || Board.Opponents < 2 ||
         View.Transcript.back().Type != Event::Discard)
         return false;
@@ -226,7 +240,7 @@ bool PassRon(const CommonMahjongPlayer& View, int P, const Counts& Held, const T
     // Discount later opportunities as rivals go out. A missed-Ron restriction
     // also removes opportunities before our next draw.
     const int Unknown = std::accumulate(Board.Unseen.begin(), Board.Unseen.end(), 0);
-    const int Draws = std::min(9, Board.Remaining / (Board.Opponents + 1));
+    const int Draws = std::min(9, Board.Remaining / Board.Active);
     const double Self = Chance(Outs, Unknown, Draws);
     int Offers = Draws * Board.Opponents / 3;
     if (Config.HuriTen != Rules::RecentRound::Disabled)
@@ -252,7 +266,7 @@ std::optional<FTranscriptEvent> Choose(const CommonMahjongPlayer& View, int32 P,
     const auto& State = View.GameInfo.PlayerStates[P];
     const auto& Hand = State.Hand;
     const auto Held = CountTiles(Hand.PureHand);
-    const Table Board(View, P, Held, Tuning);
+    const Table Board(View, P, Held, Tuning, Config);
     if (Cmd == Command::ReadyForExchange) {
         const auto Options = View.GetExchangeOptions(P);
         return Options ? Exchange(Hand, P, Held, *Options, Board) : std::nullopt;
@@ -340,6 +354,8 @@ std::optional<FTranscriptEvent> Choose(const CommonMahjongPlayer& View, int32 P,
                         (Immediate ? Config.AddedKong : Config.DelayedAddedKong) * Board.Opponents;
                 } else if (Type == CallType::ConcealedKong) {
                     Points = Config.ConcealedKong * Board.Opponents;
+                } else if (Board.Partner >= 0 && View.Transcript.back().Player == Board.Partner) {
+                    Points = 0;
                 }
                 Consider(E, Value(After, Sets, Void, Board) + 23 + 4 * std::min(Points, 8));
             }

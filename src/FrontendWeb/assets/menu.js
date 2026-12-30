@@ -2,6 +2,7 @@ import { tile } from './tiles.js';
 
 const $ = selector => document.querySelector(selector);
 const summaries = {
+    sichuan2v2: 'Random partners sit opposite and share a score. Both partners winning ends the deal. A deal-in after a kong refunds its payers.',
     sichuan: '108 suited tiles. Exchange three, declare a missing suit and play until three players win or the wall runs out.',
     soul: 'Four-player ranked rules. Red fives, triple Ron and double yakuman variants.',
     tenhou: 'Four-player ranked rules. Red fives, a draw on triple Ron and a larger placement bonus.',
@@ -93,7 +94,7 @@ export function showMenu(menu, send) {
         preset = next;
         values = structuredClone(next.values);
         $('#description').textContent = summaries[next.id];
-        for (const item of $('#presets').children)
+        for (const item of $('#presets').querySelectorAll('button'))
             item.setAttribute('aria-pressed', item.dataset.preset === next.id);
         $('#quick [name=length]')?.parentElement.remove();
         const active = editor.querySelector('details[open] summary')?.textContent;
@@ -121,12 +122,21 @@ export function showMenu(menu, send) {
         }
         changed();
     }
-    $('#presets').replaceChildren(...menu.presets.map(option => {
+    const sections = new Map();
+    for (const option of menu.presets) {
+        if (!sections.has(option.group)) {
+            const section = document.createElement('section');
+            const heading = document.createElement('h2');
+            heading.textContent = option.group;
+            section.append(heading);
+            sections.set(option.group, section);
+        }
         const item = button(option.name);
         item.dataset.preset = option.id;
         item.onclick = () => select(option);
-        return item;
-    }));
+        sections.get(option.group).append(item);
+    }
+    $('#presets').replaceChildren(...sections.values());
     select(menu.presets.find(p => p.id === 'house'));
     $('#resetRules').onclick = () => select(preset);
     form.addEventListener('invalid', revealInvalidField, true);

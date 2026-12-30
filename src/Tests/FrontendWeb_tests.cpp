@@ -172,9 +172,37 @@ TEST_CASE("Native and web clients play through a hand over real WebSockets") {
 TEST_CASE("Web settings round-trip preset rules and reject invalid overrides") {
     const auto House = StandardRiichiOptions();
     const auto Menu = RuleMenu(House, 2);
-    REQUIRE(Menu.at("presets").as_array().size() == 5);
+    REQUIRE(Menu.at("presets").as_array().size() == 6);
     for (const auto& Item : Menu.at("presets").as_array()) {
         const auto Id = Item.at("id").as_string();
+        if (Id == "sichuan" || Id == "sichuan2v2") {
+            CHECK(Item.at("group") == "Sichuan");
+            CHECK(Item.at("name") == (Id == "sichuan" ? "Blood Battle" : "Competitive 2v2"));
+            const auto& Values = Item.at("values");
+            for (auto Key : {"immediate", "preempted", "proposed"})
+                CHECK(Values.at(Key) == false);
+            const auto Calls = ConfigureSichuan({{"preempted", true}, {"proposed", true}}, Id).Common();
+            CHECK(Calls.ShouldDiscloseAfterResolution());
+            CHECK(Calls.bDiscloseProposedTiles);
+            CHECK(ConfigureSichuan({{"immediate", true}}, Id).Common().bDisclosePreemptableCallsImmediately);
+            CHECK_THROWS_AS(ConfigureSichuan({{"proposed", 1}}, Id), std::invalid_argument);
+        }
+        if (Id == "sichuan2v2") {
+            const auto R = ConfigureSichuan(Item.at("values").as_object(), Id);
+            CHECK(R.bTeams);
+            CHECK(R.Common().bDeferWinScoreDisclosure);
+            CHECK_FALSE(ConfigureSichuan({{"deferWinScores", false}}, Id).Common().bDeferWinScoreDisclosure);
+            CHECK_FALSE(R.bExchangeThree);
+            CHECK_FALSE(R.bDeclareSuit);
+            CHECK(R.HuriTen == SichuanMahjongOptions::RecentRound::Disabled);
+            CHECK(R.Common().SeatChange == CommonMahjongOptions::GameSeatChange::Rotation);
+            CHECK(R.KongDealIn == SichuanMahjongOptions::DealIn::Refund);
+            CHECK_FALSE(R.bWholeKongChain);
+            CHECK(R.bRefundNoTenKongs);
+            CHECK(ConfigureSichuan({{"length", 4}}, Id).bTeams);
+            CHECK_THROWS_AS(ConfigureSichuan({{"dealIn", 0}}, Id), std::invalid_argument);
+            continue;
+        }
         if (Id == "sichuan") {
             const auto R = ConfigureSichuan(Item.at("values").as_object());
             CHECK(R.Deals == 8);
@@ -193,6 +221,7 @@ TEST_CASE("Web settings round-trip preset rules and reject invalid overrides") {
             CHECK_THROWS_AS(ConfigureSichuan({{"cap", 100}}), std::invalid_argument);
             continue;
         }
+        CHECK(Item.at("group") == "Riichi");
         const auto R = ConfigureRules(House, Id, Item.at("values").as_object());
         CHECK_FALSE(R.CommonOptions.bDeferWinScoreDisclosure);
         CHECK(ConfigureRules(House, Id, {{"deferWinScores", true}}).CommonOptions.bDeferWinScoreDisclosure);
@@ -331,6 +360,59 @@ TEST_CASE("Sichuan web tables play through private choices to the final standing
     REQUIRE(Lines.size() == 4);
     for (const auto& Line : Lines)
         CHECK(Line.as_string().find(": ") != std::string_view::npos);
+}
+
+TEST_CASE("Competitive Sichuan shows partners, shared scores and two final places", "[Sichuan][Teams]") {
+    json::value State;
+    auto Options = ConfigureSichuan({{"length", 2}}, "sichuan2v2");
+    int HiddenWins = 0;
+    Options.Seed = 19;
+    Table Game([&](Peer, std::string Text) {
+        auto Msg = json::parse(Text);
+        REQUIRE(Msg.at("type") != "error");
+        if (Msg.at("type") != "state")
+            return;
+        for (const auto& Item : Msg.at("events").as_array()) {
+            const auto E = Decode(Item);
+            if (E.Type == TranscriptEventType::Win) {
+                CHECK(E.ScoreChanges.empty());
+                ++HiddenWins;
+            }
+            if (E.Type == TranscriptEventType::RevealWinSnapshot) {
+                CHECK_FALSE(Msg.at("view").at("result").is_null());
+                CHECK(E.ScoreChanges.size() == 4);
+            }
+        }
+        State = std::move(Msg);
+    }, 1, Options, 0ms);
+    Game.Message(1, Join);
+    const auto Partner = State.at("view").at("players").at(0).at("partner").as_int64();
+    REQUIRE(Partner > 0);
+    for (int Step = 0; Step < 700; ++Step) {
+        const auto& View = State.at("view");
+        const auto& Players = View.at("players");
+        CHECK(Players.at(0).at("partner") == Partner);
+        for (int P = 0; P < 4; ++P) {
+            const auto& Row = Players.at(P);
+            const auto& Other = Players.at(Row.at("partner").as_int64());
+            CHECK(Other.at("partner") == P);
+            CHECK(Other.at("seat") == (Row.at("seat").as_int64() + 2) % 4);
+            CHECK(Other.at("score") == Row.at("score"));
+        }
+        if (View.at("finished") == true)
+            break;
+        if (!State.at("actions").as_array().empty())
+            Game.Message(1, Act(State, 0));
+        else
+            Game.Tick();
+    }
+    const auto& View = State.at("view");
+    REQUIRE(View.at("finished") == true);
+    CHECK(View.at("deal") == 2);
+    CHECK(HiddenWins > 0);
+    REQUIRE(View.at("result").at("lines").as_array().size() == 2);
+    for (const auto& Line : View.at("result").at("lines").as_array())
+        CHECK(Line.as_string().find(" & ") != std::string_view::npos);
 }
 
 TEST_CASE("Web tables isolate rules and resume only with the correct room and token") {

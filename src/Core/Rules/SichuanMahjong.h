@@ -9,10 +9,14 @@ struct SichuanMahjongOptions {
     std::optional<uint32> Seed;
     CommonMahjongOptions::GameSeatChange SeatChange =
         CommonMahjongOptions::GameSeatChange::FirstWinnerOrDiscarderOnMultiRon;
+    bool bTeams = false;
     bool bExchangeThree = true;
     bool bDeclareSuit = true;
     bool bRequireExcludedSuitFirst = false;
     bool bDeferWinScoreDisclosure = false;
+    bool bDisclosePreemptableCallsImmediately = false;
+    bool bDisclosePreemptedCallsAfterResolution = false;
+    bool bDiscloseProposedTiles = false;
 
     enum class BigHan { Disabled, HandPatterns, IncludeSituational };
     enum class RecentRound { Disabled, AllWins, EqualOrLowerHan };
@@ -50,6 +54,10 @@ struct SichuanMahjongOptions {
     bool bPayWinners = false;
     bool bExemptUnavoidable = false;
 
+    static SichuanMahjongOptions CompetitiveDoubles();
+    // Opposite seats stay paired through every dealer rotation.
+    int32 Partner(const FGameCommonData&, int32 Player) const;
+    DealIn AfterKong() const { return bTeams ? DealIn::Refund : KongDealIn; }
     CommonMahjongOptions Common() const;
 };
 
@@ -60,7 +68,8 @@ public:
                              bool) const override;
 
 private:
-    bool bRequireExcludedSuitFirst;
+    bool CheckGameEnd() override;
+    SichuanMahjongOptions Config;
 };
 
 class SichuanMahjongPlayer final : public CommonMahjongPlayer {

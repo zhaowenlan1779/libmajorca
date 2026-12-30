@@ -164,6 +164,41 @@ TEST_CASE("A dealer can win Heaven after exchanging the last dealt tile", "[Sich
     CHECK(G.HasDrawnTile(G.NextDiscardPlayer));
 }
 
+TEST_CASE("Sichuan announces a meld preempted by Ron at most once", "[Sichuan][Calls]") {
+    auto O = Quick();
+    O.bDisclosePreemptableCallsImmediately = GENERATE(false, true);
+    O.bDisclosePreemptedCallsAfterResolution = GENERATE(false, true);
+    O.bDiscloseProposedTiles = GENERATE(false, true);
+    const auto Type = GENERATE(CallType::Pung, CallType::OpenKong);
+    Board B(O);
+    B.Prepare();
+    B.Set(1, "1114789m145s147p");
+    B.Set(2, "23m456m234789p44p");
+    REQUIRE(B.Discard());
+    auto& Seen = static_cast<RecordingServer&>(*B.System.Server).SeatZeroEvents;
+    Seen.clear();
+    const auto Tiles = ParseTilesSpec(Type == CallType::Pung ? "111m" : "1111m");
+    REQUIRE(B.Send({.Type = Event::Call, .Player = 1, .Tiles = Tiles,
+                    .Data = {static_cast<int32>(Type), 0, 1}}));
+    REQUIRE(Seen.size() == (O.bDisclosePreemptableCallsImmediately ? 1u : 0u));
+    REQUIRE(B.Call(2, CallType::Ron));
+    CHECK(B.Seat(1).Hand.Exposures.empty());
+    const bool Announced = O.bDisclosePreemptableCallsImmediately ||
+                           O.bDisclosePreemptedCallsAfterResolution;
+    REQUIRE(Seen.size() >= (Announced ? 3u : 2u));
+    const auto& Ron = Seen[O.bDisclosePreemptableCallsImmediately ? 1 : 0];
+    CHECK(Ron.Type == Event::Call);
+    CHECK(Ron.Player == 2);
+    CHECK(Seen[Announced ? 2 : 1].Type == Event::Win);
+    if (Announced) {
+        const auto& Notice = Seen[O.bDisclosePreemptableCallsImmediately ? 0 : 1];
+        CHECK(Notice.Type == Event::CallAnnouncement);
+        CHECK(Notice.Player == 1);
+        CHECK(Notice.Data == std::vector<int32>{static_cast<int32>(Type)});
+        CHECK(Notice.Tiles == (O.bDiscloseProposedTiles ? Tiles : std::vector<FTile>{}));
+    }
+}
+
 TEST_CASE("Sichuan multiple Ron continues from the last winner and chooses the next dealer",
           "[Sichuan]") {
     auto O = Quick();
@@ -206,6 +241,98 @@ TEST_CASE("Sichuan multiple Ron continues from the last winner and chooses the n
     REQUIRE(B.G().Transcript.back().Type == Event::GameEnd);
     B.Finish();
     CHECK(B.M.bMatchEnded);
+}
+
+TEST_CASE("Sichuan doubles settle all Rons before ending a deal", "[Sichuan][Teams]") {
+    auto O = Config::CompetitiveDoubles();
+    O.Seed = 38;
+    Board B(O);
+    B.Prepare();
+    auto& G = B.G();
+    const auto& Scores = G.GameInfo.PlayerPersistentStates;
+    B.Set(1, "23m456m234789p44p");
+    SECTION("Partners win the same discard on the last tile without wall payments") {
+        B.Set(3, "23m456m234789p33p");
+        G.GameInfo.WallIndex = 108;
+        REQUIRE(B.Discard());
+        REQUIRE(B.Call(3, CallType::Ron));
+        REQUIRE(B.Call(1, CallType::Ron));
+        REQUIRE(G.WinSnapshot.size() == 2);
+        REQUIRE(G.Transcript.back().Type == Event::GameEnd);
+        CHECK(G.Transcript.back().Data.front() == static_cast<int32>(GameEndReason::Normal));
+        CHECK(Scores[0].Score == -4); // Two last-tile Rons.
+        CHECK(Scores[2].Score == -4);
+        CHECK(Scores[1].Score == 4);
+        CHECK(Scores[3].Score == 4);
+        B.Finish();
+        CHECK(B.G().GetStartingPlayer() == 1);
+        CHECK(B.G().GameInfo.PlayerPersistentStates[2].Score == -4);
+    }
+    SECTION("Opposing winners continue, partner Ron is free, only active opponents pay Tsumo") {
+        B.Set(2, "23m456m234789p33p");
+        REQUIRE(B.Discard());
+        REQUIRE(B.Call(2, CallType::Ron));
+        REQUIRE(B.Call(1, CallType::Ron));
+        REQUIRE(G.Transcript.back().Type == Event::Pick);
+        REQUIRE(G.NextDiscardPlayer == 3);
+        REQUIRE(B.Seat(2).bSkipped);
+        CHECK(Scores[0].Score == -1);
+        CHECK(Scores[2].Score == -1);
+        B.Set(3, "123456789m12355p");
+        REQUIRE(B.Call(3, CallType::Tsumo));
+        CHECK(G.Transcript.back().Type == Event::GameEnd);
+        CHECK(Scores[0].Score == -3);
+        CHECK(Scores[2].Score == -3);
+        CHECK(Scores[1].Score == 3);
+        CHECK(Scores[3].Score == 3);
+    }
+}
+
+TEST_CASE("Doubles only collect kong money from opponents and refund once", "[Sichuan][Teams]") {
+    Board B(Config::CompetitiveDoubles());
+    B.Prepare();
+    auto& G = B.G();
+    const auto& W = G.GetWinMatcher();
+    FTranscriptEvent E{.Type = Event::Call, .Player = 2,
+                       .Data = {static_cast<int32>(CallType::OpenKong)}};
+    W.ScoreCall(E);
+    CHECK(E.ScoreChanges == std::vector<int32>(4));
+    E.Player = 1;
+    W.ScoreCall(E);
+    CHECK(E.ScoreChanges == std::vector<int32>{-2, 2, -2, 2});
+
+    E.Player = 0;
+    E.Data[0] = static_cast<int32>(CallType::ConcealedKong);
+    W.ScoreCall(E);
+    REQUIRE(E.ScoreChanges == std::vector<int32>{4, -4, 4, -4});
+    G.RecordEventAndScore(E);
+    G.Transcript.push_back({.Type = Event::Pick, .Player = 0, .Tiles = ParseTilesSpec("1m")});
+    B.Set(1, "23m456m234789p44p");
+    B.Set(2, "23m456m234789p33p");
+    REQUIRE(B.Discard());
+    REQUIRE(B.Call(2, CallType::Ron));
+    REQUIRE(B.Call(1, CallType::Ron));
+    // One scoring Ron for two, one partner Ron and the kong fully refunded.
+    for (int P = 0; P < 4; ++P)
+        CHECK(G.GameInfo.PlayerPersistentStates[P].Score == (P % 2 ? 2 : -2));
+    B.Set(0, "14789m12456789p");
+    B.Set(3, "14789m12456789p");
+    CHECK(W.GetWallGameScoreChanges({}) == std::vector<int32>(4));
+}
+
+TEST_CASE("Doubles wall payments use the actual opposing hands", "[Sichuan][Teams]") {
+    Board B(Config::CompetitiveDoubles());
+    B.Prepare();
+    const auto& W = static_cast<const SichuanWinMatcher&>(B.G().GetWinMatcher());
+    B.Set(0, "14789m12456789p");
+    B.Set(2, "14789m12456789p");
+    B.Set(3, "45m666m222555p77p");
+    B.Seat(1).Discards.Tiles = ParseTilesSpec("123p");
+    CHECK_FALSE(W.IsFlowerPig(1));
+    CHECK(W.GetWallGameScoreChanges({3}) == std::vector<int32>{-4, 4, -4, 4});
+    B.Seat(1).Discards.Tiles = ParseTilesSpec("12p3s");
+    CHECK(W.IsFlowerPig(1));
+    CHECK(W.GetWallGameScoreChanges({3}) == std::vector<int32>{12, -12, 12, -12});
 }
 
 TEST_CASE("A later multiple Ron cannot displace the first winner as dealer", "[Sichuan][Match]") {
@@ -636,6 +763,7 @@ TEST_CASE("Sichuan bots finish fixed matches using only filtered events", "[Sich
         }
     };
     auto O = Quick();
+    O.bTeams = GENERATE(false, true);
     O.bExchangeThree = GENERATE(false, true);
     O.bDeclareSuit = GENERATE(false, true);
     O.bRequireExcludedSuitFirst = GENERATE(false, true);
@@ -651,6 +779,7 @@ TEST_CASE("Sichuan bots finish fixed matches using only filtered events", "[Sich
     }
     Match M(O, S);
     M.StartMatch();
+    const auto Opening = M.Game->GameInfo.CommonData;
     int Deals = 0;
     for (int Step = 0; Step < 500 && !M.bMatchEnded; ++Step) {
         bool Moved = false;
@@ -697,6 +826,11 @@ TEST_CASE("Sichuan bots finish fixed matches using only filtered events", "[Sich
                     }
                 }
                 REQUIRE(Client.PlayerPersistentStates[I].Score == Expected);
+            }
+            if (O.bTeams) {
+                const auto Partner = O.Partner(Opening, P);
+                REQUIRE(O.Partner(Info.CommonData, P) == Partner);
+                REQUIRE(Client.PlayerPersistentStates[Partner].Score == Client.PlayerPersistentStates[P].Score);
             }
             Total += Info.PlayerPersistentStates[P].Score;
         }

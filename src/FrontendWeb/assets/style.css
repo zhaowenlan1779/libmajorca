@@ -387,7 +387,7 @@ button.tile[data-set="black"]:enabled:is(:hover,:focus-visible)::before {
 .stack { display: flex; flex-direction: column; gap: .035em; }
 .rack .exposure { height: 1.36em; }
 .player:not(.bottom) .exposure { margin-left: .18em; }
-.bottom .exposure {
+.bottom .exposure:not(.flowers) {
     align-self: end;
     font-size: min(.85em, (98vw - var(--held) * 1em) / var(--sets));
 }
@@ -396,8 +396,20 @@ button.tile[data-set="black"]:enabled:is(:hover,:focus-visible)::before {
     top: calc(47 * var(--u));
     font-size: min(8.5 * var(--u), 6.45vw);
 }
-/* Flowers can sit alongside a full fourteen-tile hand. */
-.bottom .rack:has(.flowers) { font-size: min(8.5 * var(--u), 5.95vw); }
+/* Extracted tiles can accompany a full hand. Keep them in a separate
+   row toward the player's left, clear of the draw and stacked kongs. */
+.player .rack .flowers {
+    position: absolute;
+    bottom: calc(100% + .5em);
+    left: calc(50% - 5.85em);
+    margin-left: 0;
+}
+.top .rack .flowers { left: calc(50% - 8.5em); }
+.bottom .rack .flowers {
+    left: calc(50% - min(39vw, 62 * var(--u)));
+    font-size: .85em;
+}
+.flowers b { font-size: .39em; padding: .3em; }
 .won .plaque { background: #4a3619; border-color: var(--gold); }
 .won .rack > .sideways { align-self: end; }
 .top .rack { top: calc(-46 * var(--u)); }
@@ -522,9 +534,16 @@ footer {
 .winner h2 { margin: .45em 0 1.25em; font-size: .82em; color: var(--muted); }
 .win-hand {
     justify-content: center;
+    flex-wrap: wrap;
     font-size: min(2.9rem, 100cqw / var(--width));
     gap: .035em;
     padding-bottom: .18em;
+}
+.win-hand .flowers {
+    order: 1;
+    flex-basis: 100%;
+    justify-content: center;
+    margin: .35em 0 0;
 }
 .win-hand .drawn::before, .won .rack > .drawn::before {
     outline: .055em solid #ffcf6a;
@@ -565,6 +584,9 @@ footer {
 }
 #changes span { text-align: left; }
 .win #changes { grid-template-columns: repeat(4, 1fr); }
+#changes.teams { grid-template-columns: 1fr 1fr; gap: 1em; }
+#changes.teams div { grid-template-columns: 1fr; text-align: center; }
+#changes.teams span { text-align: center; }
 .win #changes div {
     grid-template-columns: 1fr;
     text-align: center;
@@ -642,6 +664,7 @@ footer {
 @media (aspect-ratio < 3/5) {
     .identity { font-size: 5.8vw; }
     #indicators { top: -26.5dvh; }
+    .top .rack .flowers { left: calc(50% - 5.5em); }
 }
 
 /* Table setup */
@@ -671,9 +694,9 @@ footer {
 #sample .tile:last-child { transform: rotate(14deg) translate(-.02em,.14em); }
 #newGame h1 { font: 500 2.45em/1.25 var(--serif); margin: 0 0 .75em; letter-spacing: -.03em; }
 #setup h2 { font-size: .77em; text-align: left; }
-#presets, #quick { display: grid; grid-template-columns: 1fr 1fr; gap: .6em; }
-#presets { margin-top: .8em; }
-#presets button[data-preset="sichuan"] { grid-column: 1 / -1; }
+#presets section, #quick { display: grid; grid-template-columns: 1fr 1fr; gap: .6em; }
+#presets h2 { grid-column: 1 / -1; }
+#presets section + section { margin-top: 1.15em; }
 .seat-state { color: var(--gold); font-size: 1.42em; }
 .suit-icon {
     display: inline-flex;
@@ -743,8 +766,12 @@ footer {
     max-width: 56%;
     padding: .55em;
 }
-#quick select, #joinForm input { width: 100%; max-width: none; margin-top: .45em; }
-#quick label { min-width: 0; }
+#quick select, #quick input[type=number], #joinForm input {
+    width: 100%;
+    max-width: none;
+    margin-top: .45em;
+}
+#quick label { display: grid; min-width: 0; }
 #create { width: 100%; padding: .86em; }
 #joinForm { display: grid; gap: 1.2em; }
 #joinDialog::backdrop { background: #011916aa; }
@@ -794,14 +821,6 @@ footer {
 #picker button { display: flex; justify-content: center; border: none; padding: 0; background: none; opacity: .53; }
 #picker button[aria-pressed=true] { opacity: 1; outline: .08em solid var(--gold); border-radius: .14em; }
 #picker button:hover { opacity: 1; }
-.flowers b { font-size: .39em; padding: .3em; }
-.flowers:has(.tile:nth-child(2)) {
-    display: grid;
-    grid-template-columns: repeat(2, .5em);
-    gap: .08em;
-    align-content: center;
-}
-.flowers:has(.tile:nth-child(2)) .tile { font-size: .47em; }
 @media (max-width: 940px) {
     #newGame, #ruleEditor { padding: 1.75em 1.5em; }
     #menu { padding-inline: 2vw; }

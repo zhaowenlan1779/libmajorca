@@ -44,10 +44,11 @@ void Lobby::Message(Peer Id, std::string_view Text) {
         try {
             Table::Ruleset Options;
             const auto& Changes = Request["rules"].as_object();
-            if (Request["preset"] == "sichuan")
-                Options = ConfigureSichuan(Changes);
+            const auto& Preset = Request["preset"].as_string();
+            if (Preset == "sichuan" || Preset == "sichuan2v2")
+                Options = ConfigureSichuan(Changes, Preset);
             else
-                Options = ConfigureRules(House, Request["preset"].as_string(), Changes);
+                Options = ConfigureRules(House, Preset, Changes);
             do {
                 Code = boost::uuids::to_string(boost::uuids::random_generator()()).substr(0, 8);
             } while (Rooms.contains(Code));

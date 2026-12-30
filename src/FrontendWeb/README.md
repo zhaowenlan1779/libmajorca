@@ -98,7 +98,13 @@ to discard their missing suit first. An icon by each score shows the declared
 suit. Your own tiles of that suit are dimmed. Each Ron winner displays the claimed
 tile face up, and a Tsumo winner turns the draw sideways. Winners sit out
 until the deal ends, when all winning hands are revealed together.
-See [Sichuan rules and payments](../../SICHUAN_RULES.md).
+
+**Sichuan · Competitive 2v2** assigns random partners at match start.
+Opposite seats share a score and remain paired across deals.
+A partner's discard can win a hand for zero points. Once both partners
+win, the deal ends without wall settlement. A deal-in after a Kong refunds
+the original payers. The preset skips the exchange and suit declaration.
+See [Sichuan rules and payments](../../SICHUAN_RULES.md#competitive-2v2).
 
 **House** starts with the server's ordinary four-player Riichi configuration.
 The other Riichi presets target untimed four-player play. Choosing another
@@ -156,7 +162,9 @@ also accept actual flower tiles in a custom wall via `Flower.NukiTiles`.
 Extraction is optional and preserves a closed hand. After riichi only the
 draw can be extracted. A successful extraction draws a replacement. After
 the four standard replacement tiles are used, further replacements come
-from the front to protect the dora and ura indicators.
+from the front to protect the dora and ura indicators. Extracted tiles sit
+in a separate row at a fixed size. Above four, the row shows the latest
+tile and total count. Hover over it for the complete list.
 
 The editor accepts han in steps of 0.5. The engine stores half-han units
 in `WinOptions.HalfHanPerFlower` and truncates the total once. Three flowers
@@ -166,10 +174,27 @@ fu rounding and adds directly to the fixed 25 fu of seven pairs. You may
 independently enable rinshan on the replacement draw, Ron on the extraction
 and chankan on that Ron.
 
+## Call visibility
+
+Both Sichuan presets offer **Calls**. Riichi has the same switches in
+**Calls & riichi**. All three default to off.
+
+- **Show pending calls immediately** announces a claim while a higher-priority
+  response can still displace it. An accepted claim loses its dotted outline.
+- **Announce preempted calls** shows displaced claims after the winning call
+  is accepted. Immediate announcements take precedence so each claim appears once.
+- **Include proposed tiles** adds the tiles to disclosed claims in History.
+  This switch alone never announces a claim.
+
+For example, if someone requests Pung and another player declares Ron, the
+table can show the Pung immediately, after the Ron, or keep it private.
+In every case only the Ron takes effect.
+
 ## Win payment visibility
 
 Both rulesets offer **Hide Ron and Tsumo payments until deal end** in their
-scoring settings. The default shows payments immediately. When enabled,
+scoring settings. Competitive 2v2 enables it by default. The other presets
+show payments immediately by default. When enabled,
 everyone sees who won, and scores exclude win payments until the winning
 hands are revealed. Kong payments and riichi deposits remain visible when
 made. The setting leaves scoring and winner priority unchanged.
@@ -219,7 +244,7 @@ write queues. The table processes actions serially and sends state after
 each synchronous backend operation has finished.
 
 1. Send `{"type":"menu"}` for field definitions and presets. The `sichuan`
-   preset supplies its own `fields` in place of the top-level Riichi fields.
+   and `sichuan2v2` presets supply their own `fields` in place of the top-level Riichi fields.
    Create a room
    with e.g. `{"type":"create","version":1,"humans":2,"preset":"soul","rules":{"nuki":["4z"],"halfHan":1}}`.
    Alternatively send `{"type":"join","version":1,"token":""}`, adding
@@ -231,6 +256,8 @@ each synchronous backend operation has finished.
    update and `actions`. For browsers it also contains a fresh `view` with
    scores, hands, exposures, rivers, indicators and the hand result. A
    reconnect gets the current view and choices, without event replay.
+   In doubles each player has a `partner` index. Both partners carry the same
+   team score and changes, so display each pair once in the standings.
    Browser actions have a label, tiles, a `kind` (`win`, `exposure`, `pass`,
    `discard`, `exchange`, `suit` or `manual`) and an optional `discard` index into the unsorted
    hand. A suit choice includes the numeric `suit` ID (0 for characters,

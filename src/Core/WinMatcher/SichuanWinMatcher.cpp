@@ -46,11 +46,25 @@ bool RonSource(const FTranscriptEvent& E) {
                                         E.Data[0] == static_cast<int32>(CallType::SemiOpenKong));
 }
 
-void Pay(Scores& Delta, int32 From, int32 To, int32 Amount) {
+} // namespace
+
+int32 SichuanWinMatcher::Partner(int32 Player) const {
+    return Config.Partner(GameInfo().CommonData, Player);
+}
+
+void SichuanWinMatcher::Pay(Scores& Delta, int32 From, int32 To, int32 Amount) const {
+    const auto Ally = Partner(From);
+    if (Ally == To)
+        return;
     Delta[From] -= Amount;
     Delta[To] += Amount;
+    // Both seats display the team's balance. Refunds reverse this event
+    // verbatim, even if a payer or their partner has since won.
+    if (Ally >= 0) {
+        Delta[Ally] -= Amount;
+        Delta[Partner(To)] += Amount;
+    }
 }
-} // namespace
 
 SichuanWinMatcher::SichuanWinMatcher(MahjongGameView& Parent, const Rules& InConfig)
     : CombinationWinMatcher(Parent, InConfig.WaitOptions,
@@ -241,9 +255,9 @@ struct KongChain {
 
     Scores Adjustment(const Rules& Config, int32 Winner) const {
         Scores Change(4);
-        if (Winners.empty() || !Income[Declarer] || Config.KongDealIn == Rules::DealIn::Keep)
+        if (Winners.empty() || !Income[Declarer] || Config.AfterKong() == Rules::DealIn::Keep)
             return Change;
-        if (Config.KongDealIn == Rules::DealIn::Refund) {
+        if (Config.AfterKong() == Rules::DealIn::Refund) {
             if (Winner == Winners.front())
                 for (int32 P = 0; P < 4; ++P)
                     Change[P] = -Income[P];
@@ -256,7 +270,8 @@ struct KongChain {
                 const int32 N = static_cast<int32>(Winners.size());
                 Amount = (Amount + N - 1) / N;
             }
-            Pay(Change, Declarer, Winner, Amount);
+            Change[Declarer] -= Amount;
+            Change[Winner] += Amount;
         }
         return Change;
     }
@@ -282,10 +297,16 @@ bool SichuanWinMatcher::IsFlowerPig(int32 P) const {
     const auto& State = GameInfo().PlayerStates[P];
     if (State.bSkipped || !Tiles(State.Hand).Forbidden(State.ExcludeSuit))
         return false;
-    if (!Config.bExemptUnavoidable || State.ExcludeSuit < 0)
+    if (!Config.bExemptUnavoidable)
         return true;
-    return std::any_of(State.Discards.Tiles.begin(), State.Discards.Tiles.end(),
-                       [&](auto T) { return static_cast<int32>(T.Suit) != State.ExcludeSuit; });
+    const auto& River = State.Discards.Tiles;
+    if (River.empty())
+        return false;
+    // Without a declaration, discarding only one suit also counts as unavoidable.
+    const auto Missing = State.ExcludeSuit < 0 ? static_cast<int32>(River.front().Suit)
+                                               : State.ExcludeSuit;
+    return std::any_of(River.begin(), River.end(),
+                       [&](auto T) { return static_cast<int32>(T.Suit) != Missing; });
 }
 
 std::vector<int32> SichuanWinMatcher::GetWallGameScoreChanges(std::vector<int32> TenPai) const {
@@ -328,7 +349,7 @@ std::vector<int32> SichuanWinMatcher::GetWallGameScoreChanges(std::vector<int32>
             continue;
         // Cancel prior adjustments as well as original payments. For a final
         // transfer, restore the original payment once and leave the transfer alone.
-        if (Config.KongDealIn == Rules::DealIn::Transfer && !Config.bReverseTransfersOnRefund) {
+        if (Config.AfterKong() == Rules::DealIn::Transfer && !Config.bReverseTransfersOnRefund) {
             if (E.Player == Chain.Winners.front())
                 for (int32 P = 0; P < 4; ++P)
                     Delta[P] += Chain.Income[P];

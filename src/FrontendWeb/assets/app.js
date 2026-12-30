@@ -99,6 +99,9 @@ function updateRack(rack, player, discards, winning = false) {
     if (!winning && player.hand.length % 3 === 1) {
         pieces.push(node('span', 'draw-slot'));
     }
+    // Reserve the gap before the draw and the smaller gaps between tiles.
+    let held = pieces.length + .24 + (pieces.length - 1) * .035;
+    let sets = 0;
     for (const exposure of player.exposures) {
         const key = exposure.tiles.join('') + ':' + exposure.called + (exposure.added ? '+' : '') +
             (exposure.flowers ? 'f' : '');
@@ -106,20 +109,17 @@ function updateRack(rack, player, discards, winning = false) {
         const group = i < 0 ? exposureGroup(exposure) : old.splice(i, 1)[0];
         group.dataset.exposure = key;
         pieces.push(group);
+        // Nuki sits in its own row. An added kong stacks its fourth tile.
+        if (!exposure.flowers) {
+            sets += (exposure.added ? 3 : exposure.tiles.length) + .9;
+            held += .035;
+        }
     }
     for (const unused of old) unused.remove();
     pieces.forEach((piece, i) => {
         if (rack.children[i] !== piece) rack.insertBefore(piece, rack.children[i] ?? null);
     });
     if (winning || discards) {
-        // Count widths in tiles, including the draw slot and gaps. An added
-        // kong stacks the fourth tile, and flowers share a compact group.
-        const slots = pieces.length - player.exposures.length;
-        const held = slots + (pieces.length - 1) * .035 + .24;
-        const sets = player.exposures.reduce((width, e) => {
-            if (e.flowers) return width + (e.tiles.length > 4 ? 2.5 : 1.5);
-            return width + (e.added ? 3 : e.tiles.length) + .9;
-        }, 0);
         if (winning) rack.style.setProperty('--width', held + .85 * sets + .3);
         else if (sets) {
             rack.style.setProperty('--held', held + (player.winType === 'Tsumo' ? .36 : 0));
@@ -268,7 +268,7 @@ function winningHand(win, players) {
         bonuses.append(group);
     }
     if (win.sichuan) {
-        const payment = win.from === -1 ? ' each' : '';
+        const payment = win.from === -1 ? ' per active opponent' : '';
         panel.append(node('p', '', (win.from === -1 ? 'Tsumo' : 'Ron') +
             ' · ' + win.points + (win.points === 1 ? ' point' : ' points') + payment));
     } else panel.append(bonuses);
@@ -285,11 +285,15 @@ function showResult(view) {
     $('#result h1').textContent = result.title;
     $('#details').replaceChildren(...result.wins.map(win => winningHand(win, view.players)),
         ...result.lines.map(line => node('p', '', line)));
-    $('#changes').replaceChildren(...result.changes.map((change, i) => {
-        const row = node('div', '');
+    $('#changes').classList.toggle('teams', view.players[0].partner !== undefined);
+    $('#changes').replaceChildren(...result.changes.flatMap((change, i) => {
         const player = view.players[i];
+        if (player.partner !== undefined && player.partner < i) return [];
+        const row = node('div', '');
+        const name = player.partner === undefined ? player.name :
+            player.name + ' & ' + view.players[player.partner].name;
         const delta = (change > 0 ? '+' : '') + score(change);
-        row.append(node('span', '', player.name),
+        row.append(node('span', '', name),
             node('b', change > 0 ? 'gain' : change < 0 ? 'loss' : '', delta),
             node('b', '', score(player.score)));
         return row;

@@ -1,6 +1,7 @@
 # Sichuan Mahjong · 血战到底
 
-Select **Sichuan · Blood Battle** in the web table menu. These defaults combine
+Select **Sichuan · Blood Battle** for individual play or
+[Competitive 2v2](#competitive-2v2) for pairs. The individual defaults combine
 local play with competition rules. The C++ entry points are
 [SichuanMahjongOptions, SichuanMahjongMatch and SichuanMahjongPlayer](src/Core/Rules/SichuanMahjong.h).
 Use the same options for the match and all four player views. The terminal
@@ -28,6 +29,42 @@ outs and multiple opponents. They estimate the value of a later win and
 possible concealed Kongs using the table's scoring options. These estimates
 use public tiles and their own hand. They do not reconstruct opponents'
 hidden hands or predict the exact order in which players will go out.
+
+## Competitive 2v2
+
+Select **Sichuan · Competitive 2v2** or use `SichuanMahjongOptions::CompetitiveDoubles()`.
+The match shuffles seats once. Opposite seats are partners, and moving the
+dealer rotates all four seats together. Both partners see the same balance,
+even after winning. Ron and Tsumo payments appear at deal end by default. Score
+events carry that balance change at both seat indices. Use one index per
+team when displaying totals.
+
+Partners may claim each other's tiles, including Ron, but never pay each
+other. Each active opponent pays separately for Tsumo, concealed Kongs and
+immediate added Kongs. For example, with everyone active a concealed Kong
+earns 4 for the pair. When one opponent has won it earns 2. An open Kong
+on a partner's discard earns zero. Dealing in immediately after a Kong
+refunds the original payment once, including on multiple Ron. By default
+only the most recent Kong is refunded. Wall refunds exclude money already
+returned.
+
+Resolve all wins on the same tile together. As soon as both members of a
+pair have won, finish the deal without wall payments, even on the last
+discard. If one member of each pair wins, play continues. At wall exhaustion
+only opposing seats settle tenpai and flower pig payments.
+
+The preset uses the [2025 SBR doubles supplement](https://www.sanbaiman.com/old_blogs/tools/rules/MIL-SBR.pdf#page=42)
+for passing Ron, playing without a declared missing suit and early completion.
+There is no exchange. Winning still requires at most two suits. A player
+holding all three suits after discarding only one suit is treated as ordinary
+no-ten. The [SBR scoring table](https://www.sanbaiman.com/old_blogs/tools/rules/MIL-SBR.pdf#page=19)
+supplies the three-han cap, one extra point per Tsumo payer and Kong refunds.
+Optional hand and opening bonuses are off. The dealer rotates each deal as
+in [T/TFMJ 01–2024](https://www.ttbz.org.cn/Home/PdfFileStreamGet/c3QsMTEyODcw).
+
+This is a single-table preset. It keeps the configurable eight-deal length,
+table flower pig payments and tied scores. It does not run duplicate tables,
+award tournament match points or impose referee penalties.
 
 ## Deal and match
 
@@ -73,8 +110,8 @@ See the [2025 SBR rules, articles 7–10](https://www.sanbaiman.com/old_blogs/to
 
 `bDeferWinScoreDisclosure` delays public Ron and Tsumo payments until the
 end of the deal, including any Kong income transferred by the win. Ordinary
-Kong payments stay visible. The option defaults to off and is also available
-in `CommonMahjongOptions` for other rulesets.
+Kong payments stay visible. The option defaults to on in Competitive 2v2
+and off in Blood Battle. It is also available in `CommonMahjongOptions` for other rulesets.
 
 An ordinary win requires four sets and a pair, or seven pairs. A concealed
 quad may supply two pairs. Include all exposures when checking suits.
