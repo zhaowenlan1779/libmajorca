@@ -132,16 +132,24 @@ std::optional<WinningCombination> SichuanWinMatcher::ScoreWin(
     auto Win = ScoreHand(Player, Hand, GameInfo().PlayerStates[Player].ExcludeSuit);
     if (!Win)
         return {};
+    return ScoreWithWinBonuses(Player, std::move(*Win), Snapshot);
+}
+
+WinningCombination SichuanWinMatcher::ScoreWithWinBonuses(
+    int32 Player, WinningCombination Win, const std::pair<FGameInfo, std::size_t>* Snapshot) const {
+    const auto* Previous = WinSnapshot;
+    WinSnapshot = Snapshot;
+    SCOPE_EXIT({ WinSnapshot = Previous; });
     for (const auto& [Id, Matcher] : WinPatterns) {
         const auto Han = Matcher->GetBaseScore(Player);
         if (Han && Matcher->FindPattern(Player, {}, -1)) {
-            Win->Patterns.push_back({.PatternId = Id, .BaseScore = Han});
-            Win->Han += Han;
+            Win.Patterns.push_back({.PatternId = Id, .BaseScore = Han});
+            Win.Han += Han;
         }
     }
-    Win->BaseScore = Points(Win->Han);
+    Win.BaseScore = Points(Win.Han);
     if (Config.SelfDraw == Rules::Tsumo::ExtraPoint && !Transcript().empty() && IsTsumo())
-        ++Win->BaseScore;
+        ++Win.BaseScore;
     return Win;
 }
 
@@ -205,29 +213,11 @@ bool SichuanWinMatcher::IsTenPaiAtWallGame(int32 Player) const {
     return BestWait(Player) >= 0;
 }
 
-void SichuanWinMatcher::ScoreCall(FTranscriptEvent& E) const {
-    if (!Kong(E))
-        return;
-    E.ScoreChanges.assign(4, 0);
-    const auto Type = static_cast<CallType>(E.Data[0]);
-    if (Type == CallType::OpenKong) {
-        Pay(E.ScoreChanges, View.Transcript.back().Player, E.Player, Config.OpenKong);
-        return;
-    }
-    const auto Amount = Type == CallType::ConcealedKong ? Config.ConcealedKong
-                        : E.bIsLastPickedTile           ? Config.AddedKong
-                                                        : Config.DelayedAddedKong;
-    for (int32 P = 0; P < 4; ++P)
-        if (P != E.Player && !GameInfo().PlayerStates[P].bSkipped)
-            Pay(E.ScoreChanges, P, E.Player, Amount);
-}
-
 namespace {
 // Completed Call events are the ledger. Keep original debits so that refunds
 // still reach the correct players if one has subsequently gone out.
 struct KongChain {
     Scores Income = Scores(4);
-    std::vector<int32> Winners;
     int32 Declarer;
 
     KongChain(Log Events, int32 Source, bool Whole) : Declarer(Events[Source].Player) {
@@ -245,18 +235,12 @@ struct KongChain {
             if (I && Events[I - 1].Type == Event::CallFirstPhase)
                 --I;
         }
-        // Accepted declarations are in seat order, all preceding their settlements.
-        for (const auto& E : Events.subspan(Source + 1)) {
-            if (E.Type != Event::Call || E.WinSourceIndex != Source)
-                break;
-            Winners.push_back(E.Player);
-        }
     }
 
-    Scores Adjustment(const Rules& Config, int32 Winner) const {
+    Scores Adjustment(const Rules& Config, int32 Winner, std::span<const int32> Winners) const {
+        if (!Income[Declarer] || Config.AfterKong() == Rules::DealIn::Keep)
+            return {};
         Scores Change(4);
-        if (Winners.empty() || !Income[Declarer] || Config.AfterKong() == Rules::DealIn::Keep)
-            return Change;
         if (Config.AfterKong() == Rules::DealIn::Refund) {
             if (Winner == Winners.front())
                 for (int32 P = 0; P < 4; ++P)
@@ -278,6 +262,29 @@ struct KongChain {
 };
 } // namespace
 
+void SichuanWinMatcher::ScoreCall(FTranscriptEvent& E, std::span<const int32> Winners) const {
+    // A kong adjustment is public even when the hand payment is deferred.
+    if (!Winners.empty() && E.Data[0] == static_cast<int32>(CallType::Ron)) {
+        const KongChain Chain(View.Transcript, E.WinSourceIndex, Config.bWholeKongChain);
+        E.ScoreChanges = Chain.Adjustment(Config, E.Player, Winners);
+        return;
+    }
+    if (!Kong(E))
+        return;
+    E.ScoreChanges.assign(4, 0);
+    const auto Type = static_cast<CallType>(E.Data[0]);
+    if (Type == CallType::OpenKong) {
+        Pay(E.ScoreChanges, View.Transcript.back().Player, E.Player, Config.OpenKong);
+        return;
+    }
+    const auto Amount = Type == CallType::ConcealedKong ? Config.ConcealedKong
+                        : E.bIsLastPickedTile           ? Config.AddedKong
+                                                        : Config.DelayedAddedKong;
+    for (int32 P = 0; P < 4; ++P)
+        if (P != E.Player && !GameInfo().PlayerStates[P].bSkipped)
+            Pay(E.ScoreChanges, P, E.Player, Amount);
+}
+
 std::vector<int32> SichuanWinMatcher::CalculateScoreChanges(const FTranscriptEvent& E,
                                                             const WinningCombination& Win) const {
     Scores Delta(4);
@@ -286,9 +293,7 @@ std::vector<int32> SichuanWinMatcher::CalculateScoreChanges(const FTranscriptEve
             if (P != E.Player && !GameInfo().PlayerStates[P].bSkipped)
                 Pay(Delta, P, E.Player, Win.BaseScore);
     } else {
-        const KongChain Chain(View.Transcript, E.WinSourceIndex, Config.bWholeKongChain);
-        Delta = Chain.Adjustment(Config, E.Player);
-        Pay(Delta, Chain.Declarer, E.Player, Win.BaseScore);
+        Pay(Delta, View.Transcript[E.WinSourceIndex].Player, E.Player, Win.BaseScore);
     }
     return Delta;
 }
@@ -342,21 +347,24 @@ std::vector<int32> SichuanWinMatcher::GetWallGameScoreChanges(std::vector<int32>
             for (int32 P = 0; P < 4; ++P)
                 Delta[P] -= E.ScoreChanges[P];
         }
-        if (E.Type != Event::Win)
+        if (E.Type != Event::Call || E.Data.front() != static_cast<int32>(CallType::Ron) ||
+            E.ScoreChanges.empty())
             continue;
-        const KongChain Chain(View.Transcript, E.WinSourceIndex, Config.bWholeKongChain);
-        if (States[Chain.Declarer].bSkipped || Ready[Chain.Declarer] || Chain.Winners.empty())
+        const auto Source = E.WinSourceIndex;
+        const int32 Declarer = View.Transcript[Source].Player;
+        if (States[Declarer].bSkipped || Ready[Declarer])
             continue;
-        // Cancel prior adjustments as well as original payments. For a final
-        // transfer, restore the original payment once and leave the transfer alone.
+        // Reverse each recorded adjustment along with the original kong. For a
+        // permanent transfer, cancel the original refund once per discard.
         if (Config.AfterKong() == Rules::DealIn::Transfer && !Config.bReverseTransfersOnRefund) {
-            if (E.Player == Chain.Winners.front())
+            if (E.Player == View.Transcript[Source + 1].Player) {
+                const KongChain Chain(View.Transcript, Source, Config.bWholeKongChain);
                 for (int32 P = 0; P < 4; ++P)
                     Delta[P] += Chain.Income[P];
+            }
         } else {
-            const auto Adjustment = Chain.Adjustment(Config, E.Player);
             for (int32 P = 0; P < 4; ++P)
-                Delta[P] -= Adjustment[P];
+                Delta[P] -= E.ScoreChanges[P];
         }
     }
 

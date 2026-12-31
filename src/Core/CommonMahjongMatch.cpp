@@ -147,6 +147,9 @@ void CommonMahjongMatch::OnGameEnd(FTranscriptEvent Event) {
     // GameEnd carries the reason, repeat prompt flag, then any wall awardees.
     Event.Data.insert(Event.Data.begin() + 1, static_cast<int32>(PendingDecision.Optional));
 
+    if (Options.bRevealAllHandsAtGameEnd)
+        for (std::size_t P = 0; P < Options.NumPlayers; ++P)
+            Game->RevealHand(static_cast<int32>(P));
     Game->PublishEvent(Event);
 
     bWaitingForGameEndOk = true;

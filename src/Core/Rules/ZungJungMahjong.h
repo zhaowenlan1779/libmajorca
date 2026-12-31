@@ -10,6 +10,7 @@ struct ZungJungMahjongOptions {
     int32 PaymentThreshold = 25;
     bool bSameTurnImmunity = true;
     bool bDeferWinScoreDisclosure = false;
+    bool bRevealAllHandsAtGameEnd = false;
     bool bDisclosePreemptableCallsImmediately = false;
     bool bDisclosePreemptedCallsAfterResolution = false;
     bool bDiscloseProposedTiles = false;

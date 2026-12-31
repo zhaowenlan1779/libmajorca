@@ -78,3 +78,61 @@ Two additional checks isolate the flower pig preference.
 These results apply to these opponents and default Blood Battle settings
 with the stated Tsumo rule. A zero count in these samples does not guarantee
 the bot can always clear the suit in time.
+
+## Competitive doubles
+
+Use `--sichuan --teams` for the competitive preset. The arena assigns the
+four policies to starting winds after the match shuffles the players.
+Positions one and three are partners, as are two and four. The web table
+still chooses partners at random. This example compares two teams with
+different wait weights.
+
+```powershell
+.\build\bin\majorca-arena.exe --sichuan --teams --seed 61000 --seeds 128 --players tuned sc:0.5:1:1.5:2:1:4 tuned sc:0.5:1:1.5:2:1:4
+```
+
+In this mode, placement runs from 1 to 2 and ties count as half a match
+win. Each partner reports the team's balance. The deal-in column counts
+paying Rons only. With an alternating lineup, rotations three and four
+repeat the first two matchups. Use the seed as the independent sample.
+
+* A declared missing suit or two suits already in exposures rule out
+  the missing suit. The first six discards and repeated exposures in one
+  suit provide weaker evidence. Only active opponents contribute danger.
+  An otherwise safe tile is especially useful to discard when a partner
+  might pung or kong it.
+* A partner Ron pays nothing. The bot usually passes. A poor wait and a
+  credible self-draw threat can justify going out to save a second payment.
+  Robbing a partner or refunding their kong income is avoided. On the last
+  discard the bot keeps its tenpai for wall payments.
+* On the last deal the bot starts with the reported team balance, which
+  already includes public kong refunds. For each hidden win it estimates
+  the hand from exposed groups and the public winning discard, applies
+  the actual situational bonuses and counts active payers at the win.
+  An ordinary concealed hand can be worth much more than this estimate.
+* In a close finish the bot prioritizes speed and wide waits. A deficit
+  increases the appeal of flushes, seven pairs, pungs and kongs. In tenpai
+  it compares prospective Ron and Tsumo payments to the deficit. Once its
+  partner has won, the bot may turn down a win that would end the match
+  behind, provided there is still time to improve.
+
+### Match comparison
+
+After tuning, the revised team played the previous bot over 2,048 new
+seeds (61000–63047), with the standard competitive rules, four rotations
+and eight deals per match. Each team used two identical players, giving
+4,096 distinct seed and team arrangements. The old implementation was
+compiled separately for this comparison.
+
+| Metric | Previous | Revised |
+| --- | ---: | ---: |
+| Match wins, ties split | 47.63% | 52.37% |
+| Mean team score per match | −0.34 | +0.34 |
+| Wins per player-hand | 56.10% | 57.74% |
+| Self-draws per player-hand | 23.45% | 25.13% |
+| Paying Ron losses per 100 player-hands | 31.27 | 32.17 |
+
+The revised team's match win rate had a standard error of 0.66 percentage
+points by seed. The paired score difference was +0.67 with a standard
+error of 0.39 points. The match results give stronger evidence for
+improvement than the average point totals.

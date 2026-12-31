@@ -62,6 +62,7 @@ protected:
     virtual void AddPendingWin(FTranscriptEvent Event);
     virtual void PlayerChonbo(int32 Player, ChonboReason Reason);
     virtual void ProcessPendingWins();
+    void RevealHand(int32 Player);
     virtual void RevealWinSnapshots();
     virtual bool CheckGameEnd();
 

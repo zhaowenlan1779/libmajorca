@@ -14,6 +14,7 @@ struct SichuanMahjongOptions {
     bool bDeclareSuit = true;
     bool bRequireExcludedSuitFirst = false;
     bool bDeferWinScoreDisclosure = false;
+    bool bRevealAllHandsAtGameEnd = false;
     bool bDisclosePreemptableCallsImmediately = false;
     bool bDisclosePreemptedCallsAfterResolution = false;
     bool bDiscloseProposedTiles = false;

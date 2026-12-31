@@ -17,9 +17,13 @@ public:
     bool IsRonAllowed(int32 Player) const override;
     bool IsTsumoAllowed(int32 Player) const override;
     bool IsTenPaiAtWallGame(int32 Player) const override;
+    std::optional<WinningCombination> ScoreHand(int32 Player, const FHand&, int32 Excluded) const;
+    // Situational bonuses are public even when the composition of the hand is hidden.
+    WinningCombination ScoreWithWinBonuses(int32 Player, WinningCombination HandScore,
+                                           const std::pair<FGameInfo, std::size_t>* Snapshot) const;
     bool IsFlowerPig(int32 Player) const;
     int32 Partner(int32 Player) const;
-    void ScoreCall(FTranscriptEvent&) const override;
+    void ScoreCall(FTranscriptEvent&, std::span<const int32> Winners = {}) const override;
     std::vector<int32> CalculateScoreChanges(const FTranscriptEvent&,
                                              const WinningCombination&) const override;
     std::vector<int32> GetChonboScoreChanges(int32) const override {
@@ -28,7 +32,6 @@ public:
     std::vector<int32> GetWallGameScoreChanges(std::vector<int32> TenPai) const override;
 
 private:
-    std::optional<WinningCombination> ScoreHand(int32 Player, const FHand&, int32 Excluded) const;
     std::optional<WinningCombination> ScoreCombinations(
         int32 Player, const CombinationSearchResult& Result) const override;
     int32 BestWait(int32 Player) const;

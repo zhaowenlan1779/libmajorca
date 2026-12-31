@@ -268,6 +268,7 @@ TEST_CASE("Sichuan multiple Ron continues from the last winner and chooses the n
 TEST_CASE("Sichuan doubles settle all Rons before ending a deal", "[Sichuan][Teams]") {
     auto O = Config::CompetitiveDoubles();
     O.Seed = 38;
+    O.bRevealAllHandsAtGameEnd = GENERATE(false, true);
     Board B(O);
     B.Prepare();
     auto& G = B.G();
@@ -282,6 +283,8 @@ TEST_CASE("Sichuan doubles settle all Rons before ending a deal", "[Sichuan][Tea
         REQUIRE(G.WinSnapshot.size() == 2);
         REQUIRE(G.Transcript.back().Type == Event::GameEnd);
         CHECK(G.Transcript.back().Data.front() == static_cast<int32>(GameEndReason::Normal));
+        for (int P = 0; P < 4; ++P)
+            CHECK(G.HasHandRevealSinceLastPick(P) == O.bRevealAllHandsAtGameEnd);
         CHECK(Scores[0].Score == -4); // Two last-tile Rons.
         CHECK(Scores[2].Score == -4);
         CHECK(Scores[1].Score == 4);
@@ -297,6 +300,8 @@ TEST_CASE("Sichuan doubles settle all Rons before ending a deal", "[Sichuan][Tea
         REQUIRE(B.Call(1, CallType::Ron));
         REQUIRE(G.Transcript.back().Type == Event::Pick);
         REQUIRE(G.NextDiscardPlayer == 3);
+        for (int P = 0; P < 4; ++P)
+            CHECK_FALSE(G.HasHandRevealSinceLastPick(P));
         REQUIRE(B.Seat(2).bSkipped);
         CHECK(Scores[0].Score == -1);
         CHECK(Scores[2].Score == -1);
@@ -334,6 +339,16 @@ TEST_CASE("Doubles only collect kong money from opponents and refund once", "[Si
     REQUIRE(B.Discard());
     REQUIRE(B.Call(2, CallType::Ron));
     REQUIRE(B.Call(1, CallType::Ron));
+    // Both clients' public team balances get the refund before either hand is shown.
+    std::vector<int32> Public(4);
+    for (const auto& Seen : static_cast<RecordingServer&>(*B.System.Server).SeatZeroEvents) {
+        if (Seen.Type == Event::Win)
+            CHECK(Seen.ScoreChanges.empty());
+        if (Seen.Type == Event::Call)
+            for (std::size_t P = 0; P < Seen.ScoreChanges.size(); ++P)
+                Public[P] += Seen.ScoreChanges[P];
+    }
+    CHECK(Public == std::vector<int32>{-4, 4, -4, 4});
     // One scoring Ron for two, one partner Ron and the kong fully refunded.
     for (int P = 0; P < 4; ++P)
         CHECK(G.GameInfo.PlayerPersistentStates[P].Score == (P % 2 ? 2 : -2));
@@ -511,6 +526,7 @@ TEST_CASE("Sichuan immediate added Kong can be robbed before payment", "[Sichuan
 
 TEST_CASE("Sichuan Kong transfers and refunds balance for multiple Ron", "[Sichuan]") {
     auto O = Quick();
+    O.bDeferWinScoreDisclosure = GENERATE(false, true);
     O.KongDealIn = GENERATE(Config::DealIn::Transfer, Config::DealIn::Keep, Config::DealIn::Refund);
     O.TransferRecipients = GENERATE(Config::MultipleRon::Split, Config::MultipleRon::Nearest,
                                     Config::MultipleRon::FullEach);
@@ -552,6 +568,15 @@ TEST_CASE("Sichuan Kong transfers and refunds balance for multiple Ron", "[Sichu
         Kong[1] += A;
         Kong[3] += B;
     }
+    std::vector<int32> Public{9, -3, -3, -3};
+    for (const auto& E : static_cast<RecordingServer&>(*B.System.Server).SeatZeroEvents) {
+        if (E.Type == Event::Win)
+            CHECK(E.ScoreChanges.empty() == O.bDeferWinScoreDisclosure);
+        if (E.Type == Event::Call)
+            for (std::size_t P = 0; P < E.ScoreChanges.size(); ++P)
+                Public[P] += E.ScoreChanges[P];
+    }
+    CHECK(Public == Kong);
     // Only the two active players participate in the wall check.
     B.Set(0, "14789m12456789p");
     B.Set(2, "14789m12456789p");
@@ -767,6 +792,173 @@ TEST_CASE("Sichuan bots clear the last forbidden tile before wall settlement", "
     const auto Action = SichuanAI::Choose(View, 0, MahjongFrontend::Command::ReadyForDiscard, O);
     REQUIRE(Action);
     CHECK(Action->Tiles == ParseTilesSpec("1p"));
+}
+
+struct DoublesPosition {
+    Config O = Config::CompetitiveDoubles();
+    MahjongClientSystem Client;
+    SichuanMahjongPlayer View{O, Client};
+    FGameInfo& Info = View.GameInfo;
+
+    DoublesPosition() {
+        Client.SelfPlayerIdx = 0;
+        Info.PlayerStates.resize(4);
+        Info.CommonData.PlayerSeats = {0, 1, 2, 3};
+        Info.TotalNumTiles = 108;
+        Info.TotalRetainTiles = 0;
+        Info.WallIndex = 53;
+    }
+
+    void River(int P, std::string_view Spec) {
+        auto& D = Info.PlayerStates[P].Discards;
+        D.Tiles = ParseTilesSpec(Spec);
+        D.TileOrientations.resize(D.Tiles.size(), TileOrientation::Normal);
+    }
+
+    void Pung(int P, std::string_view Spec) {
+        Info.PlayerStates[P].Hand.Exposures.push_back(
+            {.Type = ExposureType::Pung, .Tiles = ParseTilesSpec(Spec)});
+    }
+
+    FTranscriptEvent Decide(MahjongFrontend::Command Cmd, SichuanAI::Weights W = {}) {
+        View.UpdateAllowedCalls();
+        const auto Action = SichuanAI::Choose(View, 0, Cmd, O, W);
+        REQUIRE(Action);
+        return *Action;
+    }
+};
+
+TEST_CASE("Doubles weighs a free Ron against the risk of paying twice", "[Sichuan][AI]") {
+    DoublesPosition T;
+    T.Info.PlayerStates[0].Hand.PureHand = ParseTilesSpec("123456m23467s11s");
+    T.Info.WallIndex = 96;
+    T.River(2, "5558885s");
+    bool Pass = true;
+    SECTION("Nearly dead wait and time for an enemy Tsumo") {
+        Pass = false;
+    }
+    SECTION("A good wait still has value") {
+        T.River(2, "5s");
+    }
+    SECTION("A poor wait early without a threat") {
+        T.Info.WallIndex = 54;
+    }
+    SECTION("An opponent has opened three times") {
+        T.Info.WallIndex = 65;
+        T.Pung(1, "111p");
+        T.Pung(1, "222p");
+        T.Pung(1, "333p");
+        Pass = false;
+    }
+    SECTION("Keep partner's kong money") {
+        T.View.Transcript = {{.Type = Event::Call,
+                              .Player = 2,
+                              .Data = {static_cast<int32>(CallType::ConcealedKong)},
+                              .ScoreChanges = {4, -4, 4, -4}},
+                             {.Type = Event::Pick, .Player = 2}};
+    }
+    SECTION("Need a scoring win on the final deal") {
+        T.Info.CommonData.TotalGameIndex = T.O.Deals;
+        T.Info.PlayerPersistentStates[0].Score = -3;
+    }
+    SECTION("Stay ready for wall payments on the last discard") {
+        T.Info.WallIndex = 108;
+    }
+    T.View.Transcript.push_back(
+        {.Type = Event::Discard, .Player = 2, .Tiles = ParseTilesSpec("5s")});
+    REQUIRE(T.View.GetWinMatcher().ScoreWin(0));
+    const auto Action = T.Decide(MahjongFrontend::Command::ReadyForCall);
+    CHECK((Action.Type == Event::Pass) == Pass);
+    if (!Pass)
+        CHECK(Action.Data.at(0) == static_cast<int32>(CallType::Ron));
+}
+
+TEST_CASE("Doubles helps the partner even with defense disabled", "[Sichuan][AI]") {
+    DoublesPosition T;
+    T.View.NextDiscardPlayer = 0;
+    T.View.Transcript = {{.Type = Event::Pick, .Player = 0, .Tiles = ParseTilesSpec("9s")}};
+    T.Info.PlayerStates[0].Hand.PureHand = ParseTilesSpec("111222333444m9p9s");
+    const bool Dots = GENERATE(true, false);
+    enum class Clue { Declaration, Exposures, Discards };
+    const auto Hint = GENERATE(Clue::Declaration, Clue::Exposures, Clue::Discards);
+    for (int P : {1, 3}) {
+        if (Hint == Clue::Declaration) {
+            T.Info.PlayerStates[P].ExcludeSuit =
+                static_cast<int>(ParseTilesSpec(Dots ? "9p" : "9s").front().Suit);
+        } else if (Hint == Clue::Exposures) {
+            T.Pung(P, P == 1 ? "555m" : "666m");
+            T.Pung(P, Dots ? (P == 1 ? "111s" : "222s") : (P == 1 ? "111p" : "222p"));
+        } else {
+            T.River(P, Dots ? "1245p" : "1245s");
+        }
+    }
+    const auto Action = T.Decide(MahjongFrontend::Command::ReadyForDiscard, {.Caution = 0});
+    CHECK(Action.Tiles == ParseTilesSpec(Dots ? "9p" : "9s"));
+}
+
+TEST_CASE("Doubles estimates only the undisclosed part of the team balance", "[Sichuan][AI]") {
+    DoublesPosition T;
+    T.Info.PlayerPersistentStates[0].Score = 3;
+    T.Info.PlayerPersistentStates[2].Score = 3;
+    auto& Log = T.View.Transcript;
+    Log = {{.Type = Event::Discard, .Player = 0, .Tiles = ParseTilesSpec("1m")},
+           {.Type = Event::Win, .Player = 2, .WinSourceIndex = 0}};
+    T.View.WinSnapshot.emplace_back(T.Info, 1);
+    CHECK(SichuanAI::EstimatedTeamScore(T.View, 0, T.O) == 3);
+    T.Info.PlayerStates[2].bSkipped = true;
+    Log.push_back({.Type = Event::Pick, .Player = 1});
+    Log.push_back({.Type = Event::Win, .Player = 1, .WinSourceIndex = 2});
+    T.View.WinSnapshot.emplace_back(T.Info, 3);
+    // Only one active opponent pays the self-draw. A hidden hand is never inspected.
+    CHECK(SichuanAI::EstimatedTeamScore(T.View, 0, T.O) == 1);
+    auto& Before = T.View.WinSnapshot.back().first;
+    Before.PlayerStates[1].Hand.PureHand = ParseTilesSpec("11223344556677m");
+    CHECK(SichuanAI::EstimatedTeamScore(T.View, 0, T.O) == 1);
+    Before.PlayerStates[2].bSkipped = false;
+    CHECK(SichuanAI::EstimatedTeamScore(T.View, 0, T.O) == -1);
+    Log.back().ScoreChanges = {-4, 4, -4, 4};
+    CHECK(SichuanAI::EstimatedTeamScore(T.View, 0, T.O) == 3);
+}
+
+TEST_CASE("Doubles trades wait width for All Pungs when chasing", "[Sichuan][AI]") {
+    DoublesPosition T;
+    T.Info.CommonData.TotalGameIndex = T.O.Deals;
+    T.View.NextDiscardPlayer = 0;
+    T.View.Transcript = {{.Type = Event::Pick, .Player = 0, .Tiles = ParseTilesSpec("8p")}};
+    T.Pung(0, "111m");
+    T.Pung(0, "222m");
+    T.Pung(0, "333m");
+    T.Info.PlayerStates[0].Hand.PureHand = ParseTilesSpec("66778p");
+    const bool Behind = GENERATE(false, true);
+    T.Info.PlayerPersistentStates[0].Score = Behind ? -5 : 0;
+    const auto Action = T.Decide(MahjongFrontend::Command::ReadyForDiscard);
+    CAPTURE(Action.Tiles.front().ToString(), Behind);
+    CHECK(Action.Tiles == ParseTilesSpec(Behind ? "8p" : "7p"));
+}
+
+TEST_CASE("Doubles avoids ending the match short of the target", "[Sichuan][AI]") {
+    DoublesPosition T;
+    T.Info.PlayerStates[0].Hand.PureHand = ParseTilesSpec("123456m23467s11s");
+    T.Info.PlayerStates[2].bSkipped = true;
+    T.Info.CommonData.TotalGameIndex = T.O.Deals;
+    T.Info.PlayerPersistentStates[0].Score = -3;
+    T.View.Transcript = {{.Type = Event::Discard, .Player = 1, .Tiles = ParseTilesSpec("5s")}};
+    T.River(1, "5s");
+    bool Pass = false;
+    SECTION("Pass for a four-point self-draw") {
+        Pass = true;
+    }
+    SECTION("A one-point win ties the match") {
+        T.Info.PlayerPersistentStates[0].Score = -1;
+    }
+    SECTION("Finish quickly on an earlier deal") {
+        --T.Info.CommonData.TotalGameIndex;
+    }
+    SECTION("No time to improve") {
+        T.Info.WallIndex = 108;
+    }
+    const auto Action = T.Decide(MahjongFrontend::Command::ReadyForCall);
+    CHECK((Action.Type == Event::Pass) == Pass);
 }
 
 TEST_CASE("Sichuan bots finish fixed matches using only filtered events", "[Sichuan]") {

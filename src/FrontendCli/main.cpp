@@ -120,7 +120,7 @@ int main(int argc, char** argv) {
     namespace Profiles = RiichiAI::Profiles;
     std::array Bots{Profiles::Aggressive, Profiles::Balanced, Profiles::Defensive};
     std::optional<MCRMahjongOptions> MCR;
-    bool ManualTenPai = false, RevealNoTen = false, OptionalOya = false;
+    bool ManualTenPai = false, RevealNoTen = false, RevealAll = false, OptionalOya = false;
     for (int I = 1; I < argc; ++I) {
         const std::string_view Arg = argv[I];
         if (Arg == "--mcr" && I + 1 < argc) {
@@ -136,6 +136,8 @@ int main(int argc, char** argv) {
             }
         } else if (Arg == "--manual-tenpai") {
             ManualTenPai = true;
+        } else if (Arg == "--reveal-all-hands") {
+            RevealAll = true;
         } else if (Arg == "--reveal-no-ten") {
             RevealNoTen = true;
         } else if (Arg == "--optional-oya") {
@@ -153,9 +155,9 @@ int main(int argc, char** argv) {
 #ifdef MAJORCA_NETWORK
             std::cout << "frontend --connect HOST PORT\n";
 #endif
-            std::cout << "frontend --mcr 1998|mil|wmo\n"
+            std::cout << "frontend --mcr 1998|mil|wmo [--reveal-all-hands]\n"
                          "frontend [--bots PLAYER0 PLAYER1 PLAYER3] [--manual-tenpai] "
-                         "[--reveal-no-ten] [--optional-oya]\n"
+                         "[--reveal-no-ten] [--reveal-all-hands] [--optional-oya]\n"
                          "Profiles: aggressive, balanced, defensive\n";
             return Arg == "--help" ? 0 : 1;
         }
@@ -173,6 +175,9 @@ int main(int argc, char** argv) {
     auto Options = StandardRiichiOptions();
     Options.CommonOptions.bAutoDetermineTenPai = !ManualTenPai;
     Options.CommonOptions.bRevealNoTenAtWallGame = RevealNoTen;
+    Options.CommonOptions.bRevealAllHandsAtGameEnd = RevealAll;
+    if (MCR)
+        MCR->bRevealAllHandsAtGameEnd = RevealAll;
     Options.CommonOptions.bIsOyaRepeatOptional = OptionalOya;
     if (MCR)
         ServerSystem.Backend = std::make_unique<MCRMahjongMatch>(*MCR, ServerSystem);

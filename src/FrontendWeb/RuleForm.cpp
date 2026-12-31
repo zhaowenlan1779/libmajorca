@@ -70,8 +70,12 @@ struct Form {
         return static_cast<T>(Result);
     }
 
-    bool DeferWinScores(bool Value) {
-        return Flag("deferWinScores", "Hide Ron and Tsumo payments until deal end", Value);
+    void Disclosure(auto& R) {
+        R.bDeferWinScoreDisclosure =
+            Flag("deferWinScores", "Hide Ron and Tsumo payments until deal end",
+                 R.bDeferWinScoreDisclosure);
+        R.bRevealAllHandsAtGameEnd =
+            Flag("revealAllHands", "Reveal all hands at deal end", R.bRevealAllHandsAtGameEnd);
     }
 
     void CallDisclosure(auto& C) {
@@ -88,7 +92,7 @@ struct Form {
         R.MinimumPoints =
             Number("minimum", "Minimum points before flowers", R.MinimumPoints, 0, 1000);
         R.BasePayment = Number("base", "Base payment from each player", R.BasePayment, 0, 1000);
-        R.bDeferWinScoreDisclosure = DeferWinScores(R.bDeferWinScoreDisclosure);
+        Disclosure(R);
         Group = "Calls";
         CallDisclosure(R);
         Group = "Below-minimum win";
@@ -152,7 +156,7 @@ struct Form {
     void Apply(ZungJungMahjongOptions& R) {
         R.Cycles = Number("length", "Cycles of four deals", R.Cycles, 1, 64);
         Group = "Scoring";
-        R.bDeferWinScoreDisclosure = DeferWinScores(R.bDeferWinScoreDisclosure);
+        Disclosure(R);
         R.bAllowChickenHand = Flag("chicken", "Allow 1-point chicken hands", R.bAllowChickenHand);
         R.PaymentThreshold =
             Number("threshold", "Shared Ron payment limit per player", R.PaymentThreshold, 0, 480);
@@ -177,7 +181,7 @@ struct Form {
         R.HuriTen = Select("passing", "After passing Ron, block", R.HuriTen,
                            {"Nothing", "All Ron", "Equal or lower han"});
         Group = "Scoring";
-        R.bDeferWinScoreDisclosure = DeferWinScores(R.bDeferWinScoreDisclosure);
+        Disclosure(R);
         R.MaxHan = Number("cap", "Maximum han", R.MaxHan, 0, 12);
         R.SelfDraw = Select("tsumo", "Tsumo bonus", R.SelfDraw, {"1 point each", "1 han"});
         R.BigHans = Select("big", "Big hans", R.BigHans,
@@ -305,7 +309,7 @@ struct Form {
                  W.bAllowStealConcealedKongFourteenCardinals);
 
         Group = "Scoring & dora";
-        C.bDeferWinScoreDisclosure = DeferWinScores(C.bDeferWinScoreDisclosure);
+        Disclosure(C);
         P.AllowExposedDanyao = Flag("tanyao", "Open tanyao", P.AllowExposedDanyao);
         W.bRequireMinHanForAllWaits =
             Flag("allWaits", "Require yaku on every wait", W.bRequireMinHanForAllWaits);

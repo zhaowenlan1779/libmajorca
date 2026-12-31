@@ -47,6 +47,7 @@ CommonMahjongOptions MCRMahjongOptions::Common() const {
     C.DoubleRon = C.TripleRon = CommonMahjongOptions::MultiRonOption::AllowOne;
     C.MaxNumProcessedValidWinners = 1;
     C.bDeferWinScoreDisclosure = bDeferWinScoreDisclosure;
+    C.bRevealAllHandsAtGameEnd = bRevealAllHandsAtGameEnd;
     C.bDisclosePreemptableCallsImmediately = bDisclosePreemptableCallsImmediately;
     C.bDisclosePreemptedCallsAfterResolution = bDisclosePreemptedCallsAfterResolution;
     C.bDiscloseProposedTiles = bDiscloseProposedTiles;

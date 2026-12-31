@@ -1227,6 +1227,9 @@ TEST_CASE("Manual wall declarations and optional dealer repeat", "[Core][Match]"
         Repeat = true;
     }
     SECTION("Rotate") {}
+    SECTION("Reveal remaining hands only after the last declaration") {
+        Options.CommonOptions.bRevealAllHandsAtGameEnd = true;
+    }
     SECTION("Reveal manual no-ten") {
         Options.CommonOptions.bRevealNoTenAtWallGame = true;
     }
@@ -1265,7 +1268,9 @@ TEST_CASE("Manual wall declarations and optional dealer repeat", "[Core][Match]"
     CHECK_FALSE(G.HasHandRevealSinceLastPick(1));
     for (int P = 1; P < 4; ++P) {
         REQUIRE(Declare(P, 0));
-        CHECK(G.HasHandRevealSinceLastPick(P) == Options.CommonOptions.bRevealNoTenAtWallGame);
+        CHECK(G.HasHandRevealSinceLastPick(P) ==
+              (Options.CommonOptions.bRevealNoTenAtWallGame ||
+               (P == 3 && Options.CommonOptions.bRevealAllHandsAtGameEnd)));
     }
     const auto& Network = static_cast<const RecordingServer&>(*T.System.Server);
     std::array<int, 4> Reveals{};
@@ -1277,7 +1282,8 @@ TEST_CASE("Manual wall declarations and optional dealer repeat", "[Core][Match]"
     }
     CHECK(Reveals[0] == 1);
     for (int P = 1; P < 4; ++P)
-        CHECK(Reveals[P] == (Options.CommonOptions.bRevealNoTenAtWallGame ? 1 : 0));
+        CHECK(Reveals[P] == (Options.CommonOptions.bRevealNoTenAtWallGame ||
+                              Options.CommonOptions.bRevealAllHandsAtGameEnd));
     REQUIRE(G.Transcript.back().Type == Event::GameEnd);
     CHECK(G.Transcript.back().Data ==
           std::vector<int32>{static_cast<int32>(GameEndReason::WallGame), 1});

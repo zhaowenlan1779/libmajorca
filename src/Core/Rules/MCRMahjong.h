@@ -13,6 +13,7 @@ struct MCRMahjongOptions {
     // Offender, then the next three seats in play order. Empty prevents under-minimum declarations.
     std::vector<int32> ChonboChanges{-30, 10, 10, 10};
     bool bDeferWinScoreDisclosure = false;
+    bool bRevealAllHandsAtGameEnd = false;
     bool bDisclosePreemptableCallsImmediately = true;
     bool bDisclosePreemptedCallsAfterResolution = false;
     bool bDiscloseProposedTiles = false;

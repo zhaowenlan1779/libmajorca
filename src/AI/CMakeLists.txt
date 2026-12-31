@@ -34,6 +34,10 @@ add_test(NAME arena_sichuan_rotation COMMAND majorca-arena --sichuan --hand --se
     --players tuned tuned sc:0.5:1:1.5:2:1:3:1 sc:0.5:1:1.5:2:1:3:1)
 set_tests_properties(arena_sichuan_rotation PROPERTIES
     PASS_REGULAR_EXPRESSION "tuned,16,16,2[.]500,0[.]00,25[.]00,25[.]00")
+add_test(NAME arena_sichuan_teams COMMAND majorca-arena --sichuan --teams --seeds 2
+    --players tuned sc:0.5:1:1.5:2:1:3:1 tuned sc:0.5:1:1.5:2:1:3:1)
+set_tests_properties(arena_sichuan_teams PROPERTIES
+    PASS_REGULAR_EXPRESSION "tuned,16,128,1[.]500,0[.]00,50[.]00,50[.]00")
 add_test(NAME arena_sichuan_match COMMAND majorca-arena --sichuan --extra-han)
 set_tests_properties(arena_sichuan_match PROPERTIES PASS_REGULAR_EXPRESSION "tuned,16,128,")
 add_test(NAME arena_sichuan_invalid COMMAND majorca-arena --sichuan --hand

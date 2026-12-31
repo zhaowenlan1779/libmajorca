@@ -150,11 +150,8 @@ bool CommonMahjong::ProcessInput(int32 Player, FTranscriptEvent Event) {
     if (PendingCalls.empty() && PendingNoGame) {
         auto Reason = *PendingNoGame;
         const auto Reveals = Rules.NoGame->GetReveals(*this, Reason, GetWinMatcher());
-        for (const auto& R : Reveals) {
-            PublishEvent({.Type = TranscriptEventType::RevealHand,
-                          .Player = R.Player,
-                          .Tiles = GameInfo.PlayerStates[R.Player].Hand.PureHand});
-        }
+        for (const auto& R : Reveals)
+            RevealHand(R.Player);
         for (const auto& R : Reveals) {
             if (R.Penalty != ChonboReason::None) {
                 PlayerChonbo(R.Player, R.Penalty);
@@ -473,11 +470,8 @@ bool CommonMahjong::HandleWallGameDeclaration(int32 Player, FTranscriptEvent Eve
         GameInfo.PlayerStates[Player].DelayedChonbo = ChonboReason::NoTenRiichi;
     }
 
-    if (TenPai || Parent.Options.bRevealNoTenAtWallGame) {
-        PublishEvent({.Type = TranscriptEventType::RevealHand,
-                      .Player = Player,
-                      .Tiles = GameInfo.PlayerStates[Player].Hand.PureHand});
-    }
+    if (TenPai || Parent.Options.bRevealNoTenAtWallGame)
+        RevealHand(Player);
     PublishEvent(Event);
 
     if (GameInfo.PlayerStates[Player].DelayedChonbo != ChonboReason::None) {
@@ -597,15 +591,19 @@ static void AppendConcealedKongs(FTranscriptEvent& Reveal, const FHand& Hand) {
     }
 }
 
+void CommonMahjong::RevealHand(int32 Player) {
+    if (HasHandRevealSinceLastPick(Player))
+        return;
+    const auto& Hand = GameInfo.PlayerStates[Player].Hand;
+    FTranscriptEvent Reveal{.Type = TranscriptEventType::RevealHand,
+                            .Player = Player,
+                            .Tiles = Hand.PureHand};
+    AppendConcealedKongs(Reveal, Hand);
+    PublishEvent(Reveal);
+}
+
 void CommonMahjong::PlayerChonbo(int32 Player, ChonboReason Reason) {
-    const auto& State = GameInfo.PlayerStates[Player];
-    if (!HasHandRevealSinceLastPick(Player)) {
-        FTranscriptEvent Reveal{.Type = TranscriptEventType::RevealHand,
-                                .Player = Player,
-                                .Tiles = State.Hand.PureHand};
-        AppendConcealedKongs(Reveal, State.Hand);
-        PublishEvent(Reveal);
-    }
+    RevealHand(Player);
     PublishEvent(
         {
             .Type = TranscriptEventType::Chonbo,
@@ -708,8 +706,17 @@ void CommonMahjong::ProcessPendingWins() {
         for (std::size_t i = Processed; i < PendingWins.size(); ++i)
             PreemptedCalls.push_back(std::move(PendingWins[i]));
     }
-    for (const auto& Result : Wins)
-        PublishEvent(Result.first);
+    std::vector<int32> Winners;
+    if (!AbortReason) {
+        for (const auto& [Event, Result] : Wins)
+            if (std::holds_alternative<WinningCombination>(Result))
+                Winners.push_back(Event.Player);
+    }
+    for (auto& [Event, Result] : Wins) {
+        if (!AbortReason && std::holds_alternative<WinningCombination>(Result))
+            GetWinMatcher().ScoreCall(Event, Winners);
+        PublishEvent(Event);
+    }
     PendingWins.clear();
     PublishPreemptedCalls();
 

@@ -180,9 +180,11 @@ TEST_CASE("Web settings round-trip preset rules and reject invalid overrides") {
     REQUIRE(Menu.at("presets").as_array().size() == 10);
     for (const auto& Item : Menu.at("presets").as_array()) {
         const auto Id = Item.at("id").as_string();
+        CHECK(Item.at("values").at("revealAllHands") == (Id == "sichuan2v2"));
         if (Id == "mcr" || Id == "mcr98" || Id == "mil") {
             CHECK(Item.at("group") == "MCR");
             auto R = ConfigureMCR(Item.at("values").as_object(), Id);
+            CHECK(ConfigureMCR({{"revealAllHands", true}}, Id).Common().bRevealAllHandsAtGameEnd);
             CHECK(R.MinimumPoints == 8);
             CHECK(R.ChonboChanges[0] == (Id == "mil" ? -40 : -30));
             CHECK(R.BasePayment == 8);
@@ -198,6 +200,7 @@ TEST_CASE("Web settings round-trip preset rules and reject invalid overrides") {
         if (Id == "zungjung") {
             CHECK(Item.at("group") == "Zung Jung");
             const auto R = ConfigureZungJung(Item.at("values").as_object());
+            CHECK(ConfigureZungJung({{"revealAllHands", true}}).Common().bRevealAllHandsAtGameEnd);
             CHECK(R.Cycles == 4);
             CHECK(R.bSameTurnImmunity);
             CHECK(R.bAllowChickenHand);
@@ -228,6 +231,10 @@ TEST_CASE("Web settings round-trip preset rules and reject invalid overrides") {
         if (Id == "sichuan2v2") {
             const auto R = ConfigureSichuan(Item.at("values").as_object(), Id);
             CHECK(R.bTeams);
+            CHECK(R.Common().bRevealAllHandsAtGameEnd);
+            CHECK_FALSE(ConfigureSichuan({{"revealAllHands", false}}, Id)
+                            .Common()
+                            .bRevealAllHandsAtGameEnd);
             CHECK(R.Common().bDeferWinScoreDisclosure);
             CHECK_FALSE(ConfigureSichuan({{"deferWinScores", false}}, Id).Common().bDeferWinScoreDisclosure);
             CHECK_FALSE(R.bExchangeThree);
@@ -261,6 +268,8 @@ TEST_CASE("Web settings round-trip preset rules and reject invalid overrides") {
         }
         CHECK(Item.at("group") == "Riichi");
         const auto R = ConfigureRules(House, Id, Item.at("values").as_object());
+        CHECK(ConfigureRules(House, Id, {{"revealAllHands", true}})
+                  .CommonOptions.bRevealAllHandsAtGameEnd);
         CHECK_FALSE(R.CommonOptions.bDeferWinScoreDisclosure);
         CHECK(ConfigureRules(House, Id, {{"deferWinScores", true}}).CommonOptions.bDeferWinScoreDisclosure);
         CHECK(R.WinOptions.Nagashi.Enabled == (Id != "wrc"));
@@ -531,6 +540,12 @@ TEST_CASE("Competitive Sichuan shows partners, shared scores and two final place
             CHECK(Other.at("partner") == P);
             CHECK(Other.at("seat") == (Row.at("seat").as_int64() + 2) % 4);
             CHECK(Other.at("score") == Row.at("score"));
+            if (!View.at("result").is_null()) {
+                for (const auto& Tile : Row.at("hand").as_array())
+                    CHECK(Tile != "?");
+            } else if (P != 0 && !Row.at("hand").as_array().empty()) {
+                CHECK(Row.at("hand").at(0) == "?");
+            }
         }
         if (View.at("finished") == true)
             break;

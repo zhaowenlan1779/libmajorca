@@ -55,6 +55,7 @@ struct PairedEstimate {
 struct Table final : MahjongServer {
     std::array<MahjongClientSystem, 4> Clients;
     std::array<Stats*, 4> StatsBySeat{};
+    const SichuanMahjongOptions* Teams = nullptr;
     CommonMahjongPlayer& Player(int P) {
         return static_cast<CommonMahjongPlayer&>(*Clients[P].Player);
     }
@@ -117,10 +118,11 @@ struct Table final : MahjongServer {
             }
             const auto& Log = Player(0).Transcript;
             const auto& Source = Log[E.CheckedWinSourceIndex(Log.size() - 1)];
-            if (Source.Type != Event::Pick)
-                ++StatsBySeat[Source.Player]->Deals;
-            else
+            if (Source.Type == Event::Pick)
                 ++StatsBySeat[E.Player]->Tsumo;
+            else if (!Teams ||
+                     Teams->Partner(Player(0).GameInfo.CommonData, E.Player) != Source.Player)
+                ++StatsBySeat[Source.Player]->Deals;
         }
         if (E.Type == Event::Chonbo)
             throw std::runtime_error("Bot incurred chonbo");
@@ -184,7 +186,7 @@ struct SingleDeal : Match {
 };
 
 template <class Match, class Player, class Options>
-void Play(const Options& O, const Lineup& Bots, Results& Out, int Trace) {
+void Play(const Options& O, Lineup Bots, Results& Out, int Trace) {
     constexpr bool MCR = std::is_same_v<Options, MCRMahjongOptions>;
     constexpr bool Sichuan = std::is_same_v<Options, SichuanMahjongOptions>;
     constexpr bool Zung = std::is_same_v<Options, ZungJungMahjongOptions>;
@@ -206,6 +208,18 @@ void Play(const Options& O, const Lineup& Bots, Results& Out, int Trace) {
                 std::make_unique<Frontend>(T.Player(P), P, O, Bots[P].Policy, Bots[P].Tuning);
     }
     Server.Backend->StartMatch();
+    if constexpr (Sichuan) {
+        if (O.bTeams) {
+            // The match shuffles player IDs. Assign policies by initial wind so
+            // the first and third labels always play against the other pair.
+            T.Teams = &O;
+            const auto ByWind = Bots;
+            for (int P = 0; P < 4; ++P) {
+                Bots[P] = ByWind[T.Player(0).GameInfo.CommonData.PlayerSeats[P]];
+                T.StatsBySeat[P] = &Out[Bots[P].Group];
+            }
+        }
+    }
     int Moves = 0;
     while (!T.Player(0).HasMatchEnded()) {
         bool Acted = false;
@@ -255,6 +269,15 @@ void Play(const Options& O, const Lineup& Bots, Results& Out, int Trace) {
         }
         auto& S = *T.StatsBySeat[P];
         ++S.Games;
+        if (T.Teams) {
+            const auto Score = Scores[P].Score;
+            const double Result = Score == 0 ? .5 : Score > 0 ? 1 : 0;
+            S.Placement += 2 - Result;
+            S.First += Result;
+            S.Last += 1 - Result;
+            S.Gain += Score;
+            continue;
+        }
         S.Placement += Rank + (Tied - 1) * 0.5;
         S.Gain += Scores[P].Score - C.StartScore[P];
         if (Rank == 1)
@@ -351,7 +374,7 @@ int main(int argc, char** argv) try {
     spdlog::set_level(spdlog::level::off);
     unsigned Seed = 42, Groups = 1;
     bool Short = false, Red = false, Sichuan = false, ExtraHan = false, Custom = false;
-    bool Zung = false, MinimumFive = false, MCR = false;
+    bool Zung = false, MinimumFive = false, MCR = false, Teams = false;
     int Trace = -1;
     std::array<std::string_view, 4> Labels{"balanced", "attack", "balanced", "efficiency"};
     for (int I = 1; I < argc; ++I) {
@@ -375,6 +398,8 @@ int main(int argc, char** argv) try {
             MinimumFive = true;
         else if (Flag == "--sichuan")
             Sichuan = true;
+        else if (Flag == "--teams")
+            Teams = true;
         else if (Flag == "--extra-han")
             ExtraHan = true;
         else if (Flag == "--red")
@@ -384,26 +409,26 @@ int main(int argc, char** argv) try {
             for (auto& Label : Labels)
                 Label = argv[++I];
         } else {
-            std::cout
-                << "majorca-arena [--seed N] [--seeds N] [--hand] [--red] [--trace P] "
-                   "[--players A B C D]\n"
-                << "styles: aggressive, balanced, defensive, efficiency, attack, "
-                   "balanced:CAUTION:VALUE:UKEIRE[:WAIT]. "
-                   "Four rotations per seed.\n"
-                << "MCR: --mcr [--players A B C D]\n"
-                   "styles: tuned, mcr:PLANS:CAUTION:OPEN_COST:EFFICIENCY:VALUE\n"
-                << "Sichuan: --sichuan [--extra-han] [--players A B C D]\n"
-                   "styles: tuned, sc:CAUTION:PAIRS:FLUSH:PUNG:PASS:WAIT[:CLEAR]\n"
-                << "Zung Jung: --zung-jung [--minimum-five] [--players A B C D]\n"
-                   "styles: tuned, zj:CAUTION:CLOSED:VALUE:FLUSH:SPEED:CHOWS:GROUPS:READ:SIMPLES[:OPEN]\n";
+            std::cout << "majorca-arena [--seed N] [--seeds N] [--hand] [--red] [--trace P] "
+                         "[--players A B C D]\n"
+                      << "styles: aggressive, balanced, defensive, efficiency, attack, "
+                         "balanced:CAUTION:VALUE:UKEIRE[:WAIT]. "
+                         "Four rotations per seed.\n"
+                      << "MCR: --mcr [--players A B C D]\n"
+                         "styles: tuned, mcr:PLANS:CAUTION:OPEN_COST:EFFICIENCY:VALUE\n"
+                      << "Sichuan: --sichuan [--teams] [--extra-han] [--players A B C D]\n"
+                         "styles: tuned, sc:CAUTION:PAIRS:FLUSH:PUNG:PASS:WAIT[:CLEAR]\n"
+                      << "Zung Jung: --zung-jung [--minimum-five] [--players A B C D]\n"
+                         "styles: tuned, "
+                         "zj:CAUTION:CLOSED:VALUE:FLUSH:SPEED:CHOWS:GROUPS:READ:SIMPLES[:OPEN]\n";
             return Flag == "--help" ? 0 : 1;
         }
     }
     if (!Groups)
         throw std::invalid_argument("At least one seed is required");
     const bool Riichi = !Sichuan && !Zung && !MCR;
-    if ((!Riichi && (Red || Trace >= 0)) || (!Sichuan && ExtraHan) || (!Zung && MinimumFive) ||
-        Sichuan + Zung + MCR > 1)
+    if ((!Riichi && (Red || Trace >= 0)) || (!Sichuan && (ExtraHan || Teams)) ||
+        (!Zung && MinimumFive) || Sichuan + Zung + MCR > 1)
         throw std::invalid_argument("Incompatible ruleset and options");
     if (!Riichi && !Custom)
         Labels.fill("tuned");
@@ -438,7 +463,8 @@ int main(int argc, char** argv) try {
                         Play<ZungJungMahjongMatch, ZungJungMahjongPlayer>(Rules, Bots, Scores,
                                                                           Trace);
                 } else if (Sichuan) {
-                    SichuanMahjongOptions Rules;
+                    auto Rules = Teams ? SichuanMahjongOptions::CompetitiveDoubles()
+                                       : SichuanMahjongOptions{};
                     Rules.Seed = Seed + I;
                     if (Short)
                         Rules.Deals = 1;
@@ -470,7 +496,8 @@ int main(int argc, char** argv) try {
               << " rotations=4 mode=" << (Short ? "hand" : "match") << " red=" << Red
               << (MCR ? " mcr=world" : "")
               << (Zung ? (MinimumFive ? " zungjung=5" : " zungjung=1") : "")
-              << (Sichuan ? (ExtraHan ? " sichuan=extra-han" : " sichuan=extra-point") : "") << "\n"
+              << (Sichuan ? (ExtraHan ? " sichuan=extra-han" : " sichuan=extra-point") : "")
+              << (Teams ? " teams=opposite" : "") << "\n"
               << "style,entries,hands,avg_place,avg_points,first_pct,last_pct,wins_pct,ron_losses_"
                  "per_100,"
               << (!Riichi ? "tsumo_pct" : "riichi_pct") << ",exposures_per_100"

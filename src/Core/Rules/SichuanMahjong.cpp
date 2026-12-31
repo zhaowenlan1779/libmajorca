@@ -12,6 +12,7 @@ SichuanMahjongOptions SichuanMahjongOptions::CompetitiveDoubles() {
     SichuanMahjongOptions R;
     R.bTeams = true;
     R.bDeferWinScoreDisclosure = true;
+    R.bRevealAllHandsAtGameEnd = true;
     R.SeatChange = CommonMahjongOptions::GameSeatChange::Rotation;
     R.bExchangeThree = R.bDeclareSuit = false;
     R.HuriTen = RecentRound::Disabled;
@@ -48,6 +49,7 @@ CommonMahjongOptions SichuanMahjongOptions::Common() const {
     C.TripleRon = CommonMahjongOptions::MultiRonOption::AllowAll;
     C.bRevealNoTenAtWallGame = true;
     C.bDeferWinScoreDisclosure = bDeferWinScoreDisclosure;
+    C.bRevealAllHandsAtGameEnd = bRevealAllHandsAtGameEnd;
     C.bDisclosePreemptableCallsImmediately = bDisclosePreemptableCallsImmediately;
     C.bDisclosePreemptedCallsAfterResolution = bDisclosePreemptedCallsAfterResolution;
     C.bDiscloseProposedTiles = bDiscloseProposedTiles;

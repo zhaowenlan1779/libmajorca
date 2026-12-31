@@ -81,7 +81,8 @@ public:
     }
 
     // A ruleset may score completed calls and track missed winning opportunities.
-    virtual void ScoreCall(FTranscriptEvent& Event) const {}
+    // Public payments on a winning declaration can depend on the entire accepted batch.
+    virtual void ScoreCall(FTranscriptEvent& Event, std::span<const int32> Winners = {}) const {}
     virtual void BeforeEvent(const FTranscriptEvent& Event, std::optional<int32> Observer) {}
     virtual bool IsRonAllowed(int32 Player) const = 0;
 

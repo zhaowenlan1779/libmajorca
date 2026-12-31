@@ -71,6 +71,7 @@ struct CommonMahjongOptions {
 
     // Send win payments to all seats with the end-of-deal hand reveals.
     bool bDeferWinScoreDisclosure = false;
+    bool bRevealAllHandsAtGameEnd = false;
     bool bRepeatGameFeeOnlyOnFirstRon = false;
     bool bFirstMeldCallWins = false;
     // A queued call can be announced before priority is resolved. Otherwise

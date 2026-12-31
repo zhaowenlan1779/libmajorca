@@ -15,6 +15,10 @@ struct Weights {
     double Clear = 1;
 };
 
+// Team points, including estimates of still-hidden settlements in this deal.
+double EstimatedTeamScore(const CommonMahjongPlayer& View, int32 Player,
+                          const SichuanMahjongOptions& Rules);
+
 std::optional<FTranscriptEvent> Choose(const CommonMahjongPlayer& View, int32 Player,
                                        MahjongFrontend::Command Command,
                                        const SichuanMahjongOptions& Rules,
