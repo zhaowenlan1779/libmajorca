@@ -148,6 +148,7 @@ struct CommonMahjongOptions {
 
     // Supply a seed for repeatable deals in tests and replays.
     std::optional<uint32> Seed;
+    bool bOfferOpeningFlowers = false;
     int32 RetainTiles = 14;
 };
 

@@ -2,12 +2,13 @@
 
 #include <boost/uuid/random_generator.hpp>
 #include <boost/uuid/uuid_io.hpp>
+#include "AI/MCRAI.h"
 #include "AI/RiichiAI.h"
 #include "AI/SichuanAI.h"
 #include "AI/ZungJungAI.h"
 #include "FrontendWeb/Choices.h"
-#include "Network/Protocol.h"
 #include "FrontendWeb/WebView.h"
+#include "Network/Protocol.h"
 
 namespace MajorcaWeb {
 namespace json = boost::json;
@@ -50,12 +51,15 @@ Table::Table(Sender Output, int32 NumHumans, Ruleset Options,
     : Send(std::move(Output)), Humans(NumHumans), Rules(std::move(Options)), BotDelay(Delay),
       Room(std::move(Code)) {
     const auto* Riichi = std::get_if<RiichiMahjongOptions>(&Rules);
+    const auto* MCR = std::get_if<MCRMahjongOptions>(&Rules);
     const auto* Zung = std::get_if<ZungJungMahjongOptions>(&Rules);
     if (Humans < 1 || Humans > 4 || (Riichi && Riichi->CommonOptions.NumPlayers != 4))
         throw std::invalid_argument("Expected one to four human players");
     Server.Server = std::make_unique<Router>(*this);
     if (Riichi)
         Server.Backend = std::make_unique<RiichiMahjongMatch>(*Riichi, Server);
+    else if (MCR)
+        Server.Backend = std::make_unique<MCRMahjongMatch>(*MCR, Server);
     else if (Zung)
         Server.Backend = std::make_unique<ZungJungMahjongMatch>(*Zung, Server);
     else
@@ -67,6 +71,8 @@ Table::Table(Sender Output, int32 NumHumans, Ruleset Options,
         Client.SelfPlayerIdx = I;
         if (Riichi)
             Client.Player = std::make_unique<RiichiMahjongPlayer>(*Riichi, Client);
+        else if (MCR)
+            Client.Player = std::make_unique<MCRMahjongPlayer>(*MCR, Client);
         else if (Zung)
             Client.Player = std::make_unique<ZungJungMahjongPlayer>(*Zung, Client);
         else
@@ -280,6 +286,8 @@ void Table::Tick() {
             const auto Pending = std::exchange(Seat.Pending, Cmd::None);
             if (const auto* Sichuan = std::get_if<SichuanMahjongOptions>(&Rules))
                 Input = SichuanAI::Choose(Player, I, Pending, *Sichuan);
+            else if (const auto* MCR = std::get_if<MCRMahjongOptions>(&Rules))
+                Input = MCRAI::Choose(Player, I, Pending, *MCR);
             else
                 Input = ZungJungAI::Choose(Player, I, Pending, std::get<ZungJungMahjongOptions>(Rules));
         } else {

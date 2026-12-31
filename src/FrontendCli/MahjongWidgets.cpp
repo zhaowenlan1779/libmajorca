@@ -7,9 +7,11 @@
 #include <spdlog/spdlog.h>
 #include "Core/Calls/Exposure.h"
 #include "Core/CommonMahjongPlayer.h"
+#include "Core/WinMatcher/Patterns/MCRPatterns.h"
 #include "Core/WinMatcher/Patterns/RiichiPatterns.h"
 #include "Core/WinMatcher/WinMatcher.h"
 #include "Frontend/CallName.h"
+#include "Frontend/HandDisplay.h"
 #include "FrontendCli/MahjongWidgets.h"
 
 namespace {
@@ -544,7 +546,7 @@ int HandWindow::GetSidewaysTileIndex(const FExposure& Exposure) const {
 // (next exposure coord, exposure tile positions)
 static std::tuple<int, int, std::vector<std::pair<int, int>>> PaintExposure(
     std::vector<TileDrawInfo>& Out, int y, int x, const FExposure& Exposure,
-    int32 SidewaysTileIndex, TileTableWindow::Orientation Orien,
+    int32 SidewaysTileIndex, TileTableWindow::Orientation Orien, bool ShowKongs,
     const std::vector<HighlightType>& Highlight) {
 
     std::vector<std::size_t> Indices(Exposure.Tiles.size());
@@ -569,7 +571,7 @@ static std::tuple<int, int, std::vector<std::pair<int, int>>> PaintExposure(
 
         auto TileOrienRaw =
             i == SidewaysTileIndex ? TileOrientation::Sideways : TileOrientation::Normal;
-        if (Exposure.Type == ExposureType::ConcealedKong &&
+        if (Exposure.Type == ExposureType::ConcealedKong && !ShowKongs &&
             (i == 0 || i == static_cast<int32>(Indices.size() - 1))) {
             TileOrienRaw = TileOrientation::Concealed;
         }
@@ -638,7 +640,7 @@ static std::tuple<int, int, std::vector<std::pair<int, int>>> PaintExposure(
     }
 }
 
-void HandWindow::Update(const FHand& Hand, bool bWasLastPick,
+void HandWindow::Update(const FHand& Hand, bool bWasLastPick, bool ShowKongs,
                         const std::optional<HandHighlightInfo>& Highlight) {
     std::vector<std::pair<FTile, std::size_t>> SortedPureHand;
     const std::size_t LastIdx = bWasLastPick ? Hand.PureHand.size() - 1 : Hand.PureHand.size();
@@ -689,7 +691,7 @@ void HandWindow::Update(const FHand& Hand, bool bWasLastPick,
     for (std::size_t i = 0; i < Hand.Exposures.size(); ++i) {
         const auto& Exposure = Hand.Exposures[i];
         const auto& [NextY, NextX, ExposurePositions] = PaintExposure(
-            Tiles, CurY, CurX, Exposure, GetSidewaysTileIndex(Exposure), Orien,
+            Tiles, CurY, CurX, Exposure, GetSidewaysTileIndex(Exposure), Orien, ShowKongs,
             (Highlight && Highlight->Exposures.size() > i) ? Highlight->Exposures[i]
                                                            : std::vector<HighlightType>{});
         for (std::size_t j = 0; j < ExposurePositions.size(); ++j) {
@@ -1223,6 +1225,9 @@ void WinDialog::UpdateWin(const FGameInfo& GameInfo, const WinningCombination& W
         {ToPatternID(RiichiPatterns::FlowerBonus), "Nuki bonus"},
     };
 
+    const bool MCR = !Win.Patterns.empty() &&
+                     Win.Patterns.front().PatternId >= ToPatternID(MCRPatterns::BigFourWinds) &&
+                     Win.Patterns.front().PatternId < ToPatternID(MCRPatterns::Count);
     const bool bHasYakuman = Win.Han >= 1000;
     if (bHasYakuman) {
         int Y = PatternsY;
@@ -1243,8 +1248,10 @@ void WinDialog::UpdateWin(const FGameInfo& GameInfo, const WinningCombination& W
             const int X = bOnLeft ? LeftX : RightX;
             const int Y = PatternsY + (bOnLeft ? i : i - (Win.Patterns.size() + 1) / 2);
             const auto& Pattern = Win.Patterns[i];
-            const auto& PatternName = PatternNames.at(Pattern.PatternId);
-            mvwaddnstr(Window, Y, X, PatternName.c_str(), PatternName.size());
+            const std::string_view PatternName =
+                MCR ? MCRPatternName(Pattern.PatternId) : PatternNames.at(Pattern.PatternId);
+            mvwaddnstr(Window, Y, X, PatternName.data(),
+                       std::min<int>(WidthPerColumn - 3, PatternName.size()));
 
             const auto BaseScoreStr = std::to_string(Pattern.BaseScore);
             mvwaddnstr(Window, Y, X + WidthPerColumn - BaseScoreStr.size(), BaseScoreStr.data(),
@@ -1256,7 +1263,8 @@ void WinDialog::UpdateWin(const FGameInfo& GameInfo, const WinningCombination& W
     const std::string HanText =
         bHasYakuman ? (Win.Han == 1000 ? "Yakuman" : fmt::format("{}x Yakuman", Win.Han / 1000))
                     : fmt::format("{} Han", Win.Han);
-    const auto ScoreText = fmt::format("{}{}", FuText, HanText);
+    const auto ScoreText =
+        MCR ? fmt::format("{} points", Win.BaseScore) : fmt::format("{}{}", FuText, HanText);
     mvwaddnstr(Window, Dimensions.height - 4 - 3 * ScoreBoxHeight,
                Dimensions.width / 2 - ScoreText.size() / 2, ScoreText.c_str(), ScoreText.size());
 }
@@ -1288,11 +1296,12 @@ void WinDialog::UpdateNoGame(const FGameInfo& GameInfo, const FTranscriptEvent& 
             std::find(NoGameEvent.Data.begin() + 2, NoGameEvent.Data.end(),
                       static_cast<int32>(P)) != NoGameEvent.Data.end())
             mvwaddstr(Window, Y + 1, 12, "Nagashi mangan");
-        if (State.bHandRevealed || State.DeclaredTenPai.has_value())
+        const bool ShowHand = Parent.GameView.HasHandRevealSinceLastPick(static_cast<int32>(P));
+        if (ShowHand || State.DeclaredTenPai.has_value())
             mvwaddstr(Window, Y, 4, SeatNames[Seat]);
         if (State.DeclaredTenPai.has_value())
             mvwaddstr(Window, Y, 12, *State.DeclaredTenPai ? "Tenpai" : "No-ten");
-        if (State.bHandRevealed) {
+        if (ShowHand) {
             auto Hand = State.Hand;
             SortHand(Hand);
             const auto Tiles = GetPrettyString(Hand.PureHand, {});
@@ -1416,6 +1425,7 @@ void GameScreen::Update() {
 
     const auto& GameInfo = GameView.GameInfo;
     Square->Update(GameInfo, GameView.NextDiscardPlayer);
+    const bool ShowKongs = ShowAllKongTiles(GameView);
 
     std::vector<HandHighlightInfo> HighlightInfo;
     if (EventSelector) {
@@ -1432,9 +1442,10 @@ void GameScreen::Update() {
             const bool bWasLastPick = GameView.HasDrawnTile(static_cast<int32>(i));
             const auto& Hand = GetHand(static_cast<int32>(i));
             if (static_cast<std::size_t>(DisplayPosition) < HighlightInfo.size()) {
-                Hands[DisplayPosition]->Update(Hand, bWasLastPick, HighlightInfo[DisplayPosition]);
+                Hands[DisplayPosition]->Update(Hand, bWasLastPick, ShowKongs,
+                                               HighlightInfo[DisplayPosition]);
             } else {
-                Hands[DisplayPosition]->Update(Hand, bWasLastPick);
+                Hands[DisplayPosition]->Update(Hand, bWasLastPick, ShowKongs);
             }
 
             const auto& Call = PlayerLastCalls[i];

@@ -25,6 +25,8 @@ function plaque(player) {
     panel.append(badge, node('span', 'name', player.name), node('b', 'score', score(player.score)));
     if (player.excluded >= 0)
         panel.append(suitIcon(suitCodes[player.excluded]));
+    if (player.disqualified)
+        panel.append(node('b', 'seat-state', 'Dead hand'));
     if (player.won)
         panel.append(node('b', 'seat-state', player.winType || 'Won'));
     if (player.riichi) {
@@ -222,8 +224,9 @@ function drawTable(view, self, discards) {
     for (const id of ['round', 'remaining', 'honba', 'sticks']) {
         $('#' + id).textContent = view[id];
     }
-    $('#indicators').hidden = $('.counters').hidden = $('#riichiHelp').hidden = !!view.sichuan || !!view.zungjung;
+    $('#indicators').hidden = $('.counters').hidden = $('#riichiHelp').hidden = !!view.sichuan || !!view.zungjung || !!view.mcr;
     $('#zungjungHelp').hidden = !view.zungjung;
+    $('#mcrHelp').hidden = !view.mcr;
     $('#sichuanHelp').hidden = !view.sichuan;
     updateIndicators($('#dora'), view.dora);
     updateIndicators($('#ura'), view.ura);
@@ -245,7 +248,7 @@ function drawTable(view, self, discards) {
 function yakuTable(win) {
     const table = node('table', 'yaku');
     const header = table.createTHead().insertRow();
-    header.append(node('th', '', win.sichuan || win.zungjung ? 'Pattern' : 'Yaku'), node('th', '', win.unit));
+    header.append(node('th', '', win.sichuan || win.zungjung || win.mcr ? 'Pattern' : 'Yaku'), node('th', '', win.unit));
     if (win.yaku.length > 1) {
         table.classList.add('split');
         const repeat = header.cloneNode(true);
@@ -280,7 +283,9 @@ function winningHand(win, players) {
         group.append(node('h3', '', label), tiles);
         bonuses.append(group);
     }
-    if (win.zungjung) {
+    if (win.mcr) {
+        panel.append(node('p', '', (win.from === -1 ? 'Tsumo' : 'Ron') + ' \u00b7 ' + win.points + ' points'));
+    } else if (win.zungjung) {
         const excess = win.responsible >= 0 && win.points > win.threshold;
         const payment = excess ? 'Excess paid by ' + players[win.responsible].name
             : win.points + (win.points === 1 ? ' point each' : ' points each');
@@ -331,9 +336,10 @@ function choiceButton(action, index) {
 }
 
 const autoWin = $('#autoWin');
+const autoFlower = $('#autoFlower');
 const noExposure = $('#noExposure');
 const autoExcluded = $('#autoExcluded');
-const playOptions = [autoWin, noExposure, autoExcluded];
+const playOptions = [autoWin, autoFlower, noExposure, autoExcluded];
 const playKey = 'majorca.playOptions';
 let deal;
 let offered = [];
@@ -444,6 +450,10 @@ function showCalls() {
     }
     const win = offered.findIndex(a => a.kind === 'win');
     if (autoWin.checked && win >= 0) return act(win);
+    if (autoFlower.checked && !autoFlower.parentElement.hidden) {
+        const flower = offered.findIndex(a => a.kind === 'flower');
+        if (flower >= 0) return act(flower);
+    }
 
     // Keep the original server indices, including when Ron and Pung coexist.
     const skip = noExposure.checked && offered.some(a => a.kind === 'exposure');
@@ -459,6 +469,7 @@ function showCalls() {
 function showActions(view, actions) {
     const bar = $('#actions');
     $('#resultChoices').replaceChildren();
+    autoFlower.parentElement.hidden = !view.mcr;
     autoExcluded.parentElement.hidden = !view.sichuan || !(view.players[self].excluded >= 0);
     $('#playOptions').hidden = !!view.result || ['suit', 'exchange'].includes(actions[0]?.kind);
     $('#status').hidden = true;

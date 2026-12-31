@@ -69,7 +69,7 @@ public:
                         int32 SelfDisplayPosition);
     virtual ~HandWindow() override;
 
-    void Update(const FHand& Hand, bool bWasLastPick,
+    void Update(const FHand& Hand, bool bWasLastPick, bool ShowKongs,
                 const std::optional<HandHighlightInfo>& Highlight = {});
 
     struct TileEntry {

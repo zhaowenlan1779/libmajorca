@@ -43,11 +43,12 @@ void CommonMahjongPlayer::ProcessEvent(FTranscriptEvent Event) {
         BeginCharleston();
     }
     if (State == GameState::Charleston) {
-        if (!Rules.Opening || Rules.Opening->IsComplete())
-            OnCharlestonEnd();
-        else if (const auto Prompt = Rules.Opening->GetPrompt(); Prompt != MahjongFrontend::Command::None)
-            System.Frontend->ProcessCommand(Prompt);
-        return;
+        if (Rules.Opening && !Rules.Opening->IsComplete()) {
+            if (const auto Prompt = Rules.Opening->GetPrompt(); Prompt != MahjongFrontend::Command::None)
+                System.Frontend->ProcessCommand(Prompt);
+            return;
+        }
+        BeginPlay();
     }
     if (Event.Type == TranscriptEventType::RevealHand) {
         CurrentAllowedCalls.clear();
@@ -79,8 +80,9 @@ void CommonMahjongPlayer::ProcessEvent(FTranscriptEvent Event) {
     if (Event.Type == TranscriptEventType::RevealDora) {
         return; // No change in turn ownership or available actions.
     }
-    if ((PendingNoGame && NextDiscardPlayer != -1) ||
-        Event.Type == TranscriptEventType::Win || Event.Type == TranscriptEventType::Chonbo ||
+    if ((PendingNoGame && NextDiscardPlayer != -1) || Event.Type == TranscriptEventType::Win ||
+        (Event.Type == TranscriptEventType::Chonbo &&
+         (NextDiscardPlayer != Event.Player || Options.NumDisqualifiedPlayersToEndGame == 1)) ||
         (Event.Type == TranscriptEventType::Call &&
          IsWinDeclaration(static_cast<CallType>(Event.Data[0])))) {
         CurrentAllowedCalls.clear();
@@ -88,20 +90,12 @@ void CommonMahjongPlayer::ProcessEvent(FTranscriptEvent Event) {
         return;
     }
     UpdateAllowedCalls();
-    if (NextDiscardPlayer == System.SelfPlayerIdx) {
+    if (!IsOpeningFlowers() && NextDiscardPlayer == System.SelfPlayerIdx) {
         System.Frontend->ProcessCommand(MahjongFrontend::Command::ReadyForDiscard);
     } else if (!CurrentAllowedCalls.empty()) {
         System.Frontend->ProcessCommand(MahjongFrontend::Command::ReadyForCall);
     } else {
         System.Frontend->ProcessCommand(MahjongFrontend::Command::CancelReady);
-    }
-}
-
-void CommonMahjongPlayer::OnCharlestonEnd() {
-    BeginPlay();
-    UpdateAllowedCalls();
-    if (NextDiscardPlayer == System.SelfPlayerIdx) {
-        System.Frontend->ProcessCommand(MahjongFrontend::Command::ReadyForDiscard);
     }
 }
 
@@ -137,6 +131,7 @@ static bool IsCallPermitted(const MahjongGameView& GameView, CallOrdering Orderi
 
 void CommonMahjongPlayer::UpdateAllowedCalls() {
     if (GameInfo.PlayerStates[System.SelfPlayerIdx].bSkipped ||
+        GameInfo.PlayerStates[System.SelfPlayerIdx].bDisqualified ||
         (PendingDelayedCall && NextDiscardPlayer != -1)) {
         CurrentAllowedCalls.clear();
         return;

@@ -1,10 +1,197 @@
 #include <boost/json.hpp>
 #include "Core/Rules/SichuanMahjong.h"
+#include "Core/Rules/MCRMahjong.h"
+#include "FrontendWeb/Choices.h"
 #include "Core/Rules/ZungJungMahjong.h"
 #include "FrontendWeb/WebView.h"
 #include "Tests/CoreTestTable.h"
 
 namespace {
+TEST_CASE("MCR turns all concealed kongs face up only at settlement", "[MCR][WebView]") {
+    struct Match : MCRMahjongMatch {
+        using MCRMahjongMatch::MCRMahjongMatch;
+        using CommonMahjongMatch::Game;
+        using CommonMahjongMatch::ProcessInput;
+        using CommonMahjongMatch::StartMatch;
+    };
+    MahjongServerSystem System{std::make_unique<RecordingServer>(), nullptr};
+    Match M({.Seed = 7}, System);
+    M.StartMatch();
+    auto& G = *M.Game;
+    while (G.IsOpeningFlowers()) {
+        const int P = G.NextDiscardPlayer;
+        REQUIRE(M.ProcessInput(P, {.Type = Event::Pass, .Player = P}));
+    }
+    auto Kong = [&](int P, const char* Spec) {
+        const auto Tiles = ParseTilesSpec(Spec);
+        G.NextDiscardPlayer = P;
+        G.GameInfo.PlayerStates[P].Hand.PureHand = Tiles;
+        REQUIRE(M.ProcessInput(P, {.Type = Event::Call,
+                                   .Player = P,
+                                   .Tiles = Tiles,
+                                   .Data = {static_cast<int>(CallType::ConcealedKong),
+                                            static_cast<int>(Tiles.front().Suit), Tiles.front().Rank}}));
+    };
+    Kong(1, "2222s");
+    Kong(1, "3333p");
+    Kong(2, "9999m");
+
+    MahjongClientSystem Client;
+    Client.SelfPlayerIdx = 0;
+    Client.Frontend = std::make_unique<RecordingFrontend>();
+    MCRMahjongPlayer Player({}, Client);
+    std::size_t Processed = 0;
+    auto Observe = [&] {
+        auto& Events = static_cast<RecordingServer&>(*System.Server).SeatZeroEvents;
+        while (Processed < Events.size())
+            static_cast<MahjongPlayer&>(Player).ProcessEvent(Events[Processed++]);
+        return MajorcaWeb::WebView(Player, 0, 4, nullptr);
+    };
+    auto CheckKong = [](const auto& View, int P, int Index, const char* Tile) {
+        const auto& Row = View.at("players").at(P).at("exposures").at(Index).at("tiles").as_array();
+        REQUIRE(Row.size() == 4);
+        for (auto& T : Row)
+            CHECK(T == Tile);
+    };
+    const auto Before = Observe();
+    CheckKong(Before, 1, 0, "?");
+    CheckKong(Before, 1, 1, "?");
+    CheckKong(Before, 2, 0, "?");
+    SECTION("Wall game") {
+        M.OnGameEnd({.Type = Event::GameEnd, .Data = {static_cast<int>(GameEndReason::WallGame)}});
+    }
+    SECTION("Win") {
+        G.GameInfo.PlayerStates[2].Hand.PureHand = ParseTilesSpec("11122233344m");
+        G.Transcript.back().Tiles = ParseTilesSpec("4m");
+        REQUIRE(M.ProcessInput(2, {.Type = Event::Call,
+                                   .Player = 2,
+                                   .Data = {static_cast<int>(CallType::Tsumo)}}));
+        REQUIRE(G.Transcript.back().Type == Event::GameEnd);
+        CHECK(G.Transcript.back().Data.front() == static_cast<int>(GameEndReason::Normal));
+    }
+    const auto After = Observe();
+    CheckKong(After, 1, 0, "2s");
+    CheckKong(After, 1, 1, "3p");
+    CheckKong(After, 2, 0, "9m");
+    for (auto& T : After.at("players").at(1).at("hand").as_array())
+        CHECK(T == "?");
+    CHECK_FALSE(Player.HasHandRevealSinceLastPick(1));
+    CHECK(Player.GameInfo.PlayerStates[1].Hand.Exposures[0].Type == ExposureType::ConcealedKong);
+}
+
+TEST_CASE("MCR win offers give the same information above and below the minimum", "[MCR][WebView]") {
+    using Command = MahjongFrontend::Command;
+    for (bool Draw : {false, true}) {
+        for (int Minimum : {0, 8}) {
+            CAPTURE(Draw, Minimum);
+            MahjongClientSystem Client;
+            Client.SelfPlayerIdx = 0;
+            MCRMahjongPlayer Player({.MinimumPoints = Minimum}, Client);
+            auto& Info = Player.GameInfo;
+            Info.CommonData.PlayerSeats = {0, 1, 2, 3};
+            Info.PlayerStates.resize(4);
+            auto& Hand = Info.PlayerStates[0].Hand.PureHand;
+            Hand = ParseTilesSpec("123m456p23478s44z");
+            if (Draw) {
+                Hand.push_back(ParseTilesSpec("6s").front());
+                Player.NextDiscardPlayer = 0;
+            } else {
+                Player.NextPickPlayer = 0;
+            }
+            Player.Transcript = {{.Type = Draw ? Event::Pick : Event::Discard,
+                                  .Player = Draw ? 0 : 3, .Tiles = ParseTilesSpec("6s")}};
+            Player.UpdateAllowedCalls();
+            auto Actions = MajorcaWeb::Choices(Player, 0, Draw ? Command::ReadyForDiscard
+                                                              : Command::ReadyForCall);
+            REQUIRE_FALSE(Actions.empty());
+            CHECK(Actions.front().Label == (Draw ? "Tsumo" : "Ron"));
+            CHECK(Actions.front().Kind() == "win");
+        }
+    }
+}
+
+TEST_CASE("MCR reveals Chonbo only after the server rules on a declaration", "[MCR][WebView]") {
+    MahjongClientSystem Client;
+    Client.SelfPlayerIdx = 0;
+    Client.Frontend = std::make_unique<RecordingFrontend>();
+    MCRMahjongPlayer Player({}, Client);
+    auto& Info = Player.GameInfo;
+    Info.CommonData.PlayerSeats = {0, 1, 2, 3};
+    Info.PlayerStates.resize(4);
+    Info.TotalRetainTiles = 0;
+    auto& State = Info.PlayerStates[0];
+    State.Hand.PureHand = ParseTilesSpec("123m456p234678s44z");
+    Player.NextDiscardPlayer = 0;
+    Player.Transcript = {{.Type = Event::Pick, .Player = 0, .Tiles = ParseTilesSpec("6s")}};
+    Player.UpdateAllowedCalls();
+    using Command = MahjongFrontend::Command;
+    auto Actions = MajorcaWeb::Choices(Player, 0, Command::ReadyForDiscard);
+    REQUIRE_FALSE(Actions.empty());
+    CHECK(Actions.front().Label == "Tsumo");
+    CHECK(Actions.front().Kind() == "win");
+    auto Send = [&](FTranscriptEvent E) { static_cast<MahjongPlayer&>(Player).ProcessEvent(E); };
+    Send(Actions.front().Event);
+    Send({.Type = Event::RevealHand, .Player = 0, .Tiles = State.Hand.PureHand});
+    Send({.Type = Event::Chonbo, .Player = 0, .Data = {static_cast<int32>(ChonboReason::InvalidWin)},
+          .ScoreChanges = {-30,10,10,10}});
+    auto View = MajorcaWeb::WebView(Player, 0, 1, nullptr);
+    CHECK(View.at("players").at(0).at("disqualified") == true);
+    const auto& Notice = View.at("calls").as_array().back();
+    CHECK(Notice.at("label") == "Chonbo");
+    CHECK(Notice.at("tiles").as_array().size() == 14);
+    Actions = MajorcaWeb::Choices(Player, 0, Command::ReadyForDiscard);
+    REQUIRE_FALSE(Actions.empty());
+    for (auto& A : Actions)
+        CHECK(A.Kind() == "discard");
+}
+
+TEST_CASE("A Chonbo reveal lasts through the discard and ends on the offender's next draw",
+          "[MCR][WebView]") {
+    MahjongClientSystem Client;
+    Client.SelfPlayerIdx = 0;
+    Client.Frontend = std::make_unique<RecordingFrontend>();
+    MCRMahjongPlayer Player({}, Client);
+    auto& Info = Player.GameInfo;
+    Info.CommonData.PlayerSeats = {0, 1, 2, 3};
+    Info.PlayerStates.resize(4);
+    auto Send = [&](FTranscriptEvent E) { static_cast<MahjongPlayer&>(Player).ProcessEvent(E); };
+    auto View = [&] { return MajorcaWeb::WebView(Player, 0, 4, nullptr); };
+    Info.PlayerStates[0].Hand.PureHand = ParseTilesSpec("479m14789s1479p2z");
+    const auto Hand = ParseTilesSpec("123m456p234678s44z");
+    const auto Mask = TileVisibility::ForOpponent(Hand.front());
+    Info.PlayerStates[1].Hand.PureHand.assign(13, Mask);
+    Send({.Type = Event::Pick, .Player = 1, .Tiles = {Mask}});
+    Send({.Type = Event::RevealHand, .Player = 1, .Tiles = Hand});
+    Send({.Type = Event::Chonbo, .Player = 1, .Data = {static_cast<int>(ChonboReason::InvalidWin)}});
+    CHECK(View().at("players").at(1).at("hand").at(0) == "1m");
+    Send({.Type = Event::Discard, .Player = 1, .Tiles = {Hand.front()}, .Data = {0}});
+    Send({.Type = Event::Pick, .Player = 2, .Tiles = {Mask}});
+    const auto Visible = View();
+    REQUIRE(Visible.at("players").at(1).at("hand").as_array().size() == 13);
+    CHECK(Visible.at("players").at(1).at("hand").at(0) == "2m");
+    Send({.Type = Event::Pick, .Player = 1, .Tiles = {Mask}});
+    const auto Hidden = View();
+    for (const auto& Tile : Hidden.at("players").at(1).at("hand").as_array())
+        CHECK(Tile == "?");
+    CHECK(Info.PlayerStates[1].Hand.PureHand == std::vector<FTile>(14, Mask));
+    CHECK(Hidden.at("calls").as_array().back().at("tiles").as_array().size() == 14);
+}
+
+TEST_CASE("A Riichi settlement keeps the two backs on a concealed kong", "[WebView]") {
+    Table T;
+    T.PrepareTurn();
+    MahjongClientSystem Client;
+    RiichiMahjongPlayer Player(T.Match.Rules, Client);
+    Player.GameInfo = T.Game().GameInfo;
+    Player.GameInfo.PlayerStates[1].Hand.Exposures.push_back(
+        {.Type = ExposureType::ConcealedKong, .Tiles = ParseTilesSpec("2222s")});
+    Player.Transcript = {
+        {.Type = Event::GameEnd, .Data = {static_cast<int>(GameEndReason::WallGame), 0}}};
+    const auto View = MajorcaWeb::WebView(Player, 0, 4, T.Match.Rules.WinOptions);
+    const auto& Row = View.at("players").at(1).at("exposures").at(0).at("tiles");
+    CHECK(Row == boost::json::array({"?", "2s", "2s", "?"}));
+}
+
 TEST_CASE("Zung Jung displays the actual supplier and the first liable discard separately",
           "[ZungJung][WebView]") {
     Table T;

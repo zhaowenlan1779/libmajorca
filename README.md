@@ -30,6 +30,14 @@ after each win until three players have won or the wall runs out. Both opening
 steps are optional. See [Sichuan rules and scoring](SICHUAN_RULES.md) for the
 defaults and worked payments.
 
+## Mahjong Competition Rules (MCR)
+
+Choose **MCR** in the web lobby or run `frontend --mcr 1998`,
+`frontend --mcr mil` or `frontend --mcr wmo` locally. The web editor
+has independent minimum and base-payment settings, Chonbo penalties and
+disputed scoring options. See [MCR rules and implementation](MCR_PLAN.md)
+for the 81 fans, mixed kongs and examples of set reuse.
+
 ## Zung Jung
 
 Choose **Zung Jung · Standard v3.3** for four cycles of four deals. Each

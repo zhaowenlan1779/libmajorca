@@ -23,6 +23,16 @@ SichuanMahjongOptions SichuanPreset(std::string_view Id) {
     throw std::invalid_argument("Unknown preset");
 }
 
+MCRMahjongOptions MCRPreset(std::string_view Id) {
+    if (Id == "mcr98")
+        return MCRMahjongOptions::China1998();
+    if (Id == "mil")
+        return MCRMahjongOptions::MIL2025();
+    if (Id == "mcr")
+        return MCRMahjongOptions::World();
+    throw std::invalid_argument("Unknown MCR preset");
+}
+
 // One set of field definitions supplies both the editor and the server-side validation.
 struct Form {
     const json::object& Changes;
@@ -71,6 +81,72 @@ struct Form {
             Flag("preempted", "Announce preempted calls", C.bDisclosePreemptedCallsAfterResolution);
         C.bDiscloseProposedTiles =
             Flag("proposed", "Include proposed tiles", C.bDiscloseProposedTiles);
+    }
+
+    void Apply(MCRMahjongOptions& R) {
+        R.Cycles = Number("length", "Rounds of four deals", R.Cycles, 1, 64);
+        R.MinimumPoints =
+            Number("minimum", "Minimum points before flowers", R.MinimumPoints, 0, 1000);
+        R.BasePayment = Number("base", "Base payment from each player", R.BasePayment, 0, 1000);
+        R.bDeferWinScoreDisclosure = DeferWinScores(R.bDeferWinScoreDisclosure);
+        Group = "Calls";
+        CallDisclosure(R);
+        Group = "Below-minimum win";
+        int Policy =
+            Select("penalty", "Chonbo penalty", R.ChonboChanges[0] == -40 ? 1 : 2,
+                   {"Prevent declaration", "-40 / 0 / 0 / 0", "-30 / +10 / +10 / +10", "Custom"});
+        std::vector<int32> Custom{Number("offender", "Custom: offender", -40, -10000, 10000),
+                                  Number("next", "Custom: next player", 0, -10000, 10000),
+                                  Number("opposite", "Custom: opposite player", 0, -10000, 10000),
+                                  Number("previous", "Custom: previous player", 0, -10000, 10000)};
+        if (Policy == 0)
+            R.ChonboChanges.clear();
+        if (Policy == 1)
+            R.ChonboChanges = {-40, 0, 0, 0};
+        if (Policy == 2)
+            R.ChonboChanges = {-30, 10, 10, 10};
+        if (Policy == 3)
+            R.ChonboChanges = Custom;
+        auto& O = R.Patterns;
+        Group = "Pattern combinations";
+        O.MixedKongPoints =
+            Number("mixedKongs", "Mixed kongs (0 scores separately)", O.MixedKongPoints, 0, 88);
+        O.TwoConcealedKongPoints =
+            Number("hiddenKongs", "Two concealed kongs", O.TwoConcealedKongPoints, 1, 88);
+        O.bAddConcealedKongBonuses =
+            Flag("extraKongs", "Concealed kong bonuses with three or four kongs",
+                 O.bAddConcealedKongBonuses);
+        O.bGreenHalfFlush = Flag("greenFlush", "All Green with Half Flush", O.bGreenHalfFlush);
+        O.bTerminalsDoublePung =
+            Flag("double", "All Terminals with Double Pung", O.bTerminalsDoublePung);
+        O.bTerminalsTriplePung =
+            Flag("triple", "All Terminals with Triple Pung", O.bTerminalsTriplePung);
+        O.bNineGatesExtraTerminal =
+            Flag("gates", "Nine Gates terminal point on 2, 5 or 8", O.bNineGatesExtraTerminal);
+        O.bKnittedAllChows =
+            Flag("knitChows", "Knitted Straight with All Chows", O.bKnittedAllChows);
+        O.bKnittedWait = Flag("knitWait", "Allow ambiguous knitted wait bonus", O.bKnittedWait);
+        using P = MCRPatterns;
+        auto Toggle = [&](auto& Fans, P Fan, const char* Prefix) {
+            const auto Key = std::string(Prefix) + std::to_string(static_cast<int>(Fan));
+            const std::string Label(MCRPatternName(ToPatternID(Fan)));
+            if (Flag(Key.c_str(), Label.c_str(), Fans.contains(Fan)))
+                Fans.insert(Fan);
+            else
+                Fans.erase(Fan);
+        };
+        Group = "Allow with Seven Pairs";
+        for (auto Fan : {P::AllGreen, P::AllTerminals, P::AllHonors, P::AllTerminalsAndHonors,
+                         P::UpperTiles, P::MiddleTiles, P::LowerTiles, P::UpperFour, P::LowerFour})
+            Toggle(O.SevenPairsExtensions, Fan, "pairs");
+        Group = "Exclude Fully Concealed Hand";
+        for (auto Fan :
+             {P::NineGates, P::SevenShiftedPairs, P::ThirteenOrphans, P::FourConcealedPungs,
+              P::SevenPairs, P::GreaterHonorsAndKnittedTiles, P::LesserHonorsAndKnittedTiles})
+            Toggle(O.ExcludeFullyConcealedHand, Fan, "draw");
+        for (const auto& Item : Changes)
+            if (!Values.contains(Item.key()))
+                throw std::invalid_argument("Unknown setting");
     }
 
     void Apply(ZungJungMahjongOptions& R) {
@@ -360,10 +436,29 @@ json::object RuleMenu(const RiichiMahjongOptions& House, int Humans) {
     Options.emplace_back(json::object{
         {"id", "zungjung"}, {"group", "Zung Jung"}, {"name", "Standard v3.3"},
         {"fields", std::move(F.Fields)}, {"values", std::move(F.Values)}});
+    for (auto Id : {"mcr98", "mil", "mcr"}) {
+        auto R = MCRPreset(Id);
+        Form Editor{Empty};
+        Editor.Apply(R);
+        const std::string_view Key = Id;
+        Options.emplace_back(json::object{{"id", Id},
+                                          {"group", "MCR"},
+                                          {"name", Key == "mcr98" ? "China 1998"
+                                                   : Key == "mil" ? "1998 + MIL 2025"
+                                                                  : "WMO"},
+                                          {"fields", std::move(Editor.Fields)},
+                                          {"values", std::move(Editor.Values)}});
+    }
     return {{"type", "menu"},
             {"humans", Humans},
             {"presets", std::move(Options)},
             {"fields", std::move(Fields)}};
+}
+
+MCRMahjongOptions ConfigureMCR(const json::object& Changes, std::string_view Preset) {
+    auto Rules = MCRPreset(Preset);
+    Form{Changes}.Apply(Rules);
+    return Rules;
 }
 
 ZungJungMahjongOptions ConfigureZungJung(const json::object& Changes) {

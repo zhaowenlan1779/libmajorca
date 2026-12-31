@@ -33,12 +33,17 @@ namespace {
 using Event = TranscriptEventType;
 using Command = MahjongFrontend::Command;
 
+bool IsFlower(CallType Type, const FTranscriptEvent& Event) {
+    return Type == CallType::Flower && !Event.Tiles.empty() &&
+           Event.Tiles.front().Suit == TileSuit::Flower;
+}
+
 void AppendCalls(std::vector<Choice>& Out, const CommonMahjongPlayer& View,
                  const std::vector<FTile>& Hand) {
     for (const auto& [Type, Allowed] : View.GetAllowedCalls()) {
         for (const auto& Candidate : Allowed.Calls) {
             const auto& E = Candidate.Event;
-            const auto Label = CallLabel(Type);
+            const auto Label = IsFlower(Type, E) ? "Flower" : CallLabel(Type);
             Out.push_back({E, Label});
             // The search groups physical copies by suit and rank. With one red
             // five per suit a call has at most one alternative composition.
@@ -75,6 +80,8 @@ std::string_view Choice::Kind() const {
         const auto Type = static_cast<CallType>(Event.Data.at(0));
         if (IsWinDeclaration(Type))
             return "win";
+        if (IsFlower(Type, Event))
+            return "flower";
         if (Type == CallType::Chow || Type == CallType::Pung || Type == CallType::OpenKong)
             return "exposure";
     }

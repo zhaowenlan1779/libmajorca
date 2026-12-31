@@ -104,6 +104,7 @@
     <footer hidden>
         <div id="playOptions" class="row" role="group" aria-label="Automatic play">
             <label title="Automatically declare Ron or Tsumo"><input type="checkbox" id="autoWin">Auto win</label>
+            <label hidden title="Replace each flower as soon as it is offered"><input type="checkbox" id="autoFlower">Auto flower</label>
             <label title="Skip Chow, Pung and open kong"><input type="checkbox" id="noExposure">No exposure</label>
             <label hidden title="Automatically discard the leftmost tile of your missing suit"><input type="checkbox" id="autoExcluded">Auto discard excluded suits</label>
         </div>
@@ -140,6 +141,12 @@
             <h1>How to play</h1>
             <p>Your hand is at the bottom. On your turn, select a tile to discard it. The last tile, set apart, is your draw.</p>
             <p>A common winning hand has four sets and a pair. A set can be three consecutive numbers in one suit, three identical tiles, or four identical tiles declared as a kong.</p>
+            <div id="mcrHelp" hidden>
+                <h3>MCR</h3>
+                <p>Count your points before declaring Ron or Tsumo. Flower points do not count toward the minimum. Auto win accepts every offer, even if the declaration incurs a penalty.</p>
+                <p>Select Flower to expose one flower and draw a replacement. Pass to keep your remaining flowers at the start of the deal. <b>Auto flower</b> replaces every flower when possible, including any drawn as replacements.</p>
+                <p>Automatic play settings reset each deal.</p>
+            </div>
             <div id="zungjungHelp" hidden>
                 <h3>Zung Jung</h3>
                 <p>Win with four sets and a pair, Seven Pairs or Thirteen Orphans. Four sequences score 5 points with any pair, even with open calls. A hand without patterns scores 1 unless the table requires 5.</p>

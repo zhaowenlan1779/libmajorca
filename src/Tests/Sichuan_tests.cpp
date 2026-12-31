@@ -62,6 +62,28 @@ struct Board {
     }
 };
 
+TEST_CASE("Sichuan last discard allows pung and a final discard, but no kong", "[Sichuan]") {
+    Board B;
+    B.Prepare();
+    B.Set(1, "1114789m145s147p");
+    auto& G = B.G();
+    G.GameInfo.WallIndex += G.GameInfo.GetNumRemainingTiles();
+    REQUIRE(B.Discard());
+    CHECK_FALSE(B.Send({.Type = Event::Call,
+                        .Player = 1,
+                        .Tiles = ParseTilesSpec("1111m"),
+                        .Data = {static_cast<int32>(CallType::OpenKong), 0, 1}}));
+    REQUIRE(B.Send({.Type = Event::Call,
+                    .Player = 1,
+                    .Tiles = ParseTilesSpec("111m"),
+                    .Data = {static_cast<int32>(CallType::Pung), 0, 1}}));
+    CHECK(G.NextDiscardPlayer == 1);
+    REQUIRE(
+        B.Send({.Type = Event::Discard, .Player = 1, .Tiles = ParseTilesSpec("4m"), .Data = {0}}));
+    CHECK(G.Transcript.back().Type == Event::GameEnd);
+    CHECK(G.Transcript.back().Data.front() == static_cast<int32>(GameEndReason::WallGame));
+}
+
 TEST_CASE("Sichuan opening commits privately and enforces the declared suit", "[Sichuan]") {
     const bool Forced = GENERATE(false, true);
     Board B({.Seed = 13, .bRequireExcludedSuitFirst = Forced});

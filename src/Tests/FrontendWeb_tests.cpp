@@ -30,6 +30,11 @@ TEST_CASE("Web automation distinguishes open kongs from own-turn kongs") {
     for (const auto Type : {CallType::ConcealedKong, CallType::SemiOpenKong, CallType::Riichi,
                             CallType::DeclareNoGame})
         CHECK(Kind(Type) == "manual");
+    Choice Flower{{.Type = TranscriptEventType::Call, .Tiles = ParseTilesSpec("1f"),
+                   .Data = {static_cast<int32>(CallType::Flower)}}, "Flower"};
+    CHECK(Flower.Kind() == "flower");
+    Flower.Event.Tiles = ParseTilesSpec("4z");
+    CHECK(Flower.Kind() == "manual");
     const Choice Pass{{.Type = TranscriptEventType::Pass}, "Pass"};
     CHECK(Pass.Kind() == "pass");
 }
@@ -172,9 +177,24 @@ TEST_CASE("Native and web clients play through a hand over real WebSockets") {
 TEST_CASE("Web settings round-trip preset rules and reject invalid overrides") {
     const auto House = StandardRiichiOptions();
     const auto Menu = RuleMenu(House, 2);
-    REQUIRE(Menu.at("presets").as_array().size() == 7);
+    REQUIRE(Menu.at("presets").as_array().size() == 10);
     for (const auto& Item : Menu.at("presets").as_array()) {
         const auto Id = Item.at("id").as_string();
+        if (Id == "mcr" || Id == "mcr98" || Id == "mil") {
+            CHECK(Item.at("group") == "MCR");
+            auto R = ConfigureMCR(Item.at("values").as_object(), Id);
+            CHECK(R.MinimumPoints == 8);
+            CHECK(R.ChonboChanges[0] == (Id == "mil" ? -40 : -30));
+            CHECK(R.BasePayment == 8);
+            CHECK(R.bDisclosePreemptableCallsImmediately);
+            CHECK(R.Patterns.MixedKongPoints == (Id == "mcr" ? 6 : Id == "mil" ? 5 : 0));
+            auto Custom = ConfigureMCR({{"minimum", 4}, {"base", 15}, {"penalty", 2}}, Id);
+            CHECK(Custom.MinimumPoints == 4);
+            CHECK(Custom.BasePayment == 15);
+            CHECK(Custom.ChonboChanges == std::vector<int32>{-30, 10, 10, 10});
+            CHECK_THROWS_AS(ConfigureMCR({{"base", -1}}, Id), std::invalid_argument);
+            continue;
+        }
         if (Id == "zungjung") {
             CHECK(Item.at("group") == "Zung Jung");
             const auto R = ConfigureZungJung(Item.at("values").as_object());
@@ -412,6 +432,56 @@ TEST_CASE("Zung Jung web table plays one complete cycle with bots", "[ZungJung]"
                 CHECK(Win.at("unit") == "Points");
                 CHECK(Win.at("total").as_int64() >= 5);
                 CHECK(Changes.at(Win.at("player").as_int64()).as_int64() == 3 * Win.at("total").as_int64());
+            }
+        }
+        if (!State.at("actions").as_array().empty())
+            Game.Message(1, Act(State, 0));
+        else
+            Game.Tick();
+    }
+    CHECK(Wins > 0);
+    CHECK(Deals == 4);
+    REQUIRE(State.at("view").at("finished") == true);
+    CHECK(State.at("view").at("result").at("lines").as_array().size() == 4);
+}
+
+TEST_CASE("MCR web tables play one complete cycle with bots", "[MCR]") {
+    json::value State;
+    const auto Preset = GENERATE("mcr98", "mil", "mcr");
+    CAPTURE(Preset);
+    auto Options = ConfigureMCR({{"length", 1}, {"penalty", 0}}, Preset);
+    Options.Seed = 19;
+    Table Game(
+        [&](Peer, std::string Text) {
+            auto Msg = json::parse(Text);
+            REQUIRE(Msg.at("type") != "error");
+            if (Msg.at("type") == "state")
+                State = std::move(Msg);
+        },
+        1, Options, 0ms);
+    Game.Message(1, Join);
+    int Wins = 0;
+    int Deals = 0;
+    for (int Step = 0; Step < 1500; ++Step) {
+        const auto& View = State.at("view");
+        if (View.at("finished") == true)
+            break;
+        const auto& Result = View.at("result");
+        if (!Result.is_null() && View.at("deal").as_int64() > Deals) {
+            ++Deals;
+            CHECK(View.at("mcr") == true);
+            CHECK(View.at("sichuan") == false);
+            const auto& Changes = Result.at("changes");
+            int Sum = 0;
+            for (const auto& Change : Changes.as_array())
+                Sum += Change.as_int64();
+            CHECK(Sum == 0);
+            for (const auto& Win : Result.at("wins").as_array()) {
+                ++Wins;
+                CHECK(Win.at("unit") == "Points");
+                CHECK(Win.at("total").as_int64() >= 8);
+                CHECK(Changes.at(Win.at("player").as_int64()).as_int64() ==
+                      24 + (Win.at("from") == -1 ? 3 : 1) * Win.at("total").as_int64());
             }
         }
         if (!State.at("actions").as_array().empty())

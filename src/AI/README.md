@@ -1,5 +1,6 @@
 # Riichi bots
 
+For MCR, see the [hand planning and arena results](MCRTuning.md).
 For Zung Jung, see the [arena and tuning results](ZungJungTuning.md).
 For Sichuan Blood Battle, see the [Sichuan arena and tuning results](SichuanTuning.md).
 

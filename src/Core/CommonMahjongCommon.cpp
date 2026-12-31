@@ -45,7 +45,23 @@ const FTranscriptEvent* MahjongGameView::GetDiscardSource(int32 Player) const {
     return &*It;
 }
 
+bool MahjongGameView::HasHandRevealSinceLastPick(int32 Player) const {
+    for (auto It = FullTranscript.rbegin(); It != FullTranscript.rend(); ++It) {
+        if (It->Player != Player)
+            continue;
+        if (It->Type == TranscriptEventType::RevealHand)
+            return true;
+        if (It->Type == TranscriptEventType::Pick)
+            break;
+    }
+    return false;
+}
+
 bool MahjongGameView::ShouldEventBeInTranscript(const FTranscriptEvent& Event) const {
+    // Other players' preparations belong in the full replay. East's final
+    // pick must remain the source for an opening win or discard.
+    if (IsOpeningFlowers() && Event.Player != GetStartingPlayer())
+        return false;
     return Event.Type == TranscriptEventType::Pick || Event.Type == TranscriptEventType::Discard ||
            Event.Type == TranscriptEventType::Call ||
            Event.Type == TranscriptEventType::CallFirstPhase ||
@@ -58,7 +74,8 @@ bool MahjongGameView::ShouldEventBeInFullTranscript(const FTranscriptEvent& Even
            Event.Type != TranscriptEventType::RevealWinSnapshot;
 }
 
-static void ApplyScoreChanges(FGameInfo& Info, const std::vector<int32>& Changes) {
+static void ApplyScoreChanges(FGameInfo& Info, const std::vector<int32>& Changes,
+                              bool Deposits = true) {
     if (Changes.empty())
         return;
     if (Changes.size() != Info.PlayerPersistentStates.size())
@@ -68,11 +85,14 @@ static void ApplyScoreChanges(FGameInfo& Info, const std::vector<int32>& Changes
         Info.PlayerPersistentStates[P].Score += Changes[P];
         Total += Changes[P];
     }
-    Info.CommonData.RiichiAmount -= Total;
+    if (Deposits)
+        Info.CommonData.RiichiAmount -= Total;
 }
 
 void MahjongGameView::RecordEventAndScore(FTranscriptEvent ActualEvent) {
-    ApplyScoreChanges(GameInfo, ActualEvent.ScoreChanges);
+    // Non-zero-sum penalties leave the table. They are not riichi deposits.
+    ApplyScoreChanges(GameInfo, ActualEvent.ScoreChanges,
+                      ActualEvent.Type != TranscriptEventType::Chonbo);
 
     if (ShouldEventBeInTranscript(ActualEvent)) {
         Transcript.emplace_back(ActualEvent);
@@ -132,7 +152,7 @@ const FExposure* CommonMahjongCommon::GetDiscardExposure(int32 Player) const {
 }
 
 std::vector<ValidDiscard> CommonMahjongCommon::GetValidDiscards(int32 Player) const {
-    if (Player < 0 || Player != NextDiscardPlayer || !CanDiscardNumTiles(1))
+    if (IsOpeningFlowers() || Player < 0 || Player != NextDiscardPlayer || !CanDiscardNumTiles(1))
         return {};
 
     const auto& Tiles = GameInfo.PlayerStates[Player].Hand.PureHand;
@@ -194,7 +214,7 @@ std::vector<FTranscriptEvent> CommonMahjongCommon::GetCharlestonChoices(int32 Pl
 }
 
 void CommonMahjongCommon::BeginPlay() {
-    State = GameState::Playing;
+    State = Options.bOfferOpeningFlowers ? GameState::OpeningFlowers : GameState::Playing;
     NextPickNumTiles = GetPickNumTiles();
     NextDiscardPlayer = GetStartingPlayer();
     NextPickPlayer = -1;
@@ -222,6 +242,8 @@ void CommonMahjongCommon::ApplyPick(const FTranscriptEvent& Event) {
 
 void CommonMahjongCommon::ApplyDiscard(const FTranscriptEvent& Event, TileVisibility Visibility) {
     auto& Player = GameInfo.PlayerStates[Event.Player];
+    if (Visibility.Observer && HasHandRevealSinceLastPick(Event.Player))
+        Visibility = {};
     for (const auto& Tile : Event.Tiles) {
         Visibility.RemoveFromHand(Player.Hand, Event.Player, Tile);
         Player.Discards.Tiles.push_back(Tile);
@@ -239,6 +261,8 @@ void CommonMahjongCommon::ApplyDiscard(const FTranscriptEvent& Event, TileVisibi
 }
 
 bool CommonMahjongCommon::CanOfferCall(CallType Type, const MahjongCall& Call) const {
+    if (IsOpeningFlowers() && Type != CallType::Flower)
+        return false;
     if (PendingDelayedCall && !Call.HasPriorityOverDelayExecution()) {
         return false;
     }
@@ -264,6 +288,44 @@ void CommonMahjongCommon::ApplyCall(const FTranscriptEvent& Event, TileVisibilit
     Call->ApplyCall(Visibility, Event);
 }
 
+static void RevealKong(FExposure& Kong, const FTile& Tile) {
+    if (!Kong.Tiles.empty() && Kong.Tiles.front().Rank == 0) {
+        Kong.Tiles.assign(4, Tile);
+        Kong.OriginalTiles = Kong.Tiles;
+    }
+}
+
+static void RevealTiles(FHand& Hand, const FTranscriptEvent& Event, std::size_t Offset) {
+    Hand.PureHand = Event.Tiles;
+    for (auto& E : Hand.Exposures) {
+        if (E.Type != ExposureType::ConcealedKong || Offset + 1 >= Event.Data.size())
+            continue;
+        RevealKong(E, {.Suit = static_cast<TileSuit>(Event.Data[Offset]),
+                       .Rank = Event.Data[Offset + 1]});
+        Offset += 2;
+    }
+}
+
+// A deal can continue after a win. Update only the kongs that already
+// existed in each snapshot, using their positions in the final hand.
+static void RevealEndKongs(MahjongGameView& View, const std::vector<FTile>& Tiles) {
+    std::size_t Index = 0;
+    for (std::size_t P = 0; P < View.GameInfo.PlayerStates.size(); ++P) {
+        auto& Exposures = View.GameInfo.PlayerStates[P].Hand.Exposures;
+        for (std::size_t I = 0; I < Exposures.size(); ++I) {
+            auto& Kong = Exposures[I];
+            if (Kong.Type != ExposureType::ConcealedKong)
+                continue;
+            RevealKong(Kong, Tiles.at(Index++));
+            for (auto& [Snapshot, _] : View.WinSnapshot) {
+                auto& Earlier = Snapshot.PlayerStates[P].Hand.Exposures;
+                if (I < Earlier.size() && Earlier[I].Type == ExposureType::ConcealedKong)
+                    Earlier[I] = Kong;
+            }
+        }
+    }
+}
+
 void CommonMahjongCommon::ApplyEvent(const FTranscriptEvent& Event, TileVisibility Visibility) {
     if (Rules.Matcher)
         Rules.Matcher->BeforeEvent(Event, Visibility.Observer);
@@ -273,6 +335,13 @@ void CommonMahjongCommon::ApplyEvent(const FTranscriptEvent& Event, TileVisibili
         return;
     }
     switch (Event.Type) {
+    case TranscriptEventType::Pass:
+        assert(IsOpeningFlowers() && Event.Player == NextDiscardPlayer);
+        NextDiscardPlayer = GetNextPlayer(Event.Player);
+        if (NextDiscardPlayer == GetStartingPlayer())
+            State = GameState::Playing;
+        bNextPickFromBack = false;
+        break;
     case TranscriptEventType::CallAnnouncement:
         // Visible in the replay, never part of play or a trigger for rules.
         FullTranscript.push_back(Event);
@@ -290,6 +359,11 @@ void CommonMahjongCommon::ApplyEvent(const FTranscriptEvent& Event, TileVisibili
         bNextPickFromBack = false;
         break;
     case TranscriptEventType::Pick:
+        // A Chonbo exposes the hand at declaration, not subsequent private draws.
+        if (Visibility.Observer && HasHandRevealSinceLastPick(Event.Player)) {
+            for (auto& Tile : GameInfo.PlayerStates[Event.Player].Hand.PureHand)
+                Tile = Visibility.InHand(Event.Player, Tile);
+        }
         ApplyPick(Event);
         break;
     case TranscriptEventType::Discard:
@@ -326,18 +400,17 @@ void CommonMahjongCommon::ApplyEvent(const FTranscriptEvent& Event, TileVisibili
             NextPickPlayer = GetNextPlayer(NextPickPlayer);
         }
         break;
-    case TranscriptEventType::RevealHand: {
-        auto& Player = GameInfo.PlayerStates[Event.Player];
-        Player.Hand.PureHand = Event.Tiles;
-        Player.bHandRevealed = true;
+    case TranscriptEventType::RevealHand:
+        RevealTiles(GameInfo.PlayerStates[Event.Player].Hand, Event, 0);
         break;
-    }
     case TranscriptEventType::WallGameDeclaration:
         GameInfo.PlayerStates[Event.Player].DeclaredTenPai = Event.Data.front() != 0;
         NextPickPlayer = GetNextPlayer(Event.Player);
         break;
     case TranscriptEventType::GameEnd:
         State = GameState::GameEnd;
+        if (!Event.Tiles.empty())
+            RevealEndKongs(*this, Event.Tiles);
         PendingDelayedCall.reset();
         PendingNoGame.reset();
         if (Visibility.Observer) {
@@ -362,7 +435,7 @@ void CommonMahjongCommon::ApplyEvent(const FTranscriptEvent& Event, TileVisibili
     case TranscriptEventType::RevealWinSnapshot: {
         const std::size_t I = Event.Data.front();
         auto& [Snapshot, Index] = WinSnapshot[I];
-        Snapshot.PlayerStates[Event.Player].Hand.PureHand = Event.Tiles;
+        RevealTiles(Snapshot.PlayerStates[Event.Player].Hand, Event, 1);
         if (!Event.ScoreChanges.empty()) {
             // Reveals aren't recorded. Restore the payment on the original
             // win in both logs, and in the pre-win scores of later winners.

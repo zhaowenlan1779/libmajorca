@@ -712,7 +712,7 @@ TEST_CASE("Fourth Riichi takes effect only after its discard survives Ron", "[No
             CHECK(Reveals == 4);
             CHECK(Penalties == Invalid);
             for (int P = 0; P < 4; ++P)
-                CHECK(G.GameInfo.PlayerStates[P].bHandRevealed);
+                CHECK(G.HasHandRevealSinceLastPick(P));
         } else {
             CHECK(G.Transcript.back().Type == Event::Pick);
         }

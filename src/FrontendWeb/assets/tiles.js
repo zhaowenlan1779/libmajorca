@@ -15,6 +15,7 @@ const honors = ['East', 'South', 'West', 'North', 'White dragon', 'Green dragon'
 export function tileName(code) {
     if (code === '?') return 'Face down';
     const [rank, suit] = code;
+    if (suit === 'f') return ['Spring', 'Summer', 'Autumn', 'Winter', 'Plum', 'Orchid', 'Chrysanthemum', 'Bamboo'][rank - 1];
     if (suit === 'z') return honors[rank - 1];
     return (rank === '0' ? 'Red 5' : rank) + ' of ' + suits[suit];
 }
@@ -191,6 +192,13 @@ export function tile(code, sideways = false, playable = false, previewSet) {
     if (!playable) element.setAttribute('role', 'img');
     if (/^[0-9][mps]$|^[1-7]z$/.test(code)) {
         element.innerHTML = '<svg aria-hidden="true"><use/></svg>';
+    }
+    if (/^[1-8]f$/.test(code)) {
+        const color = code[0] <= 4 ? red : green;
+        const symbol = '\u6625\u590f\u79cb\u51ac\u6885\u5170\u83ca\u7af9'[code[0] - 1];
+        element.innerHTML = '<svg aria-hidden="true" viewBox="0 0 64 84"><g fill="' + color +
+            '"><text x="8" y="19" font-size="16">' + ((code[0] - 1) % 4 + 1) +
+            '</text><text x="32" y="61" font-size="42" text-anchor="middle">' + symbol + '</text></g></svg>';
     }
     if (!previewSet) element.dataset.code = code;
     applySet(element, code, previewSet || selected);

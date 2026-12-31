@@ -3,8 +3,10 @@
 
 #include <spdlog/sinks/basic_file_sink.h>
 #include <spdlog/spdlog.h>
+#include "AI/MCRAI.h"
 #include "AI/RiichiAI.h"
 #include "Core/Network/DummyNetwork.h"
+#include "Core/Rules/MCRMahjong.h"
 #include "Core/Rules/RiichiMahjong.h"
 #include "FrontendCli/Curses.h"
 #include "FrontendCli/MahjongWidgets.h"
@@ -99,6 +101,17 @@ static int PlayOnline(const char* Host, std::string_view Service) try {
 }
 #endif
 
+namespace {
+class MCRBot final : public MahjongFrontend {
+public:
+    void ProcessEvent(const FTranscriptEvent&) override {}
+    void ProcessCommand(Command Next) override {
+        Pending = Next;
+    }
+    Command Pending = Command::None;
+};
+} // namespace
+
 int main(int argc, char** argv) {
 #ifdef MAJORCA_NETWORK
     if (argc == 4 && std::string_view(argv[1]) == "--connect")
@@ -106,10 +119,22 @@ int main(int argc, char** argv) {
 #endif
     namespace Profiles = RiichiAI::Profiles;
     std::array Bots{Profiles::Aggressive, Profiles::Balanced, Profiles::Defensive};
+    std::optional<MCRMahjongOptions> MCR;
     bool ManualTenPai = false, RevealNoTen = false, OptionalOya = false;
     for (int I = 1; I < argc; ++I) {
         const std::string_view Arg = argv[I];
-        if (Arg == "--manual-tenpai") {
+        if (Arg == "--mcr" && I + 1 < argc) {
+            const std::string_view Name = argv[++I];
+            MCR.emplace();
+            if (Name == "1998")
+                MCR = MCRMahjongOptions::China1998();
+            else if (Name == "mil")
+                MCR = MCRMahjongOptions::MIL2025();
+            else if (Name != "wmo") {
+                std::cerr << "Expected 1998, mil or wmo\n";
+                return 1;
+            }
+        } else if (Arg == "--manual-tenpai") {
             ManualTenPai = true;
         } else if (Arg == "--reveal-no-ten") {
             RevealNoTen = true;
@@ -128,7 +153,8 @@ int main(int argc, char** argv) {
 #ifdef MAJORCA_NETWORK
             std::cout << "frontend --connect HOST PORT\n";
 #endif
-            std::cout << "frontend [--bots PLAYER0 PLAYER1 PLAYER3] [--manual-tenpai] "
+            std::cout << "frontend --mcr 1998|mil|wmo\n"
+                         "frontend [--bots PLAYER0 PLAYER1 PLAYER3] [--manual-tenpai] "
                          "[--reveal-no-ten] [--optional-oya]\n"
                          "Profiles: aggressive, balanced, defensive\n";
             return Arg == "--help" ? 0 : 1;
@@ -148,10 +174,19 @@ int main(int argc, char** argv) {
     Options.CommonOptions.bAutoDetermineTenPai = !ManualTenPai;
     Options.CommonOptions.bRevealNoTenAtWallGame = RevealNoTen;
     Options.CommonOptions.bIsOyaRepeatOptional = OptionalOya;
-    ServerSystem.Backend = std::make_unique<RiichiMahjongMatch>(Options, ServerSystem);
+    if (MCR)
+        ServerSystem.Backend = std::make_unique<MCRMahjongMatch>(*MCR, ServerSystem);
+    else
+        ServerSystem.Backend = std::make_unique<RiichiMahjongMatch>(Options, ServerSystem);
+    auto CreatePlayer = [&](MahjongClientSystem& System) {
+        if (MCR)
+            System.Player = std::make_unique<MCRMahjongPlayer>(*MCR, System);
+        else
+            System.Player = std::make_unique<RiichiMahjongPlayer>(Options, System);
+    };
 
     MahjongClientSystem ClientSystem{};
-    ClientSystem.Player = std::make_unique<RiichiMahjongPlayer>(Options, ClientSystem);
+    CreatePlayer(ClientSystem);
     ClientSystem.Client = std::make_unique<DummyClient>(
         ClientSystem, static_cast<DummyServer&>(*ServerSystem.Server));
     ClientSystem.SelfPlayerIdx = 2;
@@ -167,12 +202,15 @@ int main(int argc, char** argv) {
     std::size_t j = 0;
     for (int32 Idx : {0, 1, 3}) {
         auto& AISystem = AIClients[j];
-        AISystem.Player = std::make_unique<RiichiMahjongPlayer>(Options, AISystem);
+        CreatePlayer(AISystem);
         AISystem.Client = std::make_unique<DummyClient>(
             AISystem, static_cast<DummyServer&>(*ServerSystem.Server));
-        AISystem.Frontend = std::make_unique<RiichiAI::Frontend>(
-            static_cast<CommonMahjongPlayer&>(*AISystem.Player), Idx, Options,
-            RiichiAI::Style::Balanced, Bots[j]);
+        if (MCR)
+            AISystem.Frontend = std::make_unique<MCRBot>();
+        else
+            AISystem.Frontend = std::make_unique<RiichiAI::Frontend>(
+                static_cast<CommonMahjongPlayer&>(*AISystem.Player), Idx, Options,
+                RiichiAI::Style::Balanced, Bots[j]);
         ++j;
         static_cast<DummyServer&>(*ServerSystem.Server)
             .SetClient(Idx, static_cast<DummyClient*>(AISystem.Client.get()));
@@ -192,6 +230,8 @@ int main(int argc, char** argv) {
         // Resolve passes before drawing the table so the next pick appears
         // alongside the discard, even when a bot had the option to call.
         for (auto& Client : AIClients) {
+            if (MCR)
+                break;
             auto& Bot = static_cast<RiichiAI::Frontend&>(*Client.Frontend);
             if (auto Pass = Bot.TakePass())
                 Client.Client->SendInput(*Pass);
@@ -205,6 +245,14 @@ int main(int argc, char** argv) {
         for (auto& Client : AIClients) {
             if (Presented != TableState() || Clock::now() < NextAction)
                 break;
+            if (MCR) {
+                auto& Agent = static_cast<MCRBot&>(*Client.Frontend);
+                auto Cmd = std::exchange(Agent.Pending, MahjongFrontend::Command::None);
+                if (auto Action = MCRAI::Choose(static_cast<CommonMahjongPlayer&>(*Client.Player),
+                                                Client.SelfPlayerIdx, Cmd, *MCR))
+                    Client.Client->SendInput(*Action);
+                continue;
+            }
             auto& Bot = static_cast<RiichiAI::Frontend&>(*Client.Frontend);
             if (auto Action = Bot.TakeAction())
                 Client.Client->SendInput(*Action);

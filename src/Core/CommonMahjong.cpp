@@ -62,7 +62,23 @@ void CommonMahjong::OnGameStart() {
 
 void CommonMahjong::OnCharlestonEnd() {
     BeginPlay();
+    SkipEmptyFlowerTurns();
     ResetPendingCalls();
+}
+
+// Emit the same Pass whether the player declined or had no flower to replace.
+// Each client can then offer its own flowers without learning anyone else's hand.
+void CommonMahjong::SkipEmptyFlowerTurns() {
+    while (IsOpeningFlowers()) {
+        const auto* Flower = Rules.FindCall(CallType::Flower);
+        assert(Flower);
+        const int32 Player = NextDiscardPlayer;
+        auto Hand = GameInfo.PlayerStates[Player].Hand;
+        SortHand(Hand);
+        if (!Flower->GetAllowedEvents(Player, Hand).Calls.empty())
+            return;
+        PublishEvent({.Type = TranscriptEventType::Pass, .Player = Player});
+    }
 }
 
 bool CommonMahjong::ProcessInput(int32 Player, FTranscriptEvent Event) {
@@ -152,11 +168,12 @@ bool CommonMahjong::ProcessInput(int32 Player, FTranscriptEvent Event) {
     if (PendingCalls.empty() && NextPickPlayer != -1) {
         PlayerPick();
     }
+    SkipEmptyFlowerTurns();
     return Result;
 }
 
 bool CommonMahjong::HandleDiscard(int32 Player, FTranscriptEvent Event) {
-    if (NextDiscardPlayer != Player || !CanDiscardNumTiles(Event.Tiles.size())) {
+    if (IsOpeningFlowers() || NextDiscardPlayer != Player || !CanDiscardNumTiles(Event.Tiles.size())) {
         return false;
     }
     // Data is supposed to contain tile orientations
@@ -319,7 +336,7 @@ bool CommonMahjong::HandleCall(int32 Player, FTranscriptEvent Event) {
         return false;
     }
     const auto Type = static_cast<CallType>(Event.Data.front());
-    if (Type == CallType::None) {
+    if (Type == CallType::None || GameInfo.PlayerStates[Player].bDisqualified) {
         return false;
     }
 
@@ -361,6 +378,12 @@ bool CommonMahjong::HandleCall(int32 Player, FTranscriptEvent Event) {
 }
 
 bool CommonMahjong::HandlePass(int32 Player) {
+    if (IsOpeningFlowers()) {
+        if (Player != NextDiscardPlayer)
+            return false;
+        PublishEvent({.Type = TranscriptEventType::Pass, .Player = Player});
+        return true;
+    }
     bool bEligible = false;
     for (auto& Group : PendingCalls) {
         if (std::erase_if(Group.Calls,
@@ -510,7 +533,8 @@ std::vector<CommonMahjong::AllowedCalls> CommonMahjong::GetAllowedCalls() const 
         auto Priority = GroupStart;
         int32 Player = NextPickPlayer;
         do {
-            if (Call->CheckCall(Player, SortedHands[Player])) {
+            if (!GameInfo.PlayerStates[Player].bDisqualified &&
+                Call->CheckCall(Player, SortedHands[Player])) {
                 if (Priority >= Out.size()) {
                     Out.resize(Priority + 1);
                     Out[Priority].bAllowSimultaneous = Ordering == CallOrdering::AllowSimultaneous;
@@ -564,7 +588,24 @@ void CommonMahjong::AddPendingWin(FTranscriptEvent Event) {
     PendingWins.emplace_back(std::move(Event));
 }
 
+static void AppendConcealedKongs(FTranscriptEvent& Reveal, const FHand& Hand) {
+    for (const auto& E : Hand.Exposures) {
+        if (E.Type != ExposureType::ConcealedKong || E.Tiles.empty())
+            continue;
+        Reveal.Data.push_back(static_cast<int32>(E.Tiles.front().Suit));
+        Reveal.Data.push_back(E.Tiles.front().Rank);
+    }
+}
+
 void CommonMahjong::PlayerChonbo(int32 Player, ChonboReason Reason) {
+    const auto& State = GameInfo.PlayerStates[Player];
+    if (!HasHandRevealSinceLastPick(Player)) {
+        FTranscriptEvent Reveal{.Type = TranscriptEventType::RevealHand,
+                                .Player = Player,
+                                .Tiles = State.Hand.PureHand};
+        AppendConcealedKongs(Reveal, State.Hand);
+        PublishEvent(Reveal);
+    }
     PublishEvent(
         {
             .Type = TranscriptEventType::Chonbo,
@@ -750,12 +791,14 @@ void CommonMahjong::RevealWinSnapshots() {
     for (std::size_t i = 0; i < WinSnapshot.size(); ++i) {
         const auto& [WinGameInfo, EventIdx] = WinSnapshot[i];
         const int32 Player = Transcript[EventIdx].Player;
-        PublishEvent({
+        FTranscriptEvent Reveal{
             .Type = TranscriptEventType::RevealWinSnapshot,
             .Player = Player,
             .Tiles = WinGameInfo.PlayerStates[Player].Hand.PureHand,
             .Data = {static_cast<int32>(i)},
-        });
+        };
+        AppendConcealedKongs(Reveal, WinGameInfo.PlayerStates[Player].Hand);
+        PublishEvent(Reveal);
     }
 }
 

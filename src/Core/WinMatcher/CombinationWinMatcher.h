@@ -31,6 +31,12 @@ protected:
         const FHand& SortedHand, const std::optional<FTile>& LastTile) const {
         return {};
     }
+    virtual std::vector<CombinationSearchResult> SearchSpecial(
+        const FHand& Hand, const std::optional<FTile>& Tile) const {
+        if (auto Result = ValidateSpecial(Hand, Tile))
+            return {std::move(*Result)};
+        return {};
+    }
     std::optional<WinningCombination> FindBestCombination(
         int32 Player, const FHand& SortedHand, const std::optional<FTile>& LastTile,
         bool ExitEarly) const;

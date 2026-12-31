@@ -549,9 +549,9 @@ struct CheckingServer final : MahjongServer {
                 REQUIRE(B.Hand.Exposures[j].Type == A.Hand.Exposures[j].Type);
                 REQUIRE(B.Hand.Exposures[j].OriginalTiles == A.Hand.Exposures[j].OriginalTiles);
             }
-            REQUIRE(B.bHandRevealed == A.bHandRevealed);
+            REQUIRE(Local.HasHandRevealSinceLastPick(i) == Server.HasHandRevealSinceLastPick(i));
             REQUIRE(B.DeclaredTenPai == A.DeclaredTenPai);
-            if (i == Observer || A.bHandRevealed) {
+            if (i == Observer || Server.HasHandRevealSinceLastPick(i)) {
                 REQUIRE(B.Hand.PureHand == A.Hand.PureHand);
             } else {
                 REQUIRE(B.Hand.PureHand.size() == A.Hand.PureHand.size());
@@ -652,10 +652,10 @@ TEST_CASE("Four client views follow every event through a wall game", "[Core][Ma
         const auto& State = Game.GameInfo.PlayerStates[P];
         REQUIRE(State.DeclaredTenPai.has_value());
         const bool Show = *State.DeclaredTenPai || Options.CommonOptions.bRevealNoTenAtWallGame;
-        CHECK(State.bHandRevealed == Show);
+        CHECK(Game.HasHandRevealSinceLastPick(P) == Show);
         for (int Observer = 0; Observer < 4; ++Observer) {
             const auto& Final = Table.View(Observer).WinSnapshot.back().first.PlayerStates[P];
-            CHECK(Final.bHandRevealed == Show);
+            CHECK(Table.View(Observer).HasHandRevealSinceLastPick(P) == Show);
             if (Show || Observer == P)
                 CHECK(Final.Hand.PureHand == State.Hand.PureHand);
             else
@@ -1215,7 +1215,7 @@ TEST_CASE("Wall reveals follow the declaration even when a ready player chooses 
     const auto& Dealer = G.GameInfo.PlayerStates[0];
     REQUIRE(Dealer.DeclaredTenPai.has_value());
     CHECK(*Dealer.DeclaredTenPai == O.bAutoDetermineTenPai);
-    CHECK(Dealer.bHandRevealed == (O.bAutoDetermineTenPai || O.bRevealNoTenAtWallGame));
+    CHECK(G.HasHandRevealSinceLastPick(0) == (O.bAutoDetermineTenPai || O.bRevealNoTenAtWallGame));
 }
 
 TEST_CASE("Manual wall declarations and optional dealer repeat", "[Core][Match]") {
@@ -1257,16 +1257,15 @@ TEST_CASE("Manual wall declarations and optional dealer repeat", "[Core][Match]"
     CHECK_FALSE(Declare(1, 0));
     CHECK(G.FullTranscript.size() == Before);
     REQUIRE(Declare(0, 1));
-    REQUIRE(G.GameInfo.PlayerStates[0].bHandRevealed);
+    REQUIRE(G.HasHandRevealSinceLastPick(0));
     CHECK(G.FullTranscript.back().Type == Event::WallGameDeclaration);
     const auto After = G.FullTranscript.size();
     CHECK_FALSE(Declare(1, 1));
     CHECK(G.FullTranscript.size() == After);
-    CHECK_FALSE(G.GameInfo.PlayerStates[1].bHandRevealed);
+    CHECK_FALSE(G.HasHandRevealSinceLastPick(1));
     for (int P = 1; P < 4; ++P) {
         REQUIRE(Declare(P, 0));
-        CHECK(G.GameInfo.PlayerStates[P].bHandRevealed ==
-              Options.CommonOptions.bRevealNoTenAtWallGame);
+        CHECK(G.HasHandRevealSinceLastPick(P) == Options.CommonOptions.bRevealNoTenAtWallGame);
     }
     const auto& Network = static_cast<const RecordingServer&>(*T.System.Server);
     std::array<int, 4> Reveals{};

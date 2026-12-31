@@ -26,6 +26,21 @@ struct MahjongGameView {
     bool bNextPickFromBack = false;
     int32 MaxBackDraws = std::numeric_limits<int32>::max();
 
+    enum class GameState {
+        Idle,
+        InitialDeal,
+        Charleston,
+        OpeningFlowers,
+        Playing,
+        WallGameDeclarations,
+        GameEnd,
+        MatchEnd,
+    };
+
+    bool IsOpeningFlowers() const {
+        return State == GameState::OpeningFlowers;
+    }
+
     virtual ~MahjongGameView();
 
     virtual int32 GetStartingPlayer() const;
@@ -45,11 +60,17 @@ struct MahjongGameView {
         return Source && Source->Type == TranscriptEventType::Pick;
     }
 
+    // A Chonbo can be followed by a discard. The next draw is private again.
+    bool HasHandRevealSinceLastPick(int32 Player) const;
+
     std::vector<FTile> GetLastPickedTiles(CallType SkipCallType = CallType::None) const;
 
     bool ShouldEventBeInTranscript(const FTranscriptEvent& Event) const;
     bool ShouldEventBeInFullTranscript(const FTranscriptEvent& Event) const;
     void RecordEventAndScore(FTranscriptEvent Event);
+
+protected:
+    GameState State = GameState::Idle;
 };
 
 class WinMatcher;
@@ -141,16 +162,6 @@ protected:
     enum class WallGameDeclaration { Manual, ForceNoTen, DetermineTenPai };
     WallGameDeclaration GetWallGameDeclaration(int32 Player) const;
 
-    enum class GameState {
-        Idle,
-        InitialDeal,
-        Charleston,
-        Playing,
-        WallGameDeclarations,
-        GameEnd,
-        MatchEnd,
-    };
-    GameState State = GameState::Idle;
     std::optional<FTranscriptEvent> PendingDelayedCall;
     std::optional<GameEndReason> PendingNoGame;
     CommonMahjongOptions Options;

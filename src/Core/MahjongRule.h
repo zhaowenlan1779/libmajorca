@@ -230,7 +230,6 @@ struct FPlayerInfo {
     bool bDisqualified = false;
     int32 WinMultiplier = 1;
     ChonboReason DelayedChonbo{};
-    bool bHandRevealed = false;
     std::optional<bool> DeclaredTenPai;
 };
 
@@ -313,8 +312,10 @@ enum class TranscriptEventType : uint8 {
     CharlestonDiscard,
     CharlestonOption,
 
-    // Action only (not on transcript)
+    // Also an event during opening flower replacement, to advance the seat.
     Pass,
+
+    // Action only (not on transcript)
     GameEndOk,
 
     // Event only

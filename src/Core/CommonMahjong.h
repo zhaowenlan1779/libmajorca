@@ -35,6 +35,7 @@ protected:
     virtual int32 GetStartingHandSize(int32 Player) const;
 
     virtual void PlayerPick();
+    void SkipEmptyFlowerTurns();
 
     virtual bool HandleDiscard(int32 Player, FTranscriptEvent Event);
     virtual bool HandleCall(int32 Player, FTranscriptEvent Event);

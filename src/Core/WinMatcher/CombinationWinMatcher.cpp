@@ -12,7 +12,7 @@ CombinationWinMatcher::CombinationWinMatcher(MahjongGameView& InParent,
 CombinationWinMatcher::~CombinationWinMatcher() = default;
 
 bool CombinationWinMatcher::IsWinningInForm(const FHand& SortedHand) const {
-    if (ValidateSpecial(SortedHand, {})) {
+    if (!SearchSpecial(SortedHand, {}).empty()) {
         return true;
     }
 
@@ -43,8 +43,8 @@ std::optional<WinningCombination> CombinationWinMatcher::FindBestCombination(
 
     std::optional<WinningCombination> BestWin{};
     // Try score as special
-    if (const auto Result = ValidateSpecial(SortedHand, LastTile)) {
-        if (auto Win = ScoreCombinations(Player, *Result)) {
+    for (const auto& Result : SearchSpecial(SortedHand, LastTile)) {
+        if (auto Win = ScoreCombinations(Player, Result)) {
             if (!BestWin.has_value() || BestWin < Win) {
                 BestWin = std::move(Win);
                 if (ExitEarly) {

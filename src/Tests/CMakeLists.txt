@@ -13,6 +13,7 @@ add_executable(tests
     CoreTestTable.h
     NoGame_tests.cpp
     MahjongRule_tests.cpp
+    MCR_tests.cpp
     RiichiWinMatcher_tests.cpp
     RiichiVariants_tests.cpp
     Sichuan_tests.cpp

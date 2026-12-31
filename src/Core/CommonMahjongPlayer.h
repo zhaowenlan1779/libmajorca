@@ -37,7 +37,6 @@ protected:
     virtual void ProcessEvent(FTranscriptEvent Event) override;
 
     virtual void HandleGameStart(const FTranscriptEvent& Event);
-    virtual void OnCharlestonEnd();
 
     MahjongClientSystem& System;
 

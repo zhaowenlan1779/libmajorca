@@ -2,7 +2,9 @@
 #include <cmath>
 #include <random>
 #include <catch2/generators/catch_generators.hpp>
+#include "AI/MCRAI.h"
 #include "AI/RiichiAI.h"
+#include "Core/Rules/MCRMahjong.h"
 #include "Tests/CoreTestTable.h"
 
 namespace {
@@ -23,6 +25,118 @@ Opponent ReadThreat(Table& T) {
     return Estimate(G, O, Unseen(G.GameInfo, 0, O.CommonOptions.WallTiles), 0, 1);
 }
 } // namespace
+
+namespace {
+struct MCRPosition {
+    MahjongClientSystem Client;
+    MCRMahjongOptions Options;
+    MCRMahjongPlayer Player{Options, Client};
+
+    MCRPosition() {
+        Client.SelfPlayerIdx = 0;
+        Player.GameInfo.CommonData.PlayerSeats = {0, 1, 2, 3};
+        Player.GameInfo.PlayerStates.resize(4);
+        Player.GameInfo.TotalRetainTiles = 0;
+    }
+
+    void River(std::string_view Tiles) {
+        auto& Discards = Player.GameInfo.PlayerStates[1].Discards;
+        Discards.Tiles = ParseTilesSpec(Tiles);
+        Discards.TileOrientations.resize(Discards.Tiles.size());
+    }
+
+    FTile Discard(std::string_view Tiles, int Wall = 70) {
+        auto& Info = Player.GameInfo;
+        Info.WallIndex = Info.TotalNumTiles - Wall;
+        auto& Hand = Info.PlayerStates[0].Hand;
+        Hand.PureHand = ParseTilesSpec(Tiles);
+        REQUIRE(Hand.PureHand.size() + 3 * Hand.Exposures.size() == 14);
+        Player.NextDiscardPlayer = 0;
+        Player.Transcript = {{.Type = Event::Pick, .Player = 0, .Tiles = {Hand.PureHand.back()}}};
+        Player.UpdateAllowedCalls();
+        auto Action = MCRAI::Choose(Player, 0, MahjongFrontend::Command::ReadyForDiscard, Options);
+        REQUIRE(Action);
+        REQUIRE(Action->Type == Event::Discard);
+        return Action->Tiles.front();
+    }
+
+    FTranscriptEvent Respond(std::string_view Tiles, std::string_view Discard) {
+        Player.GameInfo.PlayerStates[0].Hand.PureHand = ParseTilesSpec(Tiles);
+        auto& River = Player.GameInfo.PlayerStates[3].Discards;
+        River = {ParseTilesSpec(Discard), {TileOrientation::Normal}};
+        Player.NextPickPlayer = 0;
+        Player.Transcript = {{.Type = Event::Discard, .Player = 3, .Tiles = River.Tiles}};
+        Player.UpdateAllowedCalls();
+        auto Action = MCRAI::Choose(Player, 0, MahjongFrontend::Command::ReadyForCall, Options);
+        REQUIRE(Action);
+        return *Action;
+    }
+};
+} // namespace
+
+TEST_CASE("MCR preserves distant scoring routes while their missing tiles are live", "[AI][MCR]") {
+    MCRPosition T;
+    SECTION("Mixed Shifted Chows 123m 234p 345s") {
+        CHECK(Index(T.Discard("12238m23458p3569s")) != Id("5s"));
+        T.River("4444s");
+        CHECK(Index(T.Discard("12238m23458p3569s")) == Id("5s"));
+    }
+    SECTION("Mixed Straight 123m 456p 789s") {
+        CHECK(Index(T.Discard("12239m45569p1479s")) != Id("9s"));
+        T.River("8888s");
+        CHECK(Index(T.Discard("12239m45569p1479s")) == Id("9s"));
+    }
+    SECTION("All Types needs a dragon as well as a wind") {
+        CHECK(Index(T.Discard("12m56689p789s1145z")) == Id("4z"));
+        T.River("555z");
+        CHECK(Index(T.Discard("12m56689p789s1145z")) == Id("5z"));
+    }
+    SECTION("Pure Straight") {
+        CHECK(Index(T.Discard("1245689m79p233s11z")) >= 9);
+        T.River("3333m");
+        CHECK(Index(T.Discard("1245689m79p233s11z")) < 9);
+    }
+    SECTION("Flush") {
+        CHECK(Index(T.Discard("122333455669m4p8s")) >= 9);
+    }
+    SECTION("Honors and Knitted Tiles") {
+        CHECK(Index(T.Discard("147m258p369s12344z")) == Id("4z"));
+    }
+}
+
+TEST_CASE("MCR opens for scoring combinations and compares legal waits", "[AI][MCR]") {
+    MCRPosition T;
+    SECTION("A distant mixed straight and a dragon pung for All Types") {
+        CHECK(T.Respond("126m458p789s1155z", "3m").Tiles == ParseTilesSpec("123m"));
+        CHECK(T.Respond("124m457p238s1155z", "5z").Tiles == ParseTilesSpec("555z"));
+    }
+    SECTION("Mixed Shifted Chows plus All Chows reaches the minimum") {
+        T.Player.GameInfo.PlayerStates[0].Hand.Exposures = {
+            MakeExposure(ExposureType::Chow, "123m"), MakeExposure(ExposureType::Chow, "234p")};
+        CHECK(Index(T.Discard("358s55m123p")) == Id("8s"));
+        T.River("4444s");
+        CHECK(Index(T.Discard("358s55m123p")) != Id("8s"));
+    }
+    SECTION("Mixed Straight beats a wait that cannot score enough") {
+        T.Player.GameInfo.PlayerStates[0].Hand.Exposures = {
+            MakeExposure(ExposureType::Chow, "123m"), MakeExposure(ExposureType::Chow, "456p")};
+        CHECK(Index(T.Discard("578s55m123p")) == Id("5s"));
+        T.River("9999s");
+        CHECK(Index(T.Discard("578s55m123p")) != Id("5s"));
+    }
+}
+
+TEST_CASE("MCR defends late with a poor hand but pushes a scoring wait", "[AI][MCR]") {
+    MCRPosition T;
+    T.Player.GameInfo.PlayerStates[1].Hand.Exposures = {
+        MakeExposure(ExposureType::Chow, "123m"), MakeExposure(ExposureType::Chow, "456m"),
+        MakeExposure(ExposureType::Chow, "789m"), MakeExposure(ExposureType::Pung, "555z")};
+    // Four sets leave a pair wait. All four 1m are accounted for.
+    T.River("11m");
+    CHECK(Index(T.Discard("124m457p238s1167z9m", 8)) == Id("1m"));
+    CHECK(Index(T.Discard("123m456p789s666p1z9m", 8)) == Id("9m"));
+    CHECK(Index(T.Discard("123m456p789s666p1z9m", 0)) == Id("1m"));
+}
 
 TEST_CASE("Riichi hand distance includes exposures and special forms", "[AI]") {
     // Open-hand positions from the original ComputeShanTen tests.

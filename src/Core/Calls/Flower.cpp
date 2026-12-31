@@ -81,7 +81,7 @@ bool Flower::CheckBasic(int32 Player) const {
     if (PlayerStates[Player].bRiichi)
         return Options.bAllowAfterRiichi && Parent.GetLastPickedTiles().size() == 1;
     // The dealer's opening pick contains the full hand.
-    return Options.bAllowFlowerAfterCall || Parent.HasDrawnTile(Player);
+    return Parent.IsOpeningFlowers() || Options.bAllowFlowerAfterCall || Parent.HasDrawnTile(Player);
 }
 
 bool Flower::ValidateCall(const FTranscriptEvent& Event) const {
@@ -142,6 +142,10 @@ FTile Flower::GetAssignedTile(const FTranscriptEvent& Event) const {
 void Flower::ResolveCall(FTranscriptEvent& Event) const {
     if (Event.Type == TranscriptEventType::Call)
         return;
+    if (Parent.IsOpeningFlowers()) {
+        Event.bIsLastPickedTile = false;
+        return;
+    }
     const auto& LastPickedTiles = Parent.GetLastPickedTiles();
     Event.bIsLastPickedTile = !LastPickedTiles.empty() && LastPickedTiles.back() == Event.Tiles[0];
 }

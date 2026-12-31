@@ -1,5 +1,6 @@
 #include "FrontendWeb/WebView.h"
 #include "Frontend/CallName.h"
+#include "Frontend/HandDisplay.h"
 #include "FrontendWeb/Choices.h"
 
 #include <algorithm>
@@ -7,6 +8,7 @@
 #include <numeric>
 #include <boost/json.hpp>
 #include "Core/CommonMahjongPlayer.h"
+#include "Core/WinMatcher/MCRWinMatcher.h"
 #include "Core/WinMatcher/Patterns/RiichiPatterns.h"
 #include "Core/WinMatcher/RiichiWinMatcher.h"
 #include "Core/WinMatcher/SichuanWinMatcher.h"
@@ -47,12 +49,13 @@ json::array River(const FDiscards& Discards) {
     return Out;
 }
 
-json::array Exposures(const FHand& Hand, const std::vector<int32>& Seats, int32 Owner) {
+json::array Exposures(const FHand& Hand, const MahjongGameView& View, int32 Owner) {
+    const auto& Seats = View.GameInfo.CommonData.PlayerSeats;
     json::array Out;
     for (const auto& Exposure : Hand.Exposures) {
         auto Row = Tiles(Exposure.Tiles);
         int32 Called = -1;
-        if (Exposure.Type == ExposureType::ConcealedKong) {
+        if (Exposure.Type == ExposureType::ConcealedKong && !ShowAllKongTiles(View)) {
             // Show the red five, if present, between the two tile backs.
             if (IsAka(Exposure.Tiles.front().Type))
                 Row[1] = Row.front();
@@ -83,8 +86,21 @@ json::array Calls(const CommonMahjongPlayer& Player) {
     json::array Out;
     std::array<std::optional<std::pair<CallType, std::size_t>>, 4> Proposed{};
     std::optional<std::pair<int32, CallType>> Delayed;
+    std::array<const FTranscriptEvent*, 4> Reveals{};
     bool AwaitingClaims = false;
     for (const auto& E : Player.FullTranscript) {
+        if (E.Type == EventType::RevealHand)
+            Reveals.at(E.Player) = &E;
+        if (E.Type == EventType::Chonbo) {
+            json::object Notice{{"player", E.Player},
+                                {"label", "Chonbo"},
+                                {"short", "Chonbo"},
+                                {"proposed", false}};
+            if (auto Reveal = Reveals.at(E.Player))
+                Notice["tiles"] = Tiles(Reveal->Tiles);
+            Out.emplace_back(std::move(Notice));
+            continue;
+        }
         if (E.Type == EventType::Pick || E.Type == EventType::Discard ||
             E.Type == EventType::CallFirstPhase) {
             Proposed.fill(std::nullopt);
@@ -107,7 +123,10 @@ json::array Calls(const CommonMahjongPlayer& Player) {
         if (E.Type == EventType::Call)
             AwaitingClaims = false;
         const bool Announced = E.Type == EventType::CallAnnouncement;
-        const auto Label = CallLabel(Type);
+        const auto Label =
+            Type == CallType::Flower && !E.Tiles.empty() && E.Tiles.front().Suit == TileSuit::Flower
+                ? "Flower"
+                : CallLabel(Type);
         auto& Prior = Proposed.at(E.Player);
         if (!Announced && Prior && Prior->first == Type) {
             Out[Prior->second].as_object()["proposed"] = false;
@@ -241,7 +260,7 @@ void ShowWinners(const CommonMahjongPlayer& Player, json::array& Players, bool E
         if (Ended) {
             const auto& Hand = Game.PlayerStates[Event.Player].Hand;
             Row["hand"] = Tiles(Hand.PureHand);
-            Row["exposures"] = Exposures(Hand, Game.CommonData.PlayerSeats, Event.Player);
+            Row["exposures"] = Exposures(Hand, Player, Event.Player);
         }
         if (!Tsumo)
             Row.at("hand").as_array().emplace_back(TileName(Source.Tiles.back()));
@@ -257,9 +276,9 @@ void ShowWinners(const CommonMahjongPlayer& Player, json::array& Players, bool E
     }
 }
 
-json::object Result(const CommonMahjongPlayer& Player, const Names& Name,
-                    json::array& Ura, const RiichiWinOptions* Rules,
-                    const SichuanWinMatcher* Sichuan, const ZungJungWinMatcher* Zung) {
+json::object Result(const CommonMahjongPlayer& Player, const Names& Name, json::array& Ura,
+                    const RiichiWinOptions* Rules, const SichuanWinMatcher* Sichuan,
+                    const ZungJungWinMatcher* Zung, bool MCR) {
     const auto& Info = Player.GameInfo;
     const bool Teams = Sichuan && Sichuan->Partner(0) >= 0;
     auto Title = EndTitle(static_cast<GameEndReason>(Player.Transcript.back().Data.front()));
@@ -306,7 +325,7 @@ json::object Result(const CommonMahjongPlayer& Player, const Names& Name,
                 Ura = WinnerUra;
         }
 
-        if (Rules || Zung)
+        if (Rules || Zung || MCR)
             Title = Tsumo ? "Tsumo" : "Ron";
         else if (End.front() != static_cast<int32>(GameEndReason::WallGame))
             Title = Teams ? "Both partners won" : "Three winners";
@@ -315,6 +334,7 @@ json::object Result(const CommonMahjongPlayer& Player, const Names& Name,
         json::object Detail{{"player", Event.Player}, {"from", Tsumo ? -1 : Source.Player},
                             {"dora", Tiles(Game.DoraIndicators)}, {"ura", std::move(WinnerUra)}};
         Detail["sichuan"] = Sichuan != nullptr;
+        Detail["mcr"] = MCR;
         Detail["zungjung"] = Zung != nullptr;
         if (Zung) {
             Detail["responsible"] = Zung->ResponsiblePlayer(Event);
@@ -326,17 +346,18 @@ json::object Result(const CommonMahjongPlayer& Player, const Names& Name,
             json::array Yaku;
             for (const auto& Pattern : Win->Patterns) {
                 const auto Id = Pattern.PatternId;
-                const auto Label = Rules ? PatternName(Id)
-                                 : Zung  ? std::string(ZungJung::PatternName(Id))
-                                         : std::string(SichuanPatternName(Id));
+                const auto Label = Rules  ? PatternName(Id)
+                                   : MCR  ? std::string(MCRPatternName(Id))
+                                   : Zung ? std::string(ZungJung::PatternName(Id))
+                                          : std::string(SichuanPatternName(Id));
                 Yaku.emplace_back(json::object{{"name", Label},
                                                {"value", Pattern.BaseScore / Unit}});
             }
             if (Sichuan && Yaku.empty())
                 Yaku.emplace_back(json::object{{"name", "Ordinary hand"}, {"value", 0}});
             Detail["yaku"] = std::move(Yaku);
-            Detail["unit"] = Zung ? "Points" : Yakuman ? "Yakuman" : "Han";
-            Detail["total"] = Zung ? Win->BaseScore : Win->Han / Unit;
+            Detail["unit"] = Zung || MCR ? "Points" : Yakuman ? "Yakuman" : "Han";
+            Detail["total"] = Zung || MCR ? Win->BaseScore : Win->Han / Unit;
             const bool PartnerRon = Teams && !Tsumo && Source.Player == Sichuan->Partner(Event.Player);
             Detail["points"] = PartnerRon ? 0 : Win->BaseScore;
             Detail["fu"] = Yakuman ? 0 : Win->Fu;
@@ -359,7 +380,8 @@ json::object Result(const CommonMahjongPlayer& Player, const Names& Name,
                     Lines.emplace_back(Name[Id] + " & " + Name[Partner] + ": " +
                                        std::to_string(Scores[Id].Score));
             }
-        } else if (!Zung && Final.Type == EventType::MatchEnd && Final.Data.size() == 2 * Order.size()) {
+        } else if (!Zung && !MCR && Final.Type == EventType::MatchEnd &&
+                   Final.Data.size() == 2 * Order.size()) {
             for (std::size_t I = 0; I < Final.Data.size(); I += 2) {
                 const auto Id = Final.Data[I];
                 const auto Net = Final.Data[I + 1];
@@ -382,9 +404,11 @@ json::object WebView(const CommonMahjongPlayer& Player, int32 Self, int32 Humans
     const auto& Info = Player.GameInfo;
     const auto& Common = Info.CommonData;
     const auto* Zung = dynamic_cast<const ZungJungWinMatcher*>(&Player.GetWinMatcher());
-    const auto Round = Rules ? std::string(Winds[(Common.SetIndex - 1) % Winds.size()]) + " " +
-                                   std::to_string(Common.GameIndex)
-                             : "Deal " + std::to_string(Zung ? Common.TotalGameIndex : Common.GameIndex);
+    const bool MCR = dynamic_cast<const MCRWinMatcher*>(&Player.GetWinMatcher()) != nullptr;
+    const auto Round =
+        Rules || MCR ? std::string(Winds[(Common.SetIndex - 1) % Winds.size()]) + " " +
+                           std::to_string(Common.GameIndex)
+                     : "Deal " + std::to_string(Zung ? Common.TotalGameIndex : Common.GameIndex);
     const bool Ended =
         !Player.Transcript.empty() && Player.Transcript.back().Type == EventType::GameEnd;
     const auto* Sichuan = dynamic_cast<const SichuanWinMatcher*>(&Player.GetWinMatcher());
@@ -394,7 +418,7 @@ json::object WebView(const CommonMahjongPlayer& Player, int32 Self, int32 Humans
         const auto& State = Info.PlayerStates[Id];
         const auto Role = Id < Humans ? "Player " : "Bot ";
         Name.push_back(Id == Self ? "You" : Role + std::to_string(Id + 1));
-        auto Hand = Id == Self || State.bHandRevealed
+        auto Hand = Id == Self || Player.HasHandRevealSinceLastPick(Id)
                         ? Tiles(State.Hand.PureHand)
                         : json::array(State.Hand.PureHand.size(), "?");
         Players.emplace_back(
@@ -403,11 +427,12 @@ json::object WebView(const CommonMahjongPlayer& Player, int32 Self, int32 Humans
                          {"score", Info.PlayerPersistentStates[Id].Score},
                          {"riichi", State.bRiichi},
                          {"won", State.bSkipped},
+                         {"disqualified", State.bDisqualified},
                          {"excluded", State.ExcludeSuit},
                          {"hand", std::move(Hand)},
                          {"drawn", Player.HasDrawnTile(Id)},
                          {"river", River(State.Discards)},
-                         {"exposures", Exposures(State.Hand, Common.PlayerSeats, Id)}});
+                         {"exposures", Exposures(State.Hand, Player, Id)}});
         if (Sichuan && Sichuan->Partner(Id) >= 0)
             Players.back().as_object()["partner"] = Sichuan->Partner(Id);
     }
@@ -416,8 +441,11 @@ json::object WebView(const CommonMahjongPlayer& Player, int32 Self, int32 Humans
     if (Ended || Sichuan)
         ShowWinners(Player, Players, Ended, Sichuan != nullptr);
     if (Ended)
-        Settlement = Result(Player, Name, Ura, Rules, Sichuan, Zung);
-    return {{"round", Round}, {"sichuan", Sichuan != nullptr}, {"zungjung", Zung != nullptr},
+        Settlement = Result(Player, Name, Ura, Rules, Sichuan, Zung, MCR);
+    return {{"round", Round},
+            {"mcr", MCR},
+            {"sichuan", Sichuan != nullptr},
+            {"zungjung", Zung != nullptr},
             {"deal", Common.TotalGameIndex},
             {"honba", Common.GameRepeatIndex},
             {"sticks", Common.RiichiAmount / 1000},

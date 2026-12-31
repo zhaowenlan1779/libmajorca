@@ -20,6 +20,8 @@ enum class CombinationType {
     Sextet,
     Pair,
     Single,
+    KnittedStraight,
+    HonorsAndKnittedTiles,
     Special_FourteenCardinalsPure,
     Special_FourteenCardinalsRegular,
     Count,

@@ -2,6 +2,9 @@ import { tile } from './tiles.js';
 
 const $ = selector => document.querySelector(selector);
 const summaries = {
+    mcr98: 'Original Chinese competition rules. Strict Seven Pairs combinations and separate points for a mixed pair of kongs.',
+    mil: 'The 1998 rules with MIL trial clarifications. Mixed kongs score 5 points.',
+    mcr: 'Modern competition rules. Mixed kongs score 6 and two concealed kongs score 8. Flowers do not count toward the minimum.',
     zungjung: 'Add pattern points directly. A winner collects three times the hand value. On Ron, the responsible player covers the excess above the shared payment.',
     sichuan2v2: 'Random partners sit opposite and share a score. Both partners winning ends the deal. A deal-in after a kong refunds its payers.',
     sichuan: '108 suited tiles. Exchange three, declare a missing suit and play until three players win or the wall runs out.',
