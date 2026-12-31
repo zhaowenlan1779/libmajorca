@@ -6,6 +6,7 @@
 #include <boost/json/fwd.hpp>
 #include "Core/Rules/RiichiMahjong.h"
 #include "Core/Rules/SichuanMahjong.h"
+#include "Core/Rules/ZungJungMahjong.h"
 #include "FrontendWeb/Listener.h"
 
 namespace MajorcaWeb {
@@ -13,7 +14,7 @@ namespace MajorcaWeb {
 class Table final : public Handler {
 public:
     using Sender = std::function<void(Peer, std::string)>;
-    using Ruleset = std::variant<RiichiMahjongOptions, SichuanMahjongOptions>;
+    using Ruleset = std::variant<RiichiMahjongOptions, SichuanMahjongOptions, ZungJungMahjongOptions>;
     Table(Sender Send, int32 Humans, Ruleset Options,
           std::chrono::milliseconds Delay, std::string Code = {});
     bool HasSeat(Peer Id) { return Find(Id) >= 0; }

@@ -47,6 +47,12 @@ add_library(majorca STATIC
     Rules/RiichiInterruption.h
     Rules/SichuanMahjong.cpp
     Rules/SichuanMahjong.h
+    Rules/ZungJungMahjong.cpp
+    Rules/ZungJungMahjong.h
+    WinMatcher/ZungJungWinMatcher.cpp
+    WinMatcher/ZungJungWinMatcher.h
+    WinMatcher/Patterns/ZungJungPatterns.cpp
+    WinMatcher/Patterns/ZungJungPatterns.h
     WinMatcher/SichuanWinMatcher.cpp
     WinMatcher/SichuanWinMatcher.h
     Rules/RiichiMahjong.cpp

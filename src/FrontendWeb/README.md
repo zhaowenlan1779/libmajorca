@@ -1,6 +1,6 @@
 # Hosting a table
 
-One server hosts independent four-player Riichi and Sichuan matches in memory. The host
+One server hosts independent four-player Riichi, Sichuan and Zung Jung matches in memory. The host
 runs each match, the C++ player for each seat and any bots. The browser
 renders its own table and submits choices. The default table also accepts
 the terminal client, which can still run offline.
@@ -106,6 +106,13 @@ win, the deal ends without wall settlement. A deal-in after a Kong refunds
 the original payers. The preset skips the exchange and suit declaration.
 See [Sichuan rules and payments](../../SICHUAN_RULES.md#competitive-2v2).
 
+**Zung Jung · Standard v3.3** uses 136 tiles. Choose how many four-deal
+cycles to play, whether a one-point chicken hand can win, the shared Ron
+payment limit and whether same-turn immunity applies. The result shows the
+winning arrangement's pattern points, the tile supplier and who pays any
+excess. A wall draw ends immediately at zero. See the
+[Zung Jung scoring guide](../../ZUNG_JUNG_RULES.md).
+
 **House** starts with the server's ordinary four-player Riichi configuration.
 The other Riichi presets target untimed four-player play. Choosing another
 preset resets the edits.
@@ -176,11 +183,13 @@ and chankan on that Ron.
 
 ## Call visibility
 
-Both Sichuan presets offer **Calls**. Riichi has the same switches in
+Zung Jung and both Sichuan presets offer **Calls**. Riichi has the same switches in
 **Calls & riichi**. All three default to off.
 
 - **Show pending calls immediately** announces a claim while a higher-priority
-  response can still displace it. An accepted claim loses its dotted outline.
+  response can still displace it. The dotted bubble stays visible until the
+  claim is resolved. An accepted call turns solid, and displaced calls leave
+  the table but stay in History.
 - **Announce preempted calls** shows displaced claims after the winning call
   is accepted. Immediate announcements take precedence so each claim appears once.
 - **Include proposed tiles** adds the tiles to disclosed claims in History.
@@ -192,7 +201,7 @@ In every case only the Ron takes effect.
 
 ## Win payment visibility
 
-Both rulesets offer **Hide Ron and Tsumo payments until deal end** in their
+All three rulesets offer **Hide Ron and Tsumo payments until deal end** in their
 scoring settings. Competitive 2v2 enables it by default. The other presets
 show payments immediately by default. When enabled,
 everyone sees who won, and scores exclude win payments until the winning
@@ -243,8 +252,8 @@ Incoming messages are limited to 64 KiB. Connections have timeouts and bounded
 write queues. The table processes actions serially and sends state after
 each synchronous backend operation has finished.
 
-1. Send `{"type":"menu"}` for field definitions and presets. The `sichuan`
-   and `sichuan2v2` presets supply their own `fields` in place of the top-level Riichi fields.
+1. Send `{"type":"menu"}` for field definitions and presets. The `sichuan`,
+   `sichuan2v2` and `zungjung` presets supply their own `fields` in place of the top-level Riichi fields.
    Create a room
    with e.g. `{"type":"create","version":1,"humans":2,"preset":"soul","rules":{"nuki":["4z"],"halfHan":1}}`.
    Alternatively send `{"type":"join","version":1,"token":""}`, adding

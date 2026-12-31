@@ -2,6 +2,7 @@ import { tile } from './tiles.js';
 
 const $ = selector => document.querySelector(selector);
 const summaries = {
+    zungjung: 'Add pattern points directly. A winner collects three times the hand value. On Ron, the responsible player covers the excess above the shared payment.',
     sichuan2v2: 'Random partners sit opposite and share a score. Both partners winning ends the deal. A deal-in after a kong refunds its payers.',
     sichuan: '108 suited tiles. Exchange three, declare a missing suit and play until three players win or the wall runs out.',
     soul: 'Four-player ranked rules. Red fives, triple Ron and double yakuman variants.',

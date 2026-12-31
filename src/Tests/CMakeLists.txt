@@ -16,6 +16,7 @@ add_executable(tests
     RiichiWinMatcher_tests.cpp
     RiichiVariants_tests.cpp
     Sichuan_tests.cpp
+    ZungJung_tests.cpp
     SearchCombination_tests.cpp
 )
 

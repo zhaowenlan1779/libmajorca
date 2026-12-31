@@ -1,5 +1,7 @@
 add_library(majorca_ai STATIC
     Analysis.h
+    ZungJungAI.h
+    ZungJungAI.cpp
     SichuanAI.h
     SichuanAI.cpp
     Defense.cpp
@@ -35,3 +37,13 @@ set_tests_properties(arena_sichuan_match PROPERTIES PASS_REGULAR_EXPRESSION "tun
 add_test(NAME arena_sichuan_invalid COMMAND majorca-arena --sichuan --hand
     --players tuned tuned tuned sc:1:1:1:1:1:nan)
 set_tests_properties(arena_sichuan_invalid PROPERTIES WILL_FAIL TRUE)
+
+add_test(NAME arena_zung_jung_rotation COMMAND majorca-arena --zung-jung --hand --seeds 2
+    --players tuned tuned zj:1:1:1:1:1:0.65:1:1:1 zj:1:1:1:1:1:0.65:1:1:1)
+set_tests_properties(arena_zung_jung_rotation PROPERTIES
+    PASS_REGULAR_EXPRESSION "tuned,16,16,2[.]500,0[.]00,25[.]00,25[.]00")
+add_test(NAME arena_zung_jung_match COMMAND majorca-arena --zung-jung --minimum-five)
+set_tests_properties(arena_zung_jung_match PROPERTIES PASS_REGULAR_EXPRESSION "tuned,16,256,")
+add_test(NAME arena_zung_jung_invalid COMMAND majorca-arena --zung-jung
+    --players tuned tuned tuned zj:1:1:1:1:1:0.65:1:1:nan)
+set_tests_properties(arena_zung_jung_invalid PROPERTIES WILL_FAIL TRUE)

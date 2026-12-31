@@ -185,6 +185,14 @@ function logEntry(text) {
 }
 
 function recordCalls(view) {
+    // A losing proposal stays in History, but leaves the table as soon
+    // as another claim wins. A confirmed call replaces its own proposal.
+    for (const seat of seats) {
+        if (seat.pendingCall !== undefined && (view.result || !view.calls[seat.pendingCall]?.pending)) {
+            seat.notice.replaceChildren();
+            seat.pendingCall = undefined;
+        }
+    }
     // Indices stay stable when an announced claim becomes an accepted call.
     // Keep both simultaneous Rons, even when they arrive with the result.
     for (const [i, call] of view.calls.entries()) {
@@ -197,13 +205,15 @@ function recordCalls(view) {
         if (previous) previous.textContent = text;
         else callEntries.push(logEntry(text));
 
-        if (view.result || restoring) continue;
+        if (view.result || (restoring && !call.pending)) continue;
         const side = (player.seat - view.players[self].seat + 4) % 4;
         const seat = seats[side];
         clearTimeout(seat.noticeTimer);
         seat.notice.textContent = call.short;
         seat.notice.classList.toggle('proposed', call.proposed);
-        seat.noticeTimer = setTimeout(() => seat.notice.replaceChildren(), 1800);
+        seat.pendingCall = call.pending ? i : undefined;
+        if (!call.pending)
+            seat.noticeTimer = setTimeout(() => seat.notice.replaceChildren(), 1800);
     }
     restoring = false;
 }
@@ -212,7 +222,8 @@ function drawTable(view, self, discards) {
     for (const id of ['round', 'remaining', 'honba', 'sticks']) {
         $('#' + id).textContent = view[id];
     }
-    $('#indicators').hidden = $('.counters').hidden = $('#riichiHelp').hidden = !!view.sichuan;
+    $('#indicators').hidden = $('.counters').hidden = $('#riichiHelp').hidden = !!view.sichuan || !!view.zungjung;
+    $('#zungjungHelp').hidden = !view.zungjung;
     $('#sichuanHelp').hidden = !view.sichuan;
     updateIndicators($('#dora'), view.dora);
     updateIndicators($('#ura'), view.ura);
@@ -234,7 +245,7 @@ function drawTable(view, self, discards) {
 function yakuTable(win) {
     const table = node('table', 'yaku');
     const header = table.createTHead().insertRow();
-    header.append(node('th', '', win.sichuan ? 'Pattern' : 'Yaku'), node('th', '', win.unit));
+    header.append(node('th', '', win.sichuan || win.zungjung ? 'Pattern' : 'Yaku'), node('th', '', win.unit));
     if (win.yaku.length > 1) {
         table.classList.add('split');
         const repeat = header.cloneNode(true);
@@ -249,6 +260,8 @@ function yakuTable(win) {
     }
     const total = table.createTFoot().insertRow();
     total.insertCell().textContent = win.fu ? `Total · ${win.fu} fu` : 'Total';
+    if (win.zungjung && win.yaku.reduce((sum, item) => sum + item.value, 0) > win.total)
+        total.cells[0].textContent = 'Total (capped)';
     total.insertCell().textContent = win.total;
     return table;
 }
@@ -267,7 +280,12 @@ function winningHand(win, players) {
         group.append(node('h3', '', label), tiles);
         bonuses.append(group);
     }
-    if (win.sichuan) {
+    if (win.zungjung) {
+        const excess = win.responsible >= 0 && win.points > win.threshold;
+        const payment = excess ? 'Excess paid by ' + players[win.responsible].name
+            : win.points + (win.points === 1 ? ' point each' : ' points each');
+        panel.append(node('p', '', payment + ' · Winner collects ' + (3 * win.points)));
+    } else if (win.sichuan) {
         const payment = win.from === -1 ? ' per active opponent' : '';
         panel.append(node('p', '', (win.from === -1 ? 'Tsumo' : 'Ron') +
             ' · ' + win.points + (win.points === 1 ? ' point' : ' points') + payment));
@@ -325,6 +343,7 @@ function beginDeal(index) {
     callEntries.length = 0;
     for (const seat of seats) {
         clearTimeout(seat.noticeTimer);
+        seat.pendingCall = undefined;
         seat.notice.replaceChildren();
     }
     for (const option of playOptions) option.checked = false;

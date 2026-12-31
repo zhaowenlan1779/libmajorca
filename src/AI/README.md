@@ -1,5 +1,6 @@
 # Riichi bots
 
+For Zung Jung, see the [arena and tuning results](ZungJungTuning.md).
 For Sichuan Blood Battle, see the [Sichuan arena and tuning results](SichuanTuning.md).
 
 The CLI seats Aggressive, Balanced and Defensive at player indices 0, 1 and 3.

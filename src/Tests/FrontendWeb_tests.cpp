@@ -172,9 +172,27 @@ TEST_CASE("Native and web clients play through a hand over real WebSockets") {
 TEST_CASE("Web settings round-trip preset rules and reject invalid overrides") {
     const auto House = StandardRiichiOptions();
     const auto Menu = RuleMenu(House, 2);
-    REQUIRE(Menu.at("presets").as_array().size() == 6);
+    REQUIRE(Menu.at("presets").as_array().size() == 7);
     for (const auto& Item : Menu.at("presets").as_array()) {
         const auto Id = Item.at("id").as_string();
+        if (Id == "zungjung") {
+            CHECK(Item.at("group") == "Zung Jung");
+            const auto R = ConfigureZungJung(Item.at("values").as_object());
+            CHECK(R.Cycles == 4);
+            CHECK(R.bSameTurnImmunity);
+            CHECK(R.bAllowChickenHand);
+            CHECK(R.PaymentThreshold == 25);
+            const auto Custom = ConfigureZungJung({{"threshold", 0}, {"immunity", false},
+                                                   {"chicken", false}, {"immediate", true}});
+            CHECK_FALSE(Custom.bSameTurnImmunity);
+            CHECK_FALSE(Custom.bAllowChickenHand);
+            CHECK(Custom.PaymentThreshold == 0);
+            CHECK(Custom.Common().bDisclosePreemptableCallsImmediately);
+            CHECK_THROWS_AS(ConfigureZungJung({{"threshold", -1}}), std::invalid_argument);
+            CHECK_THROWS_AS(ConfigureZungJung({{"length", 0}}), std::invalid_argument);
+            CHECK_THROWS_AS(ConfigureZungJung({{"riichi", true}}), std::invalid_argument);
+            continue;
+        }
         if (Id == "sichuan" || Id == "sichuan2v2") {
             CHECK(Item.at("group") == "Sichuan");
             CHECK(Item.at("name") == (Id == "sichuan" ? "Blood Battle" : "Competitive 2v2"));
@@ -360,6 +378,51 @@ TEST_CASE("Sichuan web tables play through private choices to the final standing
     REQUIRE(Lines.size() == 4);
     for (const auto& Line : Lines)
         CHECK(Line.as_string().find(": ") != std::string_view::npos);
+}
+
+TEST_CASE("Zung Jung web table plays one complete cycle with bots", "[ZungJung]") {
+    json::value State;
+    auto Options = ConfigureZungJung({{"length", 1}, {"chicken", false}});
+    Options.Seed = 19;
+    Table Game([&](Peer, std::string Text) {
+        auto Msg = json::parse(Text);
+        REQUIRE(Msg.at("type") != "error");
+        if (Msg.at("type") == "state")
+            State = std::move(Msg);
+    }, 1, Options, 0ms);
+    Game.Message(1, Join);
+    int Wins = 0;
+    int Deals = 0;
+    for (int Step = 0; Step < 1500; ++Step) {
+        const auto& View = State.at("view");
+        if (View.at("finished") == true)
+            break;
+        const auto& Result = View.at("result");
+        if (!Result.is_null() && View.at("deal").as_int64() > Deals) {
+            ++Deals;
+            CHECK(View.at("zungjung") == true);
+            CHECK(View.at("sichuan") == false);
+            const auto& Changes = Result.at("changes");
+            int Sum = 0;
+            for (const auto& Change : Changes.as_array())
+                Sum += Change.as_int64();
+            CHECK(Sum == 0);
+            for (const auto& Win : Result.at("wins").as_array()) {
+                ++Wins;
+                CHECK(Win.at("unit") == "Points");
+                CHECK(Win.at("total").as_int64() >= 5);
+                CHECK(Changes.at(Win.at("player").as_int64()).as_int64() == 3 * Win.at("total").as_int64());
+            }
+        }
+        if (!State.at("actions").as_array().empty())
+            Game.Message(1, Act(State, 0));
+        else
+            Game.Tick();
+    }
+    CHECK(Wins > 0);
+    CHECK(Deals == 4);
+    REQUIRE(State.at("view").at("finished") == true);
+    CHECK(State.at("view").at("result").at("lines").as_array().size() == 4);
 }
 
 TEST_CASE("Competitive Sichuan shows partners, shared scores and two final places", "[Sichuan][Teams]") {

@@ -47,6 +47,8 @@ void Lobby::Message(Peer Id, std::string_view Text) {
             const auto& Preset = Request["preset"].as_string();
             if (Preset == "sichuan" || Preset == "sichuan2v2")
                 Options = ConfigureSichuan(Changes, Preset);
+            else if (Preset == "zungjung")
+                Options = ConfigureZungJung(Changes);
             else
                 Options = ConfigureRules(House, Preset, Changes);
             do {

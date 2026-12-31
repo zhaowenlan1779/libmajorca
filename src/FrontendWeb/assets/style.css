@@ -695,8 +695,14 @@ footer {
 #newGame h1 { font: 500 2.45em/1.25 var(--serif); margin: 0 0 .75em; letter-spacing: -.03em; }
 #setup h2 { font-size: .77em; text-align: left; }
 #presets section, #quick { display: grid; grid-template-columns: 1fr 1fr; gap: .6em; }
-#presets h2 { grid-column: 1 / -1; }
+#presets button:only-of-type, #presets h2 { grid-column: 1 / -1; }
 #presets section + section { margin-top: 1.15em; }
+@media (min-width: 761px) and (max-height: 810px) {
+    #newGame { padding-block: 1em; }
+    #sample { display: none; }
+    #newGame h1 { font-size: 2em; margin-bottom: .45em; }
+    #presets section + section { margin-top: .8em; }
+}
 .seat-state { color: var(--gold); font-size: 1.42em; }
 .suit-icon {
     display: inline-flex;

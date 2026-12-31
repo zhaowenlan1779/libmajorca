@@ -30,6 +30,14 @@ after each win until three players have won or the wall runs out. Both opening
 steps are optional. See [Sichuan rules and scoring](SICHUAN_RULES.md) for the
 defaults and worked payments.
 
+## Zung Jung
+
+Choose **Zung Jung · Standard v3.3** for four cycles of four deals. Each
+winner collects three times the hand value. On Ron, each opponent pays up
+to 25 points and the responsible player covers the rest. See the
+[Zung Jung rules and scoring](ZUNG_JUNG_RULES.md) for all 44 patterns,
+same-turn immunity and worked examples.
+
 ## Other documentation
 
 See [Riichi bots and the match runner](src/AI/README.md) for play styles, benchmarks and discard traces.

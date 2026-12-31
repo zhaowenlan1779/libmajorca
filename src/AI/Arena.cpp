@@ -11,8 +11,10 @@
 #include <spdlog/spdlog.h>
 #include "AI/RiichiAI.h"
 #include "AI/SichuanAI.h"
+#include "AI/ZungJungAI.h"
 #include "Core/Rules/SichuanMahjong.h"
 #include "Core/WinMatcher/SichuanWinMatcher.h"
+#include "Core/WinMatcher/ZungJungWinMatcher.h"
 
 namespace {
 using namespace RiichiAI;
@@ -23,10 +25,13 @@ struct PlayerSpec {
     Weights Tuning;
     int Group;
     SichuanAI::Weights Sichuan{};
+    ZungJungAI::Weights Zung{};
 };
 using Lineup = std::array<PlayerSpec, 4>;
 struct Stats {
     int Games = 0, Hands = 0, Wins = 0, Deals = 0, Riichi = 0, Calls = 0, Tsumo = 0, FlowerPigs = 0;
+    int Chicken = 0;
+    double HandValue = 0, Excess = 0;
     double Placement = 0, Gain = 0, First = 0, Last = 0;
 };
 using Results = std::array<Stats, 4>;
@@ -72,7 +77,16 @@ struct Table final : MahjongServer {
                 ++StatsBySeat[E.Player]->Calls;
         }
         if (E.Type == Event::Win) {
-            ++StatsBySeat[E.Player]->Wins;
+            auto& Winner = *StatsBySeat[E.Player];
+            ++Winner.Wins;
+            if (auto* Zung = dynamic_cast<const ZungJungWinMatcher*>(&Player(0).GetWinMatcher())) {
+                const auto H = E.ScoreChanges.at(E.Player) / 3;
+                Winner.HandValue += H;
+                Winner.Chicken += H == 1;
+                const auto Payer = Zung->ResponsiblePlayer(E);
+                if (Payer >= 0)
+                    StatsBySeat[Payer]->Excess += 3 * std::max(0, H - Zung->PaymentThreshold());
+            }
             const auto& Log = Player(0).Transcript;
             const auto& Source = Log[E.CheckedWinSourceIndex(Log.size() - 1)];
             if (Source.Type != Event::Pick)
@@ -107,7 +121,7 @@ void TraceDiscard(CommonMahjongPlayer& Player, int P, const PlayerSpec& Bot,
     }
 }
 
-struct SichuanSeat final : MahjongFrontend {
+struct CommandSeat final : MahjongFrontend {
     Command Pending = Command::None;
     void ProcessEvent(const FTranscriptEvent&) override {}
     void ProcessCommand(Command Next) override {
@@ -132,11 +146,17 @@ RiichiMahjongOptions RiichiRules(unsigned Seed, bool Short, bool Red) {
     return O;
 }
 
-template <class Options>
+struct SingleZungJungDeal : ZungJungMahjongMatch {
+    using ZungJungMahjongMatch::ZungJungMahjongMatch;
+    MatchEnd ShouldMatchEnd() const override {
+        return MatchEnd::Always;
+    }
+};
+
+template <class Match, class Player, class Options>
 void Play(const Options& O, const Lineup& Bots, Results& Out, int Trace) {
     constexpr bool Sichuan = std::is_same_v<Options, SichuanMahjongOptions>;
-    using Match = std::conditional_t<Sichuan, SichuanMahjongMatch, RiichiMahjongMatch>;
-    using Player = std::conditional_t<Sichuan, SichuanMahjongPlayer, RiichiMahjongPlayer>;
+    constexpr bool Zung = std::is_same_v<Options, ZungJungMahjongOptions>;
     MahjongServerSystem Server;
     Server.Server = std::make_unique<Table>();
     auto& T = static_cast<Table&>(*Server.Server);
@@ -148,8 +168,8 @@ void Play(const Options& O, const Lineup& Bots, Results& Out, int Trace) {
         T.StatsBySeat[P] = &Out[Bots[P].Group];
         Client.SelfPlayerIdx = P;
         Client.Player = std::make_unique<Player>(O, Client);
-        if constexpr (Sichuan)
-            Client.Frontend = std::make_unique<SichuanSeat>();
+        if constexpr (Sichuan || Zung)
+            Client.Frontend = std::make_unique<CommandSeat>();
         else
             Client.Frontend =
                 std::make_unique<Frontend>(T.Player(P), P, O, Bots[P].Policy, Bots[P].Tuning);
@@ -161,10 +181,13 @@ void Play(const Options& O, const Lineup& Bots, Results& Out, int Trace) {
         for (int P = 0; P < 4; ++P) {
             auto& Seat = *T.Clients[P].Frontend;
             std::optional<FTranscriptEvent> Action;
-            if constexpr (Sichuan) {
-                auto& Bot = static_cast<SichuanSeat&>(Seat);
+            if constexpr (Sichuan || Zung) {
+                auto& Bot = static_cast<CommandSeat&>(Seat);
                 const auto Cmd = std::exchange(Bot.Pending, MahjongFrontend::Command::None);
-                Action = SichuanAI::Choose(T.Player(P), P, Cmd, O, Bots[P].Sichuan);
+                if constexpr (Zung)
+                    Action = ZungJungAI::Choose(T.Player(P), P, Cmd, O, Bots[P].Zung);
+                else
+                    Action = SichuanAI::Choose(T.Player(P), P, Cmd, O, Bots[P].Sichuan);
             } else {
                 Action = static_cast<Frontend&>(Seat).TakeAction();
                 if (P == Trace && Action && Action->Type == Event::Discard)
@@ -216,7 +239,7 @@ unsigned Number(std::string_view S) {
         throw std::invalid_argument("Expected unsigned integer");
     return N;
 }
-PlayerSpec Parse(std::string_view Label, int Group, bool Sichuan) {
+PlayerSpec Parse(std::string_view Label, int Group, bool Sichuan, bool Zung) {
     auto S = Label;
     auto ReadWeight = [&]() {
         if (!S.starts_with(':'))
@@ -228,6 +251,21 @@ PlayerSpec Parse(std::string_view Label, int Group, bool Sichuan) {
         S.remove_prefix(Ptr - S.data());
         return Weight;
     };
+    if (Zung) {
+        ZungJungAI::Weights W;
+        if (Label.starts_with("zj:")) {
+            S.remove_prefix(2);
+            W = {ReadWeight(), ReadWeight(), ReadWeight(), ReadWeight(), ReadWeight(),
+                 ReadWeight(), ReadWeight(), ReadWeight(), ReadWeight()};
+            if (!S.empty())
+                W.OpenCredit = ReadWeight();
+            if (!S.empty())
+                throw std::invalid_argument("Unexpected data after Zung Jung weights");
+        } else if (Label != "tuned")
+            throw std::invalid_argument(
+                "Expected tuned or zj:CAUTION:CLOSED:VALUE:FLUSH:SPEED:CHOWS:GROUPS:READ:SIMPLES[:OPEN]");
+        return {Label, {}, {}, Group, {}, W};
+    }
     if (Sichuan) {
         SichuanAI::Weights W;
         if (Label.starts_with("sc:")) {
@@ -269,6 +307,7 @@ int main(int argc, char** argv) try {
     spdlog::set_level(spdlog::level::off);
     unsigned Seed = 42, Groups = 1;
     bool Short = false, Red = false, Sichuan = false, ExtraHan = false, Custom = false;
+    bool Zung = false, MinimumFive = false;
     int Trace = -1;
     std::array<std::string_view, 4> Labels{"balanced", "attack", "balanced", "efficiency"};
     for (int I = 1; I < argc; ++I) {
@@ -284,6 +323,10 @@ int main(int argc, char** argv) try {
             Trace = static_cast<int>(Player);
         } else if (Flag == "--hand")
             Short = true;
+        else if (Flag == "--zung-jung")
+            Zung = true;
+        else if (Flag == "--minimum-five")
+            MinimumFive = true;
         else if (Flag == "--sichuan")
             Sichuan = true;
         else if (Flag == "--extra-han")
@@ -295,26 +338,30 @@ int main(int argc, char** argv) try {
             for (auto& Label : Labels)
                 Label = argv[++I];
         } else {
-            std::cout << "majorca-arena [--seed N] [--seeds N] [--hand] [--red] [--trace P] "
-                         "[--players A B C D]\n"
-                      << "styles: aggressive, balanced, defensive, efficiency, attack, "
-                         "balanced:CAUTION:VALUE:UKEIRE[:WAIT]. "
-                         "Four rotations per seed.\n"
-                      << "Sichuan: --sichuan [--extra-han] [--players A B C D]\n"
-                         "styles: tuned, sc:CAUTION:PAIRS:FLUSH:PUNG:PASS:WAIT[:CLEAR]\n";
+            std::cout
+                << "majorca-arena [--seed N] [--seeds N] [--hand] [--red] [--trace P] "
+                   "[--players A B C D]\n"
+                << "styles: aggressive, balanced, defensive, efficiency, attack, "
+                   "balanced:CAUTION:VALUE:UKEIRE[:WAIT]. "
+                   "Four rotations per seed.\n"
+                << "Sichuan: --sichuan [--extra-han] [--players A B C D]\n"
+                   "styles: tuned, sc:CAUTION:PAIRS:FLUSH:PUNG:PASS:WAIT[:CLEAR]\n"
+                << "Zung Jung: --zung-jung [--minimum-five] [--players A B C D]\n"
+                   "styles: tuned, zj:CAUTION:CLOSED:VALUE:FLUSH:SPEED:CHOWS:GROUPS:READ:SIMPLES[:OPEN]\n";
             return Flag == "--help" ? 0 : 1;
         }
     }
     if (!Groups)
         throw std::invalid_argument("At least one seed is required");
-    if ((Sichuan && (Red || Trace >= 0)) || (!Sichuan && ExtraHan))
+    if (((Sichuan || Zung) && (Red || Trace >= 0)) || (!Sichuan && ExtraHan) || (Zung && Sichuan) ||
+        (!Zung && MinimumFive))
         throw std::invalid_argument("Incompatible ruleset and options");
-    if (Sichuan && !Custom)
+    if ((Sichuan || Zung) && !Custom)
         Labels.fill("tuned");
     Lineup Bots{};
     for (int I = 0; I < 4; ++I) {
         const auto First = std::find(Labels.begin(), Labels.end(), Labels[I]);
-        Bots[I] = Parse(Labels[I], static_cast<int>(First - Labels.begin()), Sichuan);
+        Bots[I] = Parse(Labels[I], static_cast<int>(First - Labels.begin()), Sichuan, Zung);
     }
     Results Scores{};
     // Each seed is one independent observation. Rotations and repeated copies
@@ -327,16 +374,25 @@ int main(int argc, char** argv) try {
             try {
                 if (Trace >= 0)
                     std::clog << "seed " << Seed + I << " rotation " << R << "\n";
-                if (Sichuan) {
+                if (Zung) {
+                    ZungJungMahjongOptions Rules{.Seed = Seed + I,
+                                                 .bAllowChickenHand = !MinimumFive};
+                    if (Short)
+                        Play<SingleZungJungDeal, ZungJungMahjongPlayer>(Rules, Bots, Scores, Trace);
+                    else
+                        Play<ZungJungMahjongMatch, ZungJungMahjongPlayer>(Rules, Bots, Scores,
+                                                                          Trace);
+                } else if (Sichuan) {
                     SichuanMahjongOptions Rules;
                     Rules.Seed = Seed + I;
                     if (Short)
                         Rules.Deals = 1;
                     if (ExtraHan)
                         Rules.SelfDraw = SichuanMahjongOptions::Tsumo::ExtraHan;
-                    Play(Rules, Bots, Scores, Trace);
+                    Play<SichuanMahjongMatch, SichuanMahjongPlayer>(Rules, Bots, Scores, Trace);
                 } else {
-                    Play(RiichiRules(Seed + I, Short, Red), Bots, Scores, Trace);
+                    Play<RiichiMahjongMatch, RiichiMahjongPlayer>(RiichiRules(Seed + I, Short, Red),
+                                                                  Bots, Scores, Trace);
                 }
             } catch (const std::exception& E) {
                 std::cerr << "Seed " << Seed + I << ", rotation " << R << ": ";
@@ -357,10 +413,12 @@ int main(int argc, char** argv) try {
     }
     std::cout << "seed=" << Seed << " seeds=" << Groups
               << " rotations=4 mode=" << (Short ? "hand" : "match") << " red=" << Red
+              << (Zung ? (MinimumFive ? " zungjung=5" : " zungjung=1") : "")
               << (Sichuan ? (ExtraHan ? " sichuan=extra-han" : " sichuan=extra-point") : "") << "\n"
               << "style,entries,hands,avg_place,avg_points,first_pct,last_pct,wins_pct,ron_losses_"
                  "per_100,"
-              << (Sichuan ? "tsumo_pct" : "riichi_pct") << ",exposures_per_100"
+              << (Sichuan || Zung ? "tsumo_pct" : "riichi_pct") << ",exposures_per_100"
+              << (Zung ? ",avg_win_value,chicken_pct_of_wins,excess_paid_per_hand" : "")
               << (Sichuan ? ",flower_pigs,flower_pig_pct" : "") << '\n';
     std::cout << std::fixed << std::setprecision(2);
     for (int I = 0; I < 4; ++I) {
@@ -371,8 +429,11 @@ int main(int argc, char** argv) try {
                   << S.Placement / S.Games << ',' << std::setprecision(2) << S.Gain / S.Games << ','
                   << 100.0 * S.First / S.Games << ',' << 100.0 * S.Last / S.Games << ','
                   << 100.0 * S.Wins / S.Hands << ',' << 100.0 * S.Deals / S.Hands << ','
-                  << 100.0 * (Sichuan ? S.Tsumo : S.Riichi) / S.Hands << ','
+                  << 100.0 * (Sichuan || Zung ? S.Tsumo : S.Riichi) / S.Hands << ','
                   << 100.0 * S.Calls / S.Hands;
+        if (Zung)
+            std::cout << ',' << S.HandValue / std::max(1, S.Wins) << ','
+                      << 100.0 * S.Chicken / std::max(1, S.Wins) << ',' << S.Excess / S.Hands;
         if (Sichuan)
             std::cout << ',' << S.FlowerPigs << ',' << 100.0 * S.FlowerPigs / S.Hands;
         std::cout << '\n';
@@ -389,7 +450,7 @@ int main(int argc, char** argv) try {
                               << ',' << Estimates[J].StandardError(Groups) << '\n';
         };
         Report(Places, "placement", "lower");
-        if (Sichuan)
+        if (Sichuan || Zung)
             Report(Points, "points", "higher");
     }
 } catch (const std::exception& Error) {

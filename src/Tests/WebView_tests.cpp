@@ -1,9 +1,32 @@
 #include <boost/json.hpp>
 #include "Core/Rules/SichuanMahjong.h"
+#include "Core/Rules/ZungJungMahjong.h"
 #include "FrontendWeb/WebView.h"
 #include "Tests/CoreTestTable.h"
 
 namespace {
+TEST_CASE("Zung Jung displays the actual supplier and the first liable discard separately",
+          "[ZungJung][WebView]") {
+    Table T;
+    T.PrepareTurn();
+    MahjongClientSystem Client;
+    ZungJungMahjongPlayer Player({}, Client);
+    Player.GameInfo = T.Game().GameInfo;
+    Player.GameInfo.PlayerStates[0].Hand.PureHand = ParseTilesSpec("112233m445566p7s");
+    Player.Transcript = {{.Type = Event::Discard, .Player = 0, .Tiles = ParseTilesSpec("9m")},
+                         {.Type = Event::Discard, .Player = 1, .Tiles = ParseTilesSpec("7s")},
+                         {.Type = Event::Discard, .Player = 3, .Tiles = ParseTilesSpec("7s")}};
+    Player.WinSnapshot.emplace_back(Player.GameInfo, Player.Transcript.size());
+    Player.Transcript.push_back({.Type = Event::Win, .Player = 0, .WinSourceIndex = 2});
+    Player.Transcript.push_back({.Type = Event::GameEnd, .Data = {0}});
+    const auto View = MajorcaWeb::WebView(Player, 0, 1, nullptr);
+    const auto& Win = View.at("result").at("wins").at(0);
+    CHECK(Win.at("from") == 3);
+    CHECK(Win.at("responsible") == 1);
+    CHECK(Win.at("total") == 70);
+    CHECK(View.at("players").at(0).at("hand").as_array().back() == "7s");
+}
+
 TEST_CASE("Sichuan winners stay identifiable while play continues", "[WebView]") {
     Table T;
     T.PrepareTurn();
@@ -85,9 +108,28 @@ TEST_CASE("Web call notices track proposals, delayed calls and repeated declarat
     CHECK(Calls[0].at("label") == "Riichi");
     CHECK(Calls[1].at("label") == "Chow");
     CHECK(Calls[1].at("proposed").as_bool());
+    CHECK(Calls[1].at("pending").as_bool());
+    CHECK(Calls[2].at("pending").as_bool());
     CHECK_FALSE(Calls[1].as_object().contains("tiles"));
     CHECK(Calls[2].at("tiles").at(0) == "5p");
     Add(Event::Call, 2, CallType::Pung);
+    const auto Accepted = MajorcaWeb::WebView(Player, 0, 1, T.Match.Rules.WinOptions);
+    const auto& After = Accepted.at("calls").as_array();
+    REQUIRE(After.size() == 3);
+    CHECK(After[1].at("proposed").as_bool());
+    CHECK_FALSE(After[2].at("proposed").as_bool());
+    CHECK_FALSE(After[1].as_object().contains("pending"));
+    CHECK_FALSE(After[2].as_object().contains("pending"));
+
+    // A losing claim first announced after resolution is never pending.
+    {
+        Add(Event::CallAnnouncement, 3, CallType::Chow);
+        const auto Late = MajorcaWeb::WebView(Player, 0, 1, T.Match.Rules.WinOptions);
+        const auto& Last = Late.at("calls").as_array().back();
+        CHECK(Last.at("proposed").as_bool());
+        CHECK_FALSE(Last.as_object().contains("pending"));
+        Log.pop_back();
+    }
     Log.push_back({.Type = Event::Discard, .Player = 2, .Tiles = ParseTilesSpec("4m")});
     Add(Event::Call, 1, CallType::Chow);
     Add(Event::CallFirstPhase, 1, CallType::ConcealedKong);

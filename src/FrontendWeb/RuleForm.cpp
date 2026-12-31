@@ -73,6 +73,21 @@ struct Form {
             Flag("proposed", "Include proposed tiles", C.bDiscloseProposedTiles);
     }
 
+    void Apply(ZungJungMahjongOptions& R) {
+        R.Cycles = Number("length", "Cycles of four deals", R.Cycles, 1, 64);
+        Group = "Scoring";
+        R.bDeferWinScoreDisclosure = DeferWinScores(R.bDeferWinScoreDisclosure);
+        R.bAllowChickenHand = Flag("chicken", "Allow 1-point chicken hands", R.bAllowChickenHand);
+        R.PaymentThreshold =
+            Number("threshold", "Shared Ron payment limit per player", R.PaymentThreshold, 0, 480);
+        R.bSameTurnImmunity = Flag("immunity", "Same-turn immunity", R.bSameTurnImmunity);
+        Group = "Calls";
+        CallDisclosure(R);
+        for (const auto& Item : Changes)
+            if (!Values.contains(Item.key()))
+                throw std::invalid_argument("Unknown setting");
+    }
+
     void Apply(SichuanMahjongOptions& R) {
         R.Deals = Number("length", "Deals", R.Deals, 1, 64);
         R.SeatChange = Select("seatChange", "Next dealer", R.SeatChange,
@@ -339,10 +354,22 @@ json::object RuleMenu(const RiichiMahjongOptions& House, int Humans) {
             {"id", Id}, {"group", "Sichuan"}, {"name", R.bTeams ? "Competitive 2v2" : "Blood Battle"},
             {"fields", std::move(F.Fields)}, {"values", std::move(F.Values)}});
     }
+    ZungJungMahjongOptions Zung;
+    Form F{Empty};
+    F.Apply(Zung);
+    Options.emplace_back(json::object{
+        {"id", "zungjung"}, {"group", "Zung Jung"}, {"name", "Standard v3.3"},
+        {"fields", std::move(F.Fields)}, {"values", std::move(F.Values)}});
     return {{"type", "menu"},
             {"humans", Humans},
             {"presets", std::move(Options)},
             {"fields", std::move(Fields)}};
+}
+
+ZungJungMahjongOptions ConfigureZungJung(const json::object& Changes) {
+    ZungJungMahjongOptions Rules;
+    Form{Changes}.Apply(Rules);
+    return Rules;
 }
 
 SichuanMahjongOptions ConfigureSichuan(const json::object& Changes, std::string_view Preset) {

@@ -4,6 +4,7 @@
 #include <boost/uuid/uuid_io.hpp>
 #include "AI/RiichiAI.h"
 #include "AI/SichuanAI.h"
+#include "AI/ZungJungAI.h"
 #include "FrontendWeb/Choices.h"
 #include "Network/Protocol.h"
 #include "FrontendWeb/WebView.h"
@@ -49,11 +50,14 @@ Table::Table(Sender Output, int32 NumHumans, Ruleset Options,
     : Send(std::move(Output)), Humans(NumHumans), Rules(std::move(Options)), BotDelay(Delay),
       Room(std::move(Code)) {
     const auto* Riichi = std::get_if<RiichiMahjongOptions>(&Rules);
+    const auto* Zung = std::get_if<ZungJungMahjongOptions>(&Rules);
     if (Humans < 1 || Humans > 4 || (Riichi && Riichi->CommonOptions.NumPlayers != 4))
         throw std::invalid_argument("Expected one to four human players");
     Server.Server = std::make_unique<Router>(*this);
     if (Riichi)
         Server.Backend = std::make_unique<RiichiMahjongMatch>(*Riichi, Server);
+    else if (Zung)
+        Server.Backend = std::make_unique<ZungJungMahjongMatch>(*Zung, Server);
     else
         Server.Backend = std::make_unique<SichuanMahjongMatch>(std::get<SichuanMahjongOptions>(Rules), Server);
     namespace P = RiichiAI::Profiles;
@@ -63,6 +67,8 @@ Table::Table(Sender Output, int32 NumHumans, Ruleset Options,
         Client.SelfPlayerIdx = I;
         if (Riichi)
             Client.Player = std::make_unique<RiichiMahjongPlayer>(*Riichi, Client);
+        else if (Zung)
+            Client.Player = std::make_unique<ZungJungMahjongPlayer>(*Zung, Client);
         else
             Client.Player = std::make_unique<SichuanMahjongPlayer>(std::get<SichuanMahjongOptions>(Rules), Client);
         if (I < Humans || !Riichi)
@@ -265,13 +271,17 @@ void Table::Tick() {
         return;
     for (int32 I = Humans; I < 4; ++I) {
         std::optional<FTranscriptEvent> Input;
-        if (auto* Sichuan = std::get_if<SichuanMahjongOptions>(&Rules)) {
+        if (!std::holds_alternative<RiichiMahjongOptions>(Rules)) {
             auto& Seat = static_cast<Table::Seat&>(*Clients[I].Frontend);
             using Cmd = MahjongFrontend::Command;
             if (Seat.Pending == Cmd::ReadyForDiscard && Clock::now() < Deadline)
                 continue;
-            Input = SichuanAI::Choose(static_cast<CommonMahjongPlayer&>(*Clients[I].Player),
-                                      I, std::exchange(Seat.Pending, Cmd::None), *Sichuan);
+            auto& Player = static_cast<CommonMahjongPlayer&>(*Clients[I].Player);
+            const auto Pending = std::exchange(Seat.Pending, Cmd::None);
+            if (const auto* Sichuan = std::get_if<SichuanMahjongOptions>(&Rules))
+                Input = SichuanAI::Choose(Player, I, Pending, *Sichuan);
+            else
+                Input = ZungJungAI::Choose(Player, I, Pending, std::get<ZungJungMahjongOptions>(Rules));
         } else {
             auto& Bot = static_cast<RiichiAI::Frontend&>(*Clients[I].Frontend);
             Input = Bot.TakePass();
