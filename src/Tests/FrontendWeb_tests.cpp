@@ -131,6 +131,7 @@ TEST_CASE("Native and web clients play through a hand over real WebSockets") {
     Listener Server("127.0.0.1", 0, {}, Match);
     Socket = &Server;
     const auto Port = Server.Port();
+    CHECK(Server.LocalUrl() == "http://127.0.0.1:" + std::to_string(Port) + "/");
     std::jthread Thread([&](std::stop_token Stop) {
         std::stop_callback OnExit(Stop, [&] { Server.Stop(); });
         Server.Run();

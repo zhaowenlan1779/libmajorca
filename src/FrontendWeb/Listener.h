@@ -29,6 +29,7 @@ public:
     void Run();
     // Port zero requests an ephemeral port. Read the bound port before Run.
     unsigned short Port() const;
+    std::string LocalUrl() const;
     void Stop(); // May be called from another thread.
     void Send(Peer Id, std::string Text);
     void Close(Peer Id);

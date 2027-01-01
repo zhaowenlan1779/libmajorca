@@ -13,8 +13,10 @@ cmake --build build --target majorca-server
 ./build/bin/majorca-server
 ```
 
-Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/), choose a rule preset and
-select **Create table**. You can fill the other seats with bots or invite friends
+On Windows, the server opens the game in your default browser. Use
+`--no-browser` to skip this. You can also open
+[http://127.0.0.1:8080/](http://127.0.0.1:8080/) manually.
+Choose a rule preset and select **Create table**. You can fill the other seats with bots or invite friends
 by table code. **Table rules** includes nagashi mangan and an optional nuki tile picker.
 Use **中文** or **EN** in the header to switch between Simplified Chinese
 and English. The browser remembers your choice across tables.

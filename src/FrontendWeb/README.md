@@ -35,7 +35,12 @@ them, or run from the repository root with `--assets src/FrontendWeb/assets` and
 
 ## Start and join
 
-Run `./build/bin/majorca-server` and open [the menu](http://127.0.0.1:8080/).
+Run `./build/bin/majorca-server`. Windows opens the menu in your default
+browser after the server starts listening. On other platforms, or if the
+browser stays closed, open the address printed in the console. The default
+is [http://127.0.0.1:8080/](http://127.0.0.1:8080/). Keep the server running
+while you play.
+
 Pick a preset, adjust the rules, choose how many people will play and select
 **Create table**. A solo match starts immediately. For multiplayer, share
 the eight-character code with the other players. They open the same server
@@ -67,6 +72,7 @@ defensive profiles in that order.
 | --- | --- | --- |
 | `--bind IP` | `127.0.0.1` | Numeric address on which to serve HTTP and WebSockets |
 | `--port PORT` | `8080` | Shared port, 1 through 65535 |
+| `--no-browser` | Off | Skip opening the default browser on Windows |
 | `--humans N` | `1` | Wait for 1 through 4 network players |
 | `--bot-ms MS` | `500` | Delay between visible bot plays, 0 through 60000 ms |
 | `--manual-tenpai` | Off | Ask eligible players to declare at an exhaustive draw |

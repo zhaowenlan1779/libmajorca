@@ -3,7 +3,26 @@
 #include <spdlog/spdlog.h>
 #include "FrontendWeb/Lobby.h"
 
+#ifdef _WIN32
+#include <windows.h>
+#include <shellapi.h>
+#endif
+
 namespace {
+void OpenBrowser(const std::string& Url) {
+#ifdef _WIN32
+    // The listener supplies an ASCII URL with a numeric IP address.
+    const std::wstring Target(Url.begin(), Url.end());
+    const auto Init = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+    const auto Result =
+        ShellExecuteW(nullptr, L"open", Target.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    if (SUCCEEDED(Init))
+        CoUninitialize();
+    if (reinterpret_cast<INT_PTR>(Result) <= 32)
+        std::cerr << "Could not open the default browser. Open " << Url << " manually.\n";
+#endif
+}
+
 int Number(std::string_view Text, int Min, int Max) {
     int Value;
     const auto End = Text.data() + Text.size();
@@ -20,6 +39,7 @@ int main(int argc, char** argv) try {
     int Port = 8080;
     int Humans = 1;
     int Delay = 500;
+    bool LaunchBrowser = true;
     auto Options = StandardRiichiOptions();
     auto Assets = std::filesystem::absolute(argv[0]).parent_path() / "web";
     for (int I = 1; I < argc; ++I) {
@@ -34,6 +54,8 @@ int main(int argc, char** argv) try {
             Delay = Number(argv[++I], 0, 60000);
         else if (Arg == "--assets" && I + 1 < argc)
             Assets = argv[++I];
+        else if (Arg == "--no-browser")
+            LaunchBrowser = false;
         else if (Arg == "--manual-tenpai")
             Options.CommonOptions.bAutoDetermineTenPai = false;
         else if (Arg == "--reveal-no-ten")
@@ -42,7 +64,8 @@ int main(int argc, char** argv) try {
             Options.CommonOptions.bIsOyaRepeatOptional = true;
         else {
             std::cout << "majorca-server [--bind IP] [--port PORT] [--humans 1..4] [--bot-ms MS] "
-                         "[--assets DIR] [--manual-tenpai] [--reveal-no-ten] [--optional-oya]\n";
+                         "[--assets DIR] [--no-browser] [--manual-tenpai] [--reveal-no-ten] "
+                         "[--optional-oya]\n";
             return Arg == "--help" ? 0 : 1;
         }
     }
@@ -55,9 +78,11 @@ int main(int argc, char** argv) try {
                 Options, std::chrono::milliseconds(Delay));
     Listener Server(Bind, static_cast<unsigned short>(Port), Assets, Match);
     Socket = &Server;
-    const auto Host = Bind.find(':') == std::string::npos ? Bind : "[" + Bind + "]";
-    std::cout << "Majorca listening on http://" << Host << ":" << Port << "/ (" << Humans
+    const auto Url = Server.LocalUrl();
+    std::cout << "Majorca listening on " << Url << " (" << Humans
               << " human, " << 4 - Humans << " AI). Press Ctrl+C to stop." << std::endl;
+    if (LaunchBrowser)
+        OpenBrowser(Url);
     Server.Run();
 } catch (const std::exception& E) {
     std::cerr << "majorca-server: " << E.what() << '\n';

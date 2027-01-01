@@ -289,6 +289,18 @@ unsigned short Listener::Port() const {
     return Server->Acceptor.local_endpoint().port();
 }
 
+std::string Listener::LocalUrl() const {
+    const auto Endpoint = Server->Acceptor.local_endpoint();
+    const auto Address = Endpoint.address();
+    // Connect to wildcard listeners through the corresponding loopback address.
+    std::string Host = Address.to_string();
+    if (Address.is_unspecified())
+        Host = Address.is_v6() ? "::1" : "127.0.0.1";
+    if (Address.is_v6())
+        Host = "[" + Host + "]";
+    return "http://" + Host + ":" + std::to_string(Endpoint.port()) + "/";
+}
+
 void Listener::Stop() {
     Server->Context.stop();
 }

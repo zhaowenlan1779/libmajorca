@@ -9,6 +9,9 @@ endif()
 
 add_executable(majorca-server main.cpp)
 target_link_libraries(majorca-server PRIVATE majorca_web spdlog::spdlog)
+if(WIN32)
+    target_link_libraries(majorca-server PRIVATE shell32 ole32)
+endif()
 set_target_properties(majorca-server PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<0:>")
 add_custom_target(majorca-web-assets
     COMMAND ${CMAKE_COMMAND} -E copy_directory "${CMAKE_CURRENT_SOURCE_DIR}/assets" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/web")
