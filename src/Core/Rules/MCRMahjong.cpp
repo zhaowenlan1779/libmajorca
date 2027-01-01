@@ -117,6 +117,74 @@ Penalty MCRMahjongPlayer::ValidateDiscards(int32, const std::vector<FTile>& Tile
     return CheckDiscard(Tiles, Orientations);
 }
 
+void MCRMahjong::ProcessPendingWins() {
+    const auto& Matcher = static_cast<const MCRWinMatcher&>(GetWinMatcher());
+    if (!Matcher.RequiresDeclaration())
+        return CommonMahjong::ProcessPendingWins();
+
+    // MCR pays only the first valid winner. Keep later claims until the
+    // current claimant either qualifies or incurs a penalty.
+    if (PendingWins.front().WinSourceIndex < 0) {
+        std::sort(PendingWins.begin(), PendingWins.end(), [this](const auto& A, const auto& B) {
+            return WinPrecedes(A.Player, B.Player);
+        });
+        for (auto& Call : PendingWins)
+            Call.WinSourceIndex = static_cast<int32>(Transcript.size()) - 1;
+    }
+    PublishEvent(PendingWins.front());
+}
+
+bool MCRMahjong::ProcessInput(int32 Player, FTranscriptEvent Event) {
+    if (PendingWins.empty())
+        return CommonMahjong::ProcessInput(Player, std::move(Event));
+
+    const auto Call = PendingWins.front();
+    if (Event.Type != TranscriptEventType::DeclarePatterns || Event.Player != Player ||
+        Player != Call.Player || !Event.Tiles.empty() || Event.bIsLastPickedTile)
+        return false;
+    const auto& Matcher = static_cast<const MCRWinMatcher&>(GetWinMatcher());
+    const auto Win = Matcher.ScoreDeclaration(Event.Data);
+    if (!Win)
+        return false;
+    if (!Matcher.MeetsMinimum(*Win)) {
+        if (!Matcher.AllowsChonbo())
+            return false;
+        PendingWins.erase(PendingWins.begin());
+        PlayerChonbo(Player, ChonboReason::InvalidWin);
+        if (CheckGameEnd())
+            return true;
+        if (!PendingWins.empty())
+            ProcessPendingWins();
+        else {
+            PublishPreemptedCalls();
+            ContinueTurn();
+        }
+        return true;
+    }
+
+    if (Options.ShouldDiscloseAfterResolution())
+        for (std::size_t i = 1; i < PendingWins.size(); ++i)
+            PreemptedCalls.push_back(PendingWins[i]);
+    PendingWins.clear();
+    PublishPreemptedCalls();
+    PublishEvent({.Type = TranscriptEventType::Win, .Player = Player,
+                  .Data = std::move(Event.Data),
+                  .ScoreChanges = Matcher.CalculateScoreChanges(Call, *Win),
+                  .WinSourceIndex = Call.WinSourceIndex});
+    CheckGameEnd();
+    return true;
+}
+
+void MCRMahjongPlayer::ProcessEvent(FTranscriptEvent Event) {
+    const bool Declare = Event.Type == TranscriptEventType::Call &&
+                         Event.Player == System.SelfPlayerIdx &&
+                         IsWinDeclaration(static_cast<CallType>(Event.Data.front())) &&
+                         static_cast<const MCRWinMatcher&>(GetWinMatcher()).RequiresDeclaration();
+    CommonMahjongPlayer::ProcessEvent(std::move(Event));
+    if (Declare)
+        System.Frontend->ProcessCommand(MahjongFrontend::Command::ReadyForPatterns);
+}
+
 void MCRMahjong::OnWallGame() {
     PublishEvent({.Type = TranscriptEventType::WallGame});
     Parent.OnGameEnd({.Type = TranscriptEventType::GameEnd,

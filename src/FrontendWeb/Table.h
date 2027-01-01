@@ -38,7 +38,7 @@ private:
     void Flush();
     void Error(Peer Id, std::string_view Reason, std::string_view Code = "invalid");
     void Act(int32 Player, std::int64_t Turn, std::int64_t Index,
-             const boost::json::value* Selection);
+             const boost::json::value* Selection, const boost::json::value* Patterns);
 
     Sender Send;
     const int32 Humans;

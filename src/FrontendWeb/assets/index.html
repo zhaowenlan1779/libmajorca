@@ -126,6 +126,26 @@
             <div id="resultChoices"></div>
         </div>
     </section>
+    <dialog id="patternDialog" class="panel" aria-labelledby="patternTitle">
+        <div class="patternHeading">
+            <h1 id="patternTitle">Declare patterns</h1>
+            <button id="reviewPatterns">View table</button>
+        </div>
+        <div id="patternHand" class="winner"></div>
+        <div class="patternTools">
+            <input id="findPattern" type="search" placeholder="Find a pattern" aria-label="Find a pattern">
+            <span>Tap to toggle · + allows more copies · × removes one</span>
+        </div>
+        <div id="patternGroups"></div>
+        <div id="selectedPatterns" aria-label="Selected patterns"></div>
+        <div id="patternError" role="alert"></div>
+        <div class="patternActions">
+            <button id="clearPatterns">Clear</button>
+            <button id="acceptChonbo">Accept Chonbo</button>
+            <span id="patternTotal" aria-live="polite"></span>
+            <button id="submitPatterns" class="primary">Submit declaration</button>
+        </div>
+    </dialog>
     <dialog id="popup" class="panel">
         <form method="dialog"><button aria-label="Close" autofocus>×</button></form>
         <section id="tilesPanel" hidden>
@@ -144,6 +164,7 @@
             <div id="mcrHelp" hidden>
                 <h3>MCR</h3>
                 <p>Count your points before declaring Ron or Tsumo. Flower points do not count toward the minimum. Auto win accepts every offer, even if the declaration incurs a penalty.</p>
+                <p>At tables with manual scoring, a confirmed win opens the pattern list. Choose each pattern as many times as it applies. Flower Tiles covers all exposed flowers. Tap a selected pattern to remove one copy. Omitted points are forfeited. If you cannot reach the minimum before flowers, select Accept Chonbo on tables with a penalty.</p>
                 <p>Select Flower to expose one flower and draw a replacement. Pass to keep your remaining flowers at the start of the deal. <b>Auto flower</b> replaces every flower when possible, including any drawn as replacements.</p>
                 <p>Automatic play settings reset each deal.</p>
             </div>

@@ -189,6 +189,8 @@ protected:
     virtual void StartCall(bool bStartDiscardIfCancelled = false);
     virtual void StartWinDialog();
     void StartDeclaration(TranscriptEventType Type, bool AllowYes = true);
+    void StartPatternMenu(int32 Cursor = 0, bool Retry = false, bool Confirm = false);
+    std::vector<int32> Claimed;
     virtual void CancelInteractive();
     virtual std::vector<chtype> GetCallEventName(const FTranscriptEvent& Event) const;
 
@@ -231,6 +233,7 @@ public:
                             std::function<void(int32)> OnItemSelected,
                             std::function<void()> OnCancel);
     virtual ~ScrollableMenu() override;
+    void Select(int32 Index);
 
     void Update();
     virtual void ProcessEvents() override;

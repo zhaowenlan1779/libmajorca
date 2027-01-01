@@ -38,6 +38,24 @@ has independent minimum and base-payment settings, Chonbo penalties and
 disputed scoring options. See [MCR rules and implementation](MCR_PLAN.md)
 for the 81 fans, mixed kongs and examples of set reuse.
 
+Enable **Declare patterns after Ron or Tsumo** or add `--declare-patterns`
+to the local MCR command to score only the patterns each player names.
+After a win is confirmed, select patterns in the menu, starting at 1 point.
+Tap a pattern again to deselect it. For patterns marked **+**, tap again
+to add a copy. Either **×** removes one copy. **Flower Tiles** claims all
+flowers at once.
+Flowers do not count toward the minimum. An invalid list can be corrected,
+but the win cannot be withdrawn. On tables with penalties, even a hand below
+the minimum goes to the declaration menu. **Accept Chonbo** confirms the
+penalty, reveals the hand and disqualifies the player for the rest of the deal.
+With a zero-point minimum, an empty declaration wins the base payment and
+the Chonbo button is hidden.
+
+Clients send a single `DeclarePatterns` action. An empty list claims zero
+points. On penalty tables the server treats any valid list below the minimum
+as acceptance of Chonbo, so the frontends require explicit confirmation
+before sending one.
+
 ## Zung Jung
 
 Choose **Zung Jung · Standard v3.3** for four cycles of four deals. Each

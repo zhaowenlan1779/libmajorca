@@ -135,11 +135,16 @@ bool CommonMahjong::ProcessInput(int32 Player, FTranscriptEvent Event) {
     }
     if (!PendingWins.empty()) {
         ProcessPendingWins();
-        if (Parent.bWaitingForGameEndOk) {
+        if (!PendingWins.empty() || Parent.bWaitingForGameEndOk) {
             return true;
         }
     }
 
+    ContinueTurn();
+    return true;
+}
+
+void CommonMahjong::ContinueTurn() {
     // Delayed call only applied after player's discard (in case of Riichi)
     if (NextDiscardPlayer == -1 && PendingCalls.empty() && PendingDelayedCall) {
         SPDLOG_INFO("Executing delayed call, type = {}",
@@ -160,13 +165,12 @@ bool CommonMahjong::ProcessInput(int32 Player, FTranscriptEvent Event) {
         }
         Parent.OnGameEnd({.Type = TranscriptEventType::GameEnd,
                           .Data = {static_cast<int32>(Reason)}});
-        return true;
+        return;
     }
     if (PendingCalls.empty() && NextPickPlayer != -1) {
         PlayerPick();
     }
     SkipEmptyFlowerTurns();
-    return Result;
 }
 
 bool CommonMahjong::HandleDiscard(int32 Player, FTranscriptEvent Event) {

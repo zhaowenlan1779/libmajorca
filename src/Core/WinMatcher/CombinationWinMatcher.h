@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include <functional>
 #include "Core/SearchCombination.h"
 #include "Core/WinMatcher/WinMatcher.h"
 
@@ -37,9 +38,10 @@ protected:
             return {std::move(*Result)};
         return {};
     }
+    using Scorer = std::function<std::optional<WinningCombination>(const CombinationSearchResult&)>;
     std::optional<WinningCombination> FindBestCombination(
         int32 Player, const FHand& SortedHand, const std::optional<FTile>& LastTile,
-        bool ExitEarly) const;
+        bool ExitEarly, const Scorer& Score = {}) const;
     virtual std::optional<WinningCombination> ScoreCombinations(
         int32 Player, const CombinationSearchResult& Combinations) const {
         return {};

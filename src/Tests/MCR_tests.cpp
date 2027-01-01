@@ -322,6 +322,222 @@ FTranscriptEvent ReplaceFlower(int Player, FTile Tile) {
         .Data = {static_cast<int32>(CallType::Flower), static_cast<int32>(Tile.Suit), Tile.Rank}};
 }
 
+TEST_CASE("MCR declarations must fit one legal interpretation", "[MCR][Declare]") {
+    Board B({.bDeclarePatterns = true});
+    const auto& Matcher = static_cast<const MCRWinMatcher&>(B.Matcher);
+    auto Prepare = [&](std::string_view Spec, std::string_view Tile, std::vector<FExposure> Sets = {}) {
+        auto& Hand = B.View.GameInfo.PlayerStates[0].Hand;
+        Hand = {ParseTilesSpec(Spec), std::move(Sets)};
+        B.View.Transcript = {{.Type = Event::Pick, .Player = 0, .Tiles = ParseTilesSpec(Tile)},
+                             {.Type = Event::Call, .Player = 0,
+                              .Data = {static_cast<int32>(CallType::Tsumo)}, .WinSourceIndex = 0}};
+    };
+    auto Claim = [&](std::initializer_list<P> Fans) {
+        std::vector<int32> Ids;
+        for (auto Fan : Fans)
+            Ids.push_back(ToPatternID(Fan));
+        return Matcher.ScoreDeclaration(Ids);
+    };
+    SECTION("Menus start with the common one-point patterns") {
+        const auto Menu = Matcher.PatternMenu();
+        REQUIRE_FALSE(Menu.empty());
+        CHECK(Menu.front().BaseScore == 1);
+        CHECK(Menu.back().BaseScore == 88);
+        CHECK(std::ranges::is_sorted(Menu, {}, &FPattern::BaseScore));
+    }
+    SECTION("Only repeatable patterns allow extra copies") {
+        CHECK(Matcher.MaxDeclarations(ToPatternID(P::LowerFour)) == 1);
+        CHECK(Matcher.MaxDeclarations(ToPatternID(P::FlowerTiles)) == 1);
+        CHECK(Matcher.MaxDeclarations(ToPatternID(P::ShortStraight)) == 2);
+        CHECK(Matcher.MaxDeclarations(ToPatternID(P::DragonPung)) == 3);
+        CHECK(Matcher.MaxDeclarations(ToPatternID(P::TileHog)) == 3);
+        CHECK(Matcher.MaxDeclarations(ToPatternID(P::PungOfTerminalsOrHonors)) == 4);
+        CHECK(Matcher.MaxDeclarations(ToPatternID(P::TwoConcealedKongs)) == 2);
+        Board Older(MCRMahjongOptions::China1998());
+        CHECK(static_cast<const MCRWinMatcher&>(Older.Matcher).MaxDeclarations(
+                  ToPatternID(P::TwoConcealedKongs)) == 1);
+    }
+    SECTION("Underclaiming and exclusion") {
+        Prepare("123123m123p123s11s", "1s", {Group(X::Flowers, "123f")});
+        REQUIRE(Claim({P::LowerFour}));
+        CHECK(Claim({P::LowerFour})->BaseScore == 12);
+        CHECK(Claim({P::LowerTiles})->BaseScore == 24);
+        CHECK_FALSE(Claim({P::LowerFour, P::LowerTiles}));
+        CHECK_FALSE(Claim({P::LowerFour, P::NoHonors}));
+        CHECK_FALSE(Claim({P::ChickenHand}));
+        CHECK_FALSE(Claim({P::UpperFour}));
+        CHECK_FALSE(Claim({P::LowerFour, P::LowerFour}));
+        REQUIRE(Claim({}));
+        CHECK(Claim({})->BaseScore == 0);
+        CHECK_FALSE(Claim({P::FlowerTiles, P::FlowerTiles}));
+        CHECK_FALSE(Matcher.ScoreDeclaration(std::array<int32, 1>{-1}));
+        auto Flowers = Claim({P::LowerFour, P::FlowerTiles});
+        REQUIRE(Flowers);
+        CHECK(Flowers->BaseScore == 15);
+        auto Low = Claim({P::FullyConcealedHand, P::FlowerTiles, P::OneVoidedSuit});
+        CHECK_FALSE(Low);
+        Low = Claim({P::FullyConcealedHand, P::FlowerTiles, P::NoHonors});
+        REQUIRE(Low);
+        CHECK(Low->BaseScore == 8);
+        CHECK_FALSE(Matcher.MeetsMinimum(*Low));
+    }
+    SECTION("The same relationship requires independent groups") {
+        Prepare("123123456456m55p", "5p");
+        auto Twice = Claim({P::PureDoubleChow, P::PureDoubleChow});
+        REQUIRE(Twice);
+        CHECK(Twice->BaseScore == 2);
+        CHECK_FALSE(Claim({P::PureDoubleChow, P::PureDoubleChow, P::PureDoubleChow}));
+        CHECK(Claim({P::ShortStraight, P::PureDoubleChow, P::PureDoubleChow}));
+        CHECK_FALSE(Claim({P::ShortStraight, P::ShortStraight, P::PureDoubleChow,
+                           P::PureDoubleChow}));
+    }
+    SECTION("Separate forms cannot be combined") {
+        Prepare("11122233344455m", "5m");
+        CHECK(Claim({P::AllPungs}));
+        CHECK(Claim({P::PureTripleChow}));
+        CHECK_FALSE(Claim({P::AllPungs, P::PureTripleChow}));
+        CHECK(Claim({P::TwoConcealedPungs}));
+        CHECK_FALSE(Claim({P::ThreeConcealedPungs, P::FourConcealedPungs}));
+    }
+    SECTION("Tile Hog may be claimed one copy at a time") {
+        Prepare("111122223333m55p", "5p");
+        const auto One = Claim({P::TileHog});
+        const auto Three = Claim({P::TileHog, P::TileHog, P::TileHog});
+        REQUIRE(One);
+        REQUIRE(Three);
+        CHECK(One->BaseScore == 2);
+        CHECK(Three->BaseScore == 6);
+        CHECK_FALSE(Claim({P::TileHog, P::TileHog, P::TileHog, P::TileHog}));
+        CHECK_FALSE(Claim({P::TileHog, P::QuadrupleChow}));
+    }
+    SECTION("Bots can submit their automatic score") {
+        Prepare("111122223333m55p", "5p", {Group(X::Flowers, "135f")});
+        const auto Win = Matcher.ScoreDeclaration(Matcher.BestDeclaration());
+        REQUIRE(Win);
+        CHECK(Points(*Win, P::FlowerTiles) == 3);
+        CHECK(Points(*Win, P::QuadrupleChow) == 48);
+    }
+}
+
+TEST_CASE("MCR confirms the win before accepting names and settles only the declaration",
+          "[MCR][Declare]") {
+    const bool Draw = GENERATE(false, true);
+    MCRMahjongOptions O{.Seed = 13, .MinimumPoints = GENERATE(0, 8), .bDeclarePatterns = true};
+    const bool Prevent = GENERATE(false, true);
+    if (Prevent)
+        O.ChonboChanges.clear();
+    MahjongServerSystem System{std::make_unique<RecordingServer>(), nullptr};
+    Match M(O, System);
+    M.StartMatch();
+    M.PassFlowers();
+    auto& G = *M.Game;
+    auto& Info = G.GameInfo;
+    Info.CommonData.PlayerSeats = {0, 1, 2, 3};
+    for (auto& S : Info.PlayerStates)
+        S.Hand = {ParseTilesSpec("479m14789s1479p2z")};
+    G.NextDiscardPlayer = 0;
+    G.NextPickPlayer = -1;
+    G.Transcript = {{.Type = Event::Pick, .Player = 0, .Tiles = ParseTilesSpec("1s")}};
+    const int Player = Draw ? 0 : 1;
+    Info.PlayerStates[Player].Hand.PureHand = ParseTilesSpec("123123m123p123s1s");
+    Info.PlayerStates[0].Hand.PureHand.push_back(ParseTilesSpec("1s").front());
+    if (!Draw)
+        REQUIRE(M.ProcessInput(0, {.Type = Event::Discard, .Player = 0,
+                                   .Tiles = ParseTilesSpec("1s"), .Data = {0},
+                                   .bIsLastPickedTile = true}));
+    REQUIRE(M.ProcessInput(Player, {.Type = Event::Call, .Player = Player,
+                                    .Data = {static_cast<int32>(Draw ? CallType::Tsumo : CallType::Ron)}}));
+    REQUIRE(G.Transcript.back().Type == Event::Call);
+    const auto Count = G.Transcript.size();
+    const auto Submit = [&](int Who, P Fan) {
+        return M.ProcessInput(Who, {.Type = Event::DeclarePatterns, .Player = Who,
+                                     .Data = {ToPatternID(Fan)}});
+    };
+    CHECK_FALSE(M.ProcessInput(Player, {.Type = Event::Pass, .Player = Player}));
+    CHECK_FALSE(Submit(2, P::LowerFour));
+    CHECK_FALSE(Submit(Player, P::UpperFour));
+    CHECK_FALSE(Submit(Player, P::DragonPung));
+    CHECK(G.Transcript.size() == Count);
+    CHECK(Info.PlayerPersistentStates[Player].Score == 0);
+    CHECK_FALSE(Info.PlayerStates[Player].bDisqualified);
+    SECTION("Valid underclaim") {
+        REQUIRE(Submit(Player, P::LowerFour));
+        REQUIRE(G.Transcript.back().Type == Event::GameEnd);
+        REQUIRE(G.WinSnapshot.size() == 1);
+        const auto& Snapshot = G.WinSnapshot.front();
+        CHECK(G.Transcript[Snapshot.second].Data == std::vector<int32>{ToPatternID(P::LowerFour)});
+        const auto Win = G.GetWinMatcher().ScoreWin(Player, &Snapshot);
+        REQUIRE(Win);
+        CHECK(Win->BaseScore == 12);
+        CHECK(Info.PlayerPersistentStates[Player].Score == (Draw ? 60 : 36));
+        CHECK_FALSE(Submit(Player, P::LowerTiles));
+    }
+    SECTION("Empty and one-point declarations follow the same minimum") {
+        const int Points = GENERATE(0, 1);
+        CHECK_FALSE(M.ProcessInput(2, {.Type = Event::DeclarePatterns, .Player = 2}));
+        const bool Accepted = Points ? Submit(Player, P::NoHonors)
+                                     : M.ProcessInput(Player, {.Type = Event::DeclarePatterns,
+                                                               .Player = Player});
+        if (O.MinimumPoints == 0) {
+            REQUIRE(Accepted);
+            REQUIRE(G.Transcript.back().Type == Event::GameEnd);
+            REQUIRE(G.WinSnapshot.size() == 1);
+            const auto Win = G.GetWinMatcher().ScoreWin(Player, &G.WinSnapshot.front());
+            REQUIRE(Win);
+            CHECK(Win->BaseScore == Points);
+            CHECK(Win->Patterns.size() == static_cast<std::size_t>(Points));
+            CHECK_FALSE(Info.PlayerStates[Player].bDisqualified);
+            CHECK(Info.PlayerPersistentStates[Player].Score ==
+                  3 * O.BasePayment + Points * (Draw ? 3 : 1));
+        } else if (Prevent) {
+            CHECK_FALSE(Accepted);
+            CHECK(G.Transcript.size() == Count);
+            REQUIRE(Submit(Player, P::LowerTiles));
+        } else {
+            REQUIRE(Accepted);
+            CHECK(Info.PlayerStates[Player].bDisqualified);
+            CHECK(Info.PlayerPersistentStates[Player].Score == -30);
+            CHECK(G.NextDiscardPlayer == Player);
+        }
+    }
+}
+
+TEST_CASE("A second MCR Ron can declare after the first accepts Chonbo", "[MCR][Declare]") {
+    MahjongServerSystem System{std::make_unique<RecordingServer>(), nullptr};
+    Match M({.Seed = 13, .bDeclarePatterns = true}, System);
+    M.StartMatch();
+    M.PassFlowers();
+    auto& G = *M.Game;
+    auto& Info = G.GameInfo;
+    Info.CommonData.PlayerSeats = {0, 1, 2, 3};
+    Info.PlayerStates[0].Hand = {ParseTilesSpec("479m14789s1479p2z1s")};
+    Info.PlayerStates[1].Hand = {ParseTilesSpec("123m456p23423s44z")};
+    Info.PlayerStates[2].Hand = {ParseTilesSpec("123123m123p123s1s")};
+    Info.PlayerStates[3].Hand = {ParseTilesSpec("479m14789s1479p2z")};
+    G.NextDiscardPlayer = 0;
+    G.NextPickPlayer = -1;
+    G.Transcript = {{.Type = Event::Pick, .Player = 0, .Tiles = ParseTilesSpec("1s")}};
+    REQUIRE(M.ProcessInput(0, {.Type = Event::Discard, .Player = 0,
+                               .Tiles = ParseTilesSpec("1s"), .Data = {0},
+                               .bIsLastPickedTile = true}));
+    for (int Player : {2, 1})
+        REQUIRE(M.ProcessInput(Player, {.Type = Event::Call, .Player = Player,
+                                        .Data = {static_cast<int32>(CallType::Ron)}}));
+    REQUIRE(G.Transcript.back().Type == Event::Call);
+    REQUIRE(G.Transcript.back().Player == 1);
+    const auto Source = G.Transcript.back().WinSourceIndex;
+    REQUIRE(M.ProcessInput(1, {.Type = Event::DeclarePatterns, .Player = 1}));
+    CHECK(Info.PlayerStates[1].bDisqualified);
+    REQUIRE(G.Transcript.back().Type == Event::Call);
+    CHECK(G.Transcript.back().Player == 2);
+    CHECK(G.Transcript.back().WinSourceIndex == Source);
+    REQUIRE(M.ProcessInput(2, {.Type = Event::DeclarePatterns, .Player = 2,
+                               .Data = {ToPatternID(P::LowerFour)}}));
+    REQUIRE(G.Transcript.back().Type == Event::GameEnd);
+    CHECK(Info.PlayerPersistentStates[2].Score == 10 + 36);
+    CHECK(Info.PlayerPersistentStates[0].Score == 10 - 20);
+}
+
 TEST_CASE("MCR opening flowers are optional and resolved in dealer order", "[MCR]") {
     const bool Replace = GENERATE(false, true);
     int Offers = 0;
@@ -537,6 +753,7 @@ TEST_CASE("MCR under-minimum declarations reveal, disqualify and continue", "[MC
     MahjongServerSystem System{std::make_unique<RecordingServer>(), nullptr};
     auto O = MCRMahjongOptions::MIL2025();
     O.Seed = 13;
+    O.bDeclarePatterns = GENERATE(false, true);
     if (Shared)
         O.ChonboChanges = {-30, 10, 10, 10};
     Match M(O, System);
@@ -566,6 +783,20 @@ TEST_CASE("MCR under-minimum declarations reveal, disqualify and continue", "[MC
         M.ProcessInput(P, {.Type = Event::Call,
                            .Player = P,
                            .Data = {static_cast<int32>(Draw ? CallType::Tsumo : CallType::Ron)}}));
+    if (O.bDeclarePatterns) {
+        REQUIRE(G.Transcript.back().Type == Event::Call);
+        const auto Count = G.Transcript.size();
+        CHECK_FALSE(States[P].bDisqualified);
+        CHECK(Info.PlayerPersistentStates[P].Score == 0);
+        CHECK_FALSE(M.ProcessInput(P, {.Type = Event::DeclarePatterns, .Player = P,
+                                       .Data = {ToPatternID(MCRPatterns::BigFourWinds)}}));
+        CHECK(G.Transcript.size() == Count);
+        CHECK_FALSE(States[P].bDisqualified);
+        CHECK_FALSE(G.HasHandRevealSinceLastPick(P));
+        REQUIRE(M.ProcessInput(P, {.Type = Event::DeclarePatterns, .Player = P,
+                                   .Data = {ToPatternID(Draw ? MCRPatterns::FullyConcealedHand
+                                                            : MCRPatterns::ConcealedHand)}}));
+    }
     CHECK(States[P].bDisqualified);
     auto& Events = static_cast<RecordingServer&>(*System.Server).SeatZeroEvents;
     auto It =

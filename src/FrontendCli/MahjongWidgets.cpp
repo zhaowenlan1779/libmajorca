@@ -7,7 +7,7 @@
 #include <spdlog/spdlog.h>
 #include "Core/Calls/Exposure.h"
 #include "Core/CommonMahjongPlayer.h"
-#include "Core/WinMatcher/Patterns/MCRPatterns.h"
+#include "Core/WinMatcher/MCRWinMatcher.h"
 #include "Core/WinMatcher/Patterns/RiichiPatterns.h"
 #include "Core/WinMatcher/WinMatcher.h"
 #include "Frontend/CallName.h"
@@ -1651,6 +1651,72 @@ void GameScreen::StartDeclaration(TranscriptEventType Type, bool AllowYes) {
     App.AddDialog(Menu);
 }
 
+void GameScreen::StartPatternMenu(int32 Cursor, bool Retry, bool Confirm) {
+    CancelInteractive();
+    const auto& Matcher = static_cast<const MCRWinMatcher&>(WinMatch);
+    const auto Fans = Matcher.PatternMenu();
+    std::vector<std::vector<chtype>> Rows;
+    auto Add = [&](std::string Text) { Rows.emplace_back(Text.begin(), Text.end()); };
+    WinningCombination Total;
+    for (auto Fan : Fans)
+        if (Fan.PatternId != ToPatternID(MCRPatterns::FlowerTiles))
+            Total.BaseScore += Fan.BaseScore * std::ranges::count(Claimed, Fan.PatternId);
+    const bool Enough = Matcher.MeetsMinimum(Total);
+    Add(fmt::format("{} ({} before flowers)", Retry ? "Rejected, retry" : Enough ? "Submit" : "Below minimum",
+                    Total.BaseScore));
+    Add("Undo last selection");
+    if (Matcher.AllowsChonbo())
+        Add(Confirm ? "Confirm Chonbo" : "Accept Chonbo...");
+    const int32 First = static_cast<int32>(Rows.size());
+    for (const auto& Fan : Fans) {
+        const auto Count = std::ranges::count(Claimed, Fan.PatternId);
+        Add(fmt::format("{:2}  {}{}", Fan.BaseScore, MCRPatternName(Fan.PatternId),
+                        Count ? fmt::format(" x{}", Count) : ""));
+    }
+    const auto& Hand = Hands[0]->GetDimensions();
+    auto Rect = GetMenuRect(Hand.y, Hand.x + Hand.width, Rows);
+    Rect.height = std::min(14, Hand.y);
+    Rect.y = Hand.y - Rect.height;
+    Menu = std::make_shared<ScrollableMenu>(
+        Rect, std::move(Rows),
+        [this, Fans, First, Enough, Confirm, &Matcher](int32 Item) {
+            const auto P = System.SelfPlayerIdx;
+            if (Item == 0) {
+                if (!Enough)
+                    return;
+                const auto Before = GameView.Transcript.size();
+                System.Client->SendInput({.Type = TranscriptEventType::DeclarePatterns,
+                                          .Player = P, .Data = Claimed});
+                if (Before == GameView.Transcript.size())
+                    StartPatternMenu(0, true);
+                return;
+            }
+            if (Item == 1) {
+                if (!Claimed.empty())
+                    Claimed.pop_back();
+            } else if (Item < First) {
+                if (Confirm)
+                    System.Client->SendInput({.Type = TranscriptEventType::DeclarePatterns, .Player = P});
+                else
+                    StartPatternMenu(Item, false, true);
+                return;
+            } else {
+                const int32 Id = Fans[Item - First].PatternId;
+                const int Limit = Matcher.MaxDeclarations(Id);
+                if (std::ranges::count(Claimed, Id) < Limit)
+                    Claimed.push_back(Id);
+                else if (Limit == 1)
+                    std::erase(Claimed, Id);
+            }
+            StartPatternMenu(Item);
+        },
+        [this] { StartPatternMenu(); });
+    Menu->Select(Cursor);
+    Menu->Update();
+    App.AddChild(Menu);
+    App.AddDialog(Menu);
+}
+
 void GameScreen::StartWinDialog() {
     const auto& LastEvent = GameView.Transcript.back();
     assert(LastEvent.Type == TranscriptEventType::GameEnd);
@@ -1750,6 +1816,10 @@ void GameScreen::ProcessCommand(Command Cmd) {
         StartCall(true);
         break;
     }
+    case Command::ReadyForPatterns:
+        Claimed.clear();
+        StartPatternMenu();
+        break;
     case Command::ReadyForWallGameDeclaration: {
         StartDeclaration(TranscriptEventType::WallGameDeclaration,
                          WinMatch.IsTenPaiAtWallGame(System.SelfPlayerIdx));
@@ -1777,6 +1847,12 @@ ScrollableMenu::ScrollableMenu(const CursesRect& InRect, std::vector<std::vector
       OnCancel(std::move(InOnCancel)) {}
 
 ScrollableMenu::~ScrollableMenu() = default;
+
+void ScrollableMenu::Select(int32 Index) {
+    CurrentActive = Index;
+    CurrentVisibleStart = std::clamp(Index - Dimensions.height / 2, 0,
+                                    std::max(0, static_cast<int32>(Items.size()) - Dimensions.height));
+}
 
 void ScrollableMenu::Update() {
     werase(Window);

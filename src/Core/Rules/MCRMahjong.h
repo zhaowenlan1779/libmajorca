@@ -12,6 +12,7 @@ struct MCRMahjongOptions {
     int32 BasePayment = 8;
     // Offender, then the next three seats in play order. Empty prevents under-minimum declarations.
     std::vector<int32> ChonboChanges{-30, 10, 10, 10};
+    bool bDeclarePatterns = false;
     bool bDeferWinScoreDisclosure = false;
     bool bRevealAllHandsAtGameEnd = false;
     bool bDisclosePreemptableCallsImmediately = true;
@@ -32,11 +33,14 @@ public:
 
 private:
     void OnWallGame() override;
+    void ProcessPendingWins() override;
+    bool ProcessInput(int32, FTranscriptEvent) override;
 };
 
 class MCRMahjongPlayer final : public CommonMahjongPlayer {
 public:
     MCRMahjongPlayer(const MCRMahjongOptions&, MahjongClientSystem&);
+    void ProcessEvent(FTranscriptEvent) override;
     Penalty ValidateDiscards(int32, const std::vector<FTile>&, const std::vector<TileOrientation>&,
                              bool) const override;
 };

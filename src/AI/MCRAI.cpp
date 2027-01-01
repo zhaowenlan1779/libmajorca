@@ -350,6 +350,11 @@ std::optional<FTranscriptEvent> Choose(const CommonMahjongPlayer& View, int32 P,
                                        MahjongFrontend::Command Cmd, const MCRMahjongOptions& Rules,
                                        const Weights& W) {
     using Command = MahjongFrontend::Command;
+    if (Cmd == Command::ReadyForPatterns) {
+        const auto& Matcher = static_cast<const MCRWinMatcher&>(View.GetWinMatcher());
+        return FTranscriptEvent{.Type = Event::DeclarePatterns, .Player = P,
+                                .Data = Matcher.BestDeclaration()};
+    }
     if (Cmd == Command::ReadyForGameEnd)
         return FTranscriptEvent{.Type = Event::GameEndOk, .Player = P};
     if (Cmd != Command::ReadyForDiscard && Cmd != Command::ReadyForCall)

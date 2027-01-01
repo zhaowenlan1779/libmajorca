@@ -35,7 +35,8 @@ struct Relation {
 // A group may join a different relationship once a new group is brought in.
 // Try each legal order. A third relationship can bridge two disjoint pairs.
 void BestRelations(std::span<const Relation> Choices, unsigned Used, std::vector<Relation>& Path,
-                   int Score, int& Best, std::vector<Relation>& Out) {
+                   int Score, int& Best, std::vector<Relation>& Out,
+                   const std::map<int32, int>* Requested) {
     if (Score > Best) {
         Best = Score;
         Out = Path;
@@ -43,12 +44,16 @@ void BestRelations(std::span<const Relation> Choices, unsigned Used, std::vector
     for (const auto& R : Choices) {
         if (!(R.Mask & ~Used) || std::popcount(Used & R.Mask) > 1)
             continue;
+        if (Requested && std::ranges::count_if(Path, [&](const auto& Other) {
+                return Other.Fan.PatternId == R.Fan.PatternId;
+            }) >= Requested->at(R.Fan.PatternId))
+            continue;
         if (std::ranges::any_of(Path, [&](auto& Other) {
                 return Other.Fan.PatternId == R.Fan.PatternId && (R.Mask & Other.Mask);
             }))
             continue;
         Path.push_back(R);
-        BestRelations(Choices, Used | R.Mask, Path, Score + R.Fan.BaseScore, Best, Out);
+        BestRelations(Choices, Used | R.Mask, Path, Score + R.Fan.BaseScore, Best, Out, Requested);
         Path.pop_back();
     }
 }
@@ -155,6 +160,16 @@ std::optional<WinningCombination> MCRWinMatcher::ScoreWin(
     const std::pair<FGameInfo, std::size_t>* Snapshot) const {
     if (std::ranges::any_of(Hand.PureHand, [](auto T) { return T.Suit == TileSuit::Flower; }))
         return {};
+    if (Config.bDeclarePatterns && Snapshot && Snapshot->second < View.Transcript.size()) {
+        const auto& Evt = View.Transcript[Snapshot->second];
+        if (Evt.Type == E::Win && Last) {
+            // The accepted names are part of the win, including in replays.
+            const auto* Previous = WinSnapshot;
+            WinSnapshot = Snapshot;
+            SCOPE_EXIT({ WinSnapshot = Previous; });
+            return MatchDeclaration(Player, Hand, *Last, Evt.Data);
+        }
+    }
     // First maximize ordinary points across ALL interpretations. A zero-point
     // decomposition may not replace an actual low score with Chicken Hand.
     auto Win = CombinationWinMatcher::ScoreWin(Player, Hand, Last, false, Snapshot);
@@ -179,14 +194,24 @@ std::optional<WinningCombination> MCRWinMatcher::ScoreWin(
 
 std::optional<WinningCombination> MCRWinMatcher::ScoreCombinations(
     int32 Player, const CombinationSearchResult& R) const {
+    return MatchForm(Player, R, nullptr);
+}
+
+std::optional<WinningCombination> MCRWinMatcher::MatchForm(
+    int32 Player, const CombinationSearchResult& R, const std::map<int32, int>* Requested) const {
     WinningCombination Win;
+    auto Unmatched = Requested ? *Requested : std::map<int32, int>{};
     std::vector<Relation> Choices;
     std::set<int32> Excluded;
-    bool WindGroup = false, NineGates = false, Knitted = false;
+    bool WindGroup = false, NineGates = false;
+    const bool Knitted = std::ranges::any_of(R.Combinations, [](const auto& A) {
+        return A.Type == C::KnittedStraight;
+    });
     int TerminalAllowance = 0;
     for (auto& [Id, Matcher, Children] : Patterns) {
         const auto X = static_cast<P>(Id - ToPatternID(P::BigFourWinds));
-        if (Excluded.contains(Id))
+        // An omitted pattern cannot suppress a lower declaration.
+        if ((Requested && !Requested->contains(Id)) || Excluded.contains(Id))
             continue;
         auto Matches = RunPatternMatcher(Player, *Matcher, R, false);
         if (Matches.empty())
@@ -206,8 +231,6 @@ std::optional<WinningCombination> MCRWinMatcher::ScoreCombinations(
         }
         if (X == P::BigFourWinds || X == P::LittleFourWinds || X == P::BigThreeWinds)
             WindGroup = true;
-        if (X == P::KnittedStraight)
-            Knitted = true;
         if (X == P::NineGates) {
             NineGates = true;
             for (auto& A : R.Combinations)
@@ -232,24 +255,153 @@ std::optional<WinningCombination> MCRWinMatcher::ScoreCombinations(
                 if (NineGates && TerminalAllowance-- <= 0)
                     continue;
             }
-            if (X == P::TileHog)
-                Fan.BaseScore *= CountMCRTileHogs(R.Combinations);
+            if (Requested && !Unmatched.at(Id))
+                break;
+            int Copies = X == P::TileHog ? CountMCRTileHogs(R.Combinations) : 1;
             if (X == P::TwoConcealedKongs && std::ranges::count_if(R.Combinations, [](auto& A) {
                                                  return A.Exposure == ExposureType::ConcealedKong;
                                              }) == 4)
-                Fan.BaseScore *= 2;
+                Copies = 2;
+            if (Requested) {
+                auto& Remaining = Unmatched.at(Id);
+                Copies = std::min(Remaining, Copies);
+                Remaining -= Copies;
+            }
+            Fan.BaseScore *= Copies;
             Win.Patterns.push_back(Fan);
             Win.BaseScore += Fan.BaseScore;
         }
     }
     std::vector<Relation> Path, Best;
     int Extra = 0;
-    BestRelations(Choices, 0, Path, 0, Extra, Best);
+    BestRelations(Choices, 0, Path, 0, Extra, Best, Requested);
     Win.BaseScore += Extra;
-    for (auto& R : Best)
-        Win.Patterns.push_back(R.Fan);
+    for (auto& Relation : Best) {
+        Win.Patterns.push_back(Relation.Fan);
+        if (Requested)
+            --Unmatched.at(Relation.Fan.PatternId);
+    }
+    if (std::ranges::any_of(Unmatched, [](const auto& Entry) { return Entry.second != 0; }))
+        return {};
     std::ranges::sort(Win.Patterns, {}, &FPattern::PatternId);
     return Win;
+}
+
+std::vector<FPattern> MCRWinMatcher::PatternMenu() const {
+    std::vector<FPattern> Menu{{ToPatternID(P::ChickenHand), 8}, {ToPatternID(P::FlowerTiles), 1}};
+    for (const auto& [Id, Matcher, _] : Patterns)
+        if (const auto Points = Matcher->GetBaseScore(0); Points > 0)
+            Menu.push_back({Id, Points});
+    std::ranges::sort(Menu, [](const auto& A, const auto& B) {
+        return A.BaseScore == B.BaseScore ? A.PatternId < B.PatternId : A.BaseScore < B.BaseScore;
+    });
+    return Menu;
+}
+
+// Public limits depend only on the rules, never on what the hand can score.
+int MCRWinMatcher::MaxDeclarations(int32 PatternId) const {
+    switch (PatternId) {
+    case ToPatternID(P::PungOfTerminalsOrHonors):
+        return 4;
+    case ToPatternID(P::TileHog):
+    case ToPatternID(P::DragonPung):
+        return 3;
+    case ToPatternID(P::PureDoubleChow):
+    case ToPatternID(P::MixedDoubleChow):
+    case ToPatternID(P::ShortStraight):
+    case ToPatternID(P::TwoTerminalChows):
+    case ToPatternID(P::DoublePung):
+        return 2;
+    case ToPatternID(P::TwoConcealedKongs):
+        return Config.Patterns.bAddConcealedKongBonuses ? 2 : 1;
+    default:
+        return 1;
+    }
+}
+
+bool MCRWinMatcher::MeetsMinimum(const WinningCombination& Win) const {
+    int Points = Win.BaseScore;
+    for (const auto& Fan : Win.Patterns)
+        if (Fan.PatternId == ToPatternID(P::FlowerTiles))
+            Points -= Fan.BaseScore;
+    return Points >= Config.MinimumPoints;
+}
+
+std::optional<WinningCombination> MCRWinMatcher::MatchDeclaration(
+    int32 Player, const FHand& Hand, FTile Last, std::span<const int32> Names) const {
+    std::map<int32, int> Requested;
+    for (int Id : Names) {
+        if (Id < ToPatternID(P::BigFourWinds) || Id >= ToPatternID(P::Count) ||
+            ++Requested[Id] > MaxDeclarations(Id))
+            return {};
+    }
+    int Flowers = 0;
+    if (auto It = Requested.find(ToPatternID(P::FlowerTiles)); It != Requested.end()) {
+        for (const auto& A : Hand.Exposures)
+            if (A.Type == ExposureType::Flowers)
+                Flowers += static_cast<int>(A.Tiles.size());
+        if (!Flowers)
+            return {};
+        Requested.erase(It);
+    }
+
+    std::optional<WinningCombination> Win;
+    if (Requested.contains(ToPatternID(P::ChickenHand))) {
+        // Omitting points cannot manufacture a Chicken Hand.
+        if (Requested.size() != 1)
+            return {};
+        Win = FindBestCombination(Player, Hand, Last, false);
+        if (!Win || Win->BaseScore)
+            return {};
+        Win->Patterns.push_back({ToPatternID(P::ChickenHand), 8, true});
+        Win->BaseScore = 8;
+    } else {
+        Win = FindBestCombination(Player, Hand, Last, true, [&](const auto& R) {
+            return MatchForm(Player, R, &Requested);
+        });
+    }
+    if (Win && Flowers) {
+        Win->Patterns.push_back({ToPatternID(P::FlowerTiles), Flowers, true});
+        Win->BaseScore += Flowers;
+    }
+    return Win;
+}
+
+std::optional<WinningCombination> MCRWinMatcher::ScoreDeclaration(std::span<const int32> Names) const {
+    const auto& Call = View.Transcript.back();
+    const auto Source = Call.CheckedWinSourceIndex(View.Transcript.size() - 1);
+    const auto& Event = View.Transcript[Source];
+    const auto Last = Event.Tiles.back();
+    auto Hand = View.GameInfo.PlayerStates[Call.Player].Hand;
+    if (Event.Type != E::Pick)
+        Hand.PureHand.push_back(Last);
+    SortHand(Hand);
+    const auto Snapshot = std::pair{View.GameInfo, static_cast<std::size_t>(Source + 1)};
+    const auto* Previous = WinSnapshot;
+    WinSnapshot = &Snapshot;
+    SCOPE_EXIT({ WinSnapshot = Previous; });
+    return MatchDeclaration(Call.Player, Hand, Last, Names);
+}
+
+std::vector<int32> MCRWinMatcher::BestDeclaration() const {
+    const auto& Call = View.Transcript.back();
+    const auto Source = Call.CheckedWinSourceIndex(View.Transcript.size() - 1);
+    const auto Snapshot = std::pair{View.GameInfo, static_cast<std::size_t>(Source + 1)};
+    const auto Win = ScoreWin(Call.Player, &Snapshot);
+    if (!Win)
+        return {};
+    // Scoring may combine repeated patterns into a single row. The menu gives
+    // the unit price for this edition. Flowers always take just one name.
+    const auto Menu = PatternMenu();
+    std::vector<int32> Names;
+    for (const auto& Fan : Win->Patterns) {
+        const auto Entry = std::ranges::find(Menu, Fan.PatternId, &FPattern::PatternId);
+        assert(Entry != Menu.end());
+        const int Copies = Fan.PatternId == ToPatternID(P::FlowerTiles)
+                               ? 1 : Fan.BaseScore / Entry->BaseScore;
+        Names.insert(Names.end(), Copies, Fan.PatternId);
+    }
+    return Names;
 }
 
 std::vector<int32> MCRWinMatcher::CalculateScoreChanges(const FTranscriptEvent& Win,

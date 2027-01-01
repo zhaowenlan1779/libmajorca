@@ -3,6 +3,7 @@
 #include <boost/uuid/random_generator.hpp>
 #include <boost/uuid/uuid_io.hpp>
 #include "AI/MCRAI.h"
+#include "Core/WinMatcher/MCRWinMatcher.h"
 #include "AI/RiichiAI.h"
 #include "AI/SichuanAI.h"
 #include "AI/ZungJungAI.h"
@@ -126,7 +127,8 @@ void Table::Request(Peer Id, const json::object& Msg) {
         const auto* Turn = Msg.if_contains("turn");
         const auto* Index = Msg.if_contains("index");
         if (Turn && Turn->is_int64() && Index && Index->is_int64())
-            return Act(Player, Turn->as_int64(), Index->as_int64(), Msg.if_contains("indices"));
+            return Act(Player, Turn->as_int64(), Index->as_int64(), Msg.if_contains("indices"),
+                       Msg.if_contains("patterns"));
     }
     Error(Id, "Unexpected message");
 }
@@ -192,7 +194,7 @@ void Table::Lobby() {
 }
 
 void Table::Act(int32 Player, std::int64_t Turn, std::int64_t Index,
-                const json::value* Selection) {
+                const json::value* Selection, const json::value* Patterns) {
     auto& S = Human(Player);
     if (Turn != S.Turn)
         return Error(S.Id, "This turn has ended", "stale");
@@ -200,6 +202,23 @@ void Table::Act(int32 Player, std::int64_t Turn, std::int64_t Index,
         return Error(S.Id, "Invalid choice");
     const auto& Choice = S.Actions[Index];
     auto Input = Choice.Event;
+    if (Input.Type == TranscriptEventType::DeclarePatterns) {
+        if (Selection || !Patterns || !Patterns->is_array())
+            return Error(S.Id, "Choose patterns and submit again.", "patterns");
+        for (const auto& Id : Patterns->as_array()) {
+            if (!Id.is_int64() || Id.as_int64() < ToPatternID(MCRPatterns::BigFourWinds) ||
+                Id.as_int64() >= ToPatternID(MCRPatterns::Count))
+                return Error(S.Id, "Unknown pattern. Please redeclare.", "patterns");
+            Input.Data.push_back(static_cast<int32>(Id.as_int64()));
+        }
+        // An invalid list leaves this prompt and its turn number intact.
+        if (!Server.Backend->ProcessInput(Player, std::move(Input)))
+            return Error(S.Id, "Declaration rejected. Check the patterns and counts, then try again.",
+                         "patterns");
+        return Flush();
+    }
+    if (Patterns)
+        return Error(S.Id, "Unexpected pattern declaration");
     if (Choice.Exchange) {
         const auto Count = static_cast<std::size_t>(Choice.Exchange->ExchangeCount);
         if (!Selection || !Selection->is_array() || Selection->as_array().size() != Count)
@@ -250,6 +269,23 @@ void Table::Flush() {
             for (const auto& Tile : A.Event.Tiles)
                 Tiles.emplace_back(TileName(Tile));
             Item["tiles"] = std::move(Tiles);
+            if (A.Event.Type == TranscriptEventType::DeclarePatterns) {
+                const auto& Matcher = static_cast<const MCRWinMatcher&>(View.GetWinMatcher());
+                json::array Menu;
+                for (const auto& Fan : Matcher.PatternMenu()) {
+                    Menu.emplace_back(json::object{{"id", Fan.PatternId},
+                                                   {"name", MCRPatternName(Fan.PatternId)},
+                                                   {"points", Fan.BaseScore},
+                                                   {"maxCount", Matcher.MaxDeclarations(Fan.PatternId)},
+                                                   {"flowers", Fan.PatternId == ToPatternID(MCRPatterns::FlowerTiles)}});
+                }
+                Item["patterns"] = std::move(Menu);
+                Item["allowChonbo"] = Matcher.AllowsChonbo();
+                Item["minimum"] = std::get<MCRMahjongOptions>(Rules).MinimumPoints;
+                const auto& Source = View.Transcript[View.Transcript.back().WinSourceIndex];
+                if (Source.Type != TranscriptEventType::Pick)
+                    Item["ron"] = TileName(Source.Tiles.back());
+            }
             if (A.Exchange) {
                 Item["count"] = A.Exchange->ExchangeCount;
                 Item["sameSuit"] = A.Exchange->bSameSuit;

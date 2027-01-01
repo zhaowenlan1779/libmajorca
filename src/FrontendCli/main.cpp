@@ -120,6 +120,7 @@ int main(int argc, char** argv) {
     namespace Profiles = RiichiAI::Profiles;
     std::array Bots{Profiles::Aggressive, Profiles::Balanced, Profiles::Defensive};
     std::optional<MCRMahjongOptions> MCR;
+    bool DeclarePatterns = false;
     bool ManualTenPai = false, RevealNoTen = false, RevealAll = false, OptionalOya = false;
     for (int I = 1; I < argc; ++I) {
         const std::string_view Arg = argv[I];
@@ -134,6 +135,8 @@ int main(int argc, char** argv) {
                 std::cerr << "Expected 1998, mil or wmo\n";
                 return 1;
             }
+        } else if (Arg == "--declare-patterns") {
+            DeclarePatterns = true;
         } else if (Arg == "--manual-tenpai") {
             ManualTenPai = true;
         } else if (Arg == "--reveal-all-hands") {
@@ -155,13 +158,20 @@ int main(int argc, char** argv) {
 #ifdef MAJORCA_NETWORK
             std::cout << "frontend --connect HOST PORT\n";
 #endif
-            std::cout << "frontend --mcr 1998|mil|wmo [--reveal-all-hands]\n"
+            std::cout << "frontend --mcr 1998|mil|wmo [--declare-patterns] [--reveal-all-hands]\n"
                          "frontend [--bots PLAYER0 PLAYER1 PLAYER3] [--manual-tenpai] "
                          "[--reveal-no-ten] [--reveal-all-hands] [--optional-oya]\n"
                          "Profiles: aggressive, balanced, defensive\n";
             return Arg == "--help" ? 0 : 1;
         }
     }
+
+    if (DeclarePatterns && !MCR) {
+        std::cerr << "--declare-patterns requires --mcr\n";
+        return 1;
+    }
+    if (MCR)
+        MCR->bDeclarePatterns = DeclarePatterns;
 
     auto new_logger = spdlog::basic_logger_mt("logger", "log.txt", true);
     spdlog::set_default_logger(new_logger);

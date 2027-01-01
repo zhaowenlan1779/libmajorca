@@ -2,6 +2,7 @@
 #include <boost/json.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include "AI/MCRAI.h"
 #include "AI/RiichiAI.h"
 #include "FrontendWeb/Choices.h"
 #include "FrontendWeb/Lobby.h"
@@ -185,6 +186,8 @@ TEST_CASE("Web settings round-trip preset rules and reject invalid overrides") {
             CHECK(Item.at("group") == "MCR");
             auto R = ConfigureMCR(Item.at("values").as_object(), Id);
             CHECK(ConfigureMCR({{"revealAllHands", true}}, Id).Common().bRevealAllHandsAtGameEnd);
+            CHECK_FALSE(R.bDeclarePatterns);
+            CHECK(ConfigureMCR({{"declarePatterns", true}}, Id).bDeclarePatterns);
             CHECK(R.MinimumPoints == 8);
             CHECK(R.ChonboChanges[0] == (Id == "mil" ? -40 : -30));
             CHECK(R.BasePayment == 8);
@@ -454,11 +457,102 @@ TEST_CASE("Zung Jung web table plays one complete cycle with bots", "[ZungJung]"
     CHECK(State.at("view").at("result").at("lines").as_array().size() == 4);
 }
 
+TEST_CASE("An MCR web player can correct a rejected declaration on the same turn", "[MCR][Declare]") {
+    struct Prompt final : MahjongFrontend {
+        Command Pending{};
+        void ProcessEvent(const FTranscriptEvent&) override {}
+        void ProcessCommand(Command Next) override { Pending = Next; }
+    };
+    enum class Reply { Correct, AcceptPenalty, ZeroPoints };
+    const auto Response = GENERATE(Reply::Correct, Reply::AcceptPenalty, Reply::ZeroPoints);
+    MCRMahjongOptions Options{.Seed = 19, .bDeclarePatterns = true};
+    if (Response == Reply::ZeroPoints)
+        Options.MinimumPoints = 0;
+    MahjongClientSystem Client;
+    Client.SelfPlayerIdx = 0;
+    Client.Player = std::make_unique<MCRMahjongPlayer>(Options, Client);
+    Client.Frontend = std::make_unique<Prompt>();
+    const auto& View = static_cast<const MCRMahjongPlayer&>(*Client.Player);
+    json::value State, Error;
+    Table Game(
+        [&](Peer, std::string Text) {
+            auto Msg = json::parse(Text);
+            if (Msg.at("type") == "error")
+                Error = std::move(Msg);
+            else if (Msg.at("type") == "state") {
+                for (const auto& Event : Msg.at("events").as_array())
+                    Client.Player->ProcessEvent(Decode(Event));
+                State = std::move(Msg);
+            }
+        },
+        1, Options, 0ms);
+    Game.Message(1, Join);
+    // Play the human seat using only events delivered to its web connection.
+    for (int Step = 0; Step < 4000 && State.at("view").at("finished") != true; ++Step) {
+        REQUIRE(Error.is_null());
+        const auto& Actions = State.at("actions").as_array();
+        if (Actions.empty()) {
+            Game.Tick();
+            continue;
+        }
+        const auto Ready = static_cast<Prompt&>(*Client.Frontend).Pending;
+        const auto Input = MCRAI::Choose(View, 0, Ready, Options);
+        REQUIRE(Input);
+        if (Ready != MahjongFrontend::Command::ReadyForPatterns) {
+            const auto Offered = Choices(View, 0, Ready);
+            const auto It = std::ranges::find(Offered, *Input, &Choice::Event);
+            REQUIRE(It != Offered.end());
+            Game.Message(1, Act(State, static_cast<int>(It - Offered.begin())));
+            continue;
+        }
+        REQUIRE(Actions.size() == 1);
+        CHECK(Actions[0].at("kind") == "patterns");
+        CHECK(Actions[0].at("allowChonbo") == (Options.MinimumPoints > 0));
+        CHECK(Actions[0].at("minimum") == Options.MinimumPoints);
+        const auto& Menu = Actions[0].at("patterns").as_array();
+        REQUIRE(Menu.size() == 82);
+        CHECK(Menu.front().at("points") == 1);
+        CHECK(Menu.back().at("points") == 88);
+        CHECK(Menu.back().at("maxCount") == 1);
+        for (const auto& Fan : Menu) {
+            if (Fan.at("id") == ToPatternID(MCRPatterns::PureDoubleChow))
+                CHECK(Fan.at("maxCount") == 2);
+            if (Fan.at("id") == ToPatternID(MCRPatterns::FlowerTiles))
+                CHECK(Fan.at("maxCount") == 1);
+        }
+        // Omitting the patterns field must never count as accepting a penalty.
+        Game.Message(1, Act(State, 0));
+        REQUIRE(Error.at("code") == "patterns");
+        Error = nullptr;
+        auto Submit = json::parse(Act(State, 0));
+        const auto Id = Menu.back().at("id");
+        Submit.as_object()["patterns"] = json::array{Id, Id};
+        Game.Message(1, json::serialize(Submit));
+        REQUIRE(Error.at("code") == "patterns");
+        Error = nullptr;
+        Submit.at("patterns") = Response == Reply::Correct ? json::value_from(Input->Data)
+                                                            : json::value(json::array{});
+        Game.Message(1, json::serialize(Submit));
+        REQUIRE(Error.is_null());
+        if (Response == Reply::AcceptPenalty) {
+            CHECK(State.at("view").at("players").at(0).at("disqualified") == true);
+        } else {
+            const auto& Win = State.at("view").at("result").at("wins").at(0);
+            CHECK(Win.at("player") == 0);
+            if (Response == Reply::ZeroPoints)
+                CHECK(Win.at("total") == 0);
+        }
+        return;
+    }
+    FAIL("Expected a declaration from the web player");
+}
+
 TEST_CASE("MCR web tables play one complete cycle with bots", "[MCR]") {
     json::value State;
     const auto Preset = GENERATE("mcr98", "mil", "mcr");
     CAPTURE(Preset);
     auto Options = ConfigureMCR({{"length", 1}, {"penalty", 0}}, Preset);
+    Options.bDeclarePatterns = GENERATE(false, true);
     Options.Seed = 19;
     Table Game(
         [&](Peer, std::string Text) {

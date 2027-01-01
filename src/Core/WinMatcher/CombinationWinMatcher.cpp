@@ -38,13 +38,14 @@ std::optional<WinningCombination> CombinationWinMatcher::ScoreWin(
 }
 
 std::optional<WinningCombination> CombinationWinMatcher::FindBestCombination(
-    int32 Player, const FHand& SortedHand, const std::optional<FTile>& LastTile, bool ExitEarly) const {
+    int32 Player, const FHand& SortedHand, const std::optional<FTile>& LastTile,
+    bool ExitEarly, const Scorer& Score) const {
     const auto& mAllTiles = AllTiles();
 
     std::optional<WinningCombination> BestWin{};
     // Try score as special
     for (const auto& Result : SearchSpecial(SortedHand, LastTile)) {
-        if (auto Win = ScoreCombinations(Player, Result)) {
+        if (auto Win = Score ? Score(Result) : ScoreCombinations(Player, Result)) {
             if (!BestWin.has_value() || BestWin < Win) {
                 BestWin = std::move(Win);
                 if (ExitEarly) {
@@ -58,7 +59,7 @@ std::optional<WinningCombination> CombinationWinMatcher::FindBestCombination(
                                               CombOptions.DisallowIdenticalPairs,
                                               CombOptions.LimitNumAssignedTiles);
         for (const auto& Result : Combs) {
-            if (auto Win = ScoreCombinations(Player, Result)) {
+            if (auto Win = Score ? Score(Result) : ScoreCombinations(Player, Result)) {
                 if (!BestWin.has_value() || BestWin < Win) {
                     BestWin = std::move(Win);
                     if (ExitEarly) {

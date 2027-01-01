@@ -343,7 +343,7 @@ return Progression(G, 1, 1) || Progression(G, 1, 2);
 END_DEFINE_PATTERN()
 
 BEGIN_DEFINE_PATTERN(ThreeKongs, 32)
-return Kongs(G) == 3;
+return Kongs(G) >= 3;
 END_DEFINE_PATTERN()
 
 BEGIN_DEFINE_PATTERN(AllTerminalsAndHonors, 32)
@@ -409,7 +409,7 @@ return Progression(G, 3, 0);
 END_DEFINE_PATTERN()
 
 BEGIN_DEFINE_PATTERN(ThreeConcealedPungs, 16)
-return HiddenPungs(G) == 3;
+return HiddenPungs(G) >= 3;
 END_DEFINE_PATTERN()
 
 BEGIN_DEFINE_PATTERN(LesserHonorsAndKnittedTiles, 12)
@@ -430,7 +430,7 @@ return Range(G, 1, 4);
 END_DEFINE_PATTERN()
 
 BEGIN_DEFINE_PATTERN(BigThreeWinds, 12)
-return CountPungs(G, Wind) == 3;
+return CountPungs(G, Wind) >= 3;
 END_DEFINE_PATTERN()
 
 BEGIN_DEFINE_PATTERN(MixedStraight, 8, C::Chow, C::Chow, C::Chow)
@@ -503,7 +503,7 @@ return HiddenKongs(G) >= 2 && (Kongs(G) == 2 || Rules.bAddConcealedKongBonuses);
 END_DEFINE_PATTERN()
 
 BEGIN_DEFINE_PATTERN(TwoDragonPungs, 6)
-return CountPungs(G, Dragon) == 2;
+return CountPungs(G, Dragon) >= 2;
 END_DEFINE_PATTERN()
 
 BEGIN_DEFINE_PATTERN(OutsideHand, 4)
@@ -556,7 +556,7 @@ return Progression(G, 2, 0);
 END_DEFINE_PATTERN()
 
 BEGIN_DEFINE_PATTERN(TwoConcealedPungs, 2)
-return HiddenPungs(G) == 2;
+return HiddenPungs(G) >= 2;
 END_DEFINE_PATTERN()
 
 BEGIN_DEFINE_PATTERN(ConcealedKong, 2)
@@ -700,12 +700,12 @@ std::map<int32, std::vector<int32>> GetMCRPatternRelations(const MCRPatternOptio
         for (auto X : Others)
             R[ToPatternID(Fan)].push_back(ToPatternID(X));
     };
-    Exclude(P::BigFourWinds, {P::AllPungs, P::SeatWind, P::PrevalentWind});
-    Exclude(P::BigThreeDragons, {P::DragonPung});
+    Exclude(P::BigFourWinds, {P::BigThreeWinds, P::AllPungs, P::SeatWind, P::PrevalentWind});
+    Exclude(P::BigThreeDragons, {P::TwoDragonPungs, P::DragonPung});
     if (!O.bGreenHalfFlush)
         Exclude(P::AllGreen, {P::HalfFlush});
     Exclude(P::NineGates, {P::FullFlush, P::ConcealedHand, P::NoHonors});
-    Exclude(P::FourKongs, {P::AllPungs, P::SingleWait});
+    Exclude(P::FourKongs, {P::ThreeKongs, P::AllPungs, P::SingleWait});
     Exclude(P::SevenShiftedPairs,
             {P::FullFlush, P::SevenPairs, P::ConcealedHand, P::SingleWait, P::NoHonors});
     Exclude(P::ThirteenOrphans, {P::AllTypes, P::ConcealedHand});
@@ -718,7 +718,9 @@ std::map<int32, std::vector<int32>> GetMCRPatternRelations(const MCRPatternOptio
         Exclude(P::AllTerminals, {P::TriplePung});
     Exclude(P::LittleFourWinds, {P::BigThreeWinds});
     Exclude(P::LittleThreeDragons, {P::TwoDragonPungs, P::DragonPung});
-    Exclude(P::FourConcealedPungs, {P::ConcealedHand, P::AllPungs});
+    Exclude(P::FourConcealedPungs, {P::ThreeConcealedPungs, P::TwoConcealedPungs,
+                                    P::ConcealedHand, P::AllPungs});
+    Exclude(P::ThreeConcealedPungs, {P::TwoConcealedPungs});
     for (auto Fan : {P::PureTerminalChows, P::ThreeSuitedTerminalChows}) {
         Exclude(Fan, {P::AllChows, P::NoHonors, P::PureDoubleChow, P::MixedDoubleChow,
                       P::TwoTerminalChows});

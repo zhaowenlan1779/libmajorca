@@ -840,6 +840,105 @@ footer {
     #menu { padding: 70px 3vw 2em; }
     #picker { font-size: clamp(19px, 7.4vw, 34px); }
 }
+#patternDialog {
+    width: min(67rem, 96vw);
+    height: min(53rem, 94dvh);
+    max-height: 96dvh;
+    padding: clamp(.7rem, 1.8vw, 1.4rem);
+    text-align: left;
+    overflow: hidden;
+}
+#patternDialog[open] { display: flex; flex-direction: column; gap: .7rem; }
+#patternDialog::backdrop { background: #001611bd; }
+.patternHeading, .patternTools, .patternActions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: .7rem;
+}
+.patternHeading h1 { font-size: clamp(1.1rem, 2.3vw, 1.6rem); }
+#patternDialog button { font-size: .88rem; padding: .52em .8em; }
+#patternHand .win-hand { font-size: min(2.7rem, 5.2dvh, 100cqw / var(--width)); }
+.patternTools { color: var(--muted); font-size: .85rem; }
+#findPattern {
+    background: #001e1a80;
+    border: 1px solid #b0d9bd66;
+    border-radius: .5rem;
+    padding: .55em .8em;
+    color: inherit;
+    font: inherit;
+    width: min(20rem, 100%);
+}
+#patternGroups {
+    flex: 1;
+    overflow-y: auto;
+    min-height: 4rem;
+    border-block: 1px solid #c9bb8855;
+    padding-right: .45em;
+    scrollbar-color: #91aca1 transparent;
+}
+.patternGroup {
+    display: flex;
+    flex-wrap: wrap;
+    gap: .36em;
+    padding: .65em 0 .65em 4em;
+    position: relative;
+}
+.patternGroup + .patternGroup { border-top: 1px solid #c9bb8822; }
+.patternGroup b { position: absolute; left: 0; top: 1.12em; color: var(--gold); font-size: .9em; }
+.patternChoice { display: flex; max-width: 100%; }
+.patternCount {
+    display: inline-block;
+    width: 1.5em;
+    margin-left: .25em;
+    color: var(--gold);
+    font-weight: bold;
+}
+/* Let the remove button take over part of the padding without moving adjacent choices. */
+#patternDialog .patternChoice button:first-child { padding-inline: 1.45em; }
+#patternDialog .patternChoice.chosen button:first-child {
+    padding-inline: .45em;
+    border-radius: .65em 0 0 .65em;
+    border-right-color: transparent;
+    opacity: 1;
+}
+#patternDialog .patternRemove {
+    padding: 0;
+    width: 2em;
+    flex: none;
+    border-radius: 0 .65em .65em 0;
+    font-weight: bold;
+}
+#selectedPatterns, #patternTotal { color: var(--muted); }
+#selectedPatterns {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .36em;
+    min-height: 2.35rem;
+    max-height: 14dvh;
+    overflow-y: auto;
+}
+#selectedPatterns button, .patternChoice.chosen button {
+    border-color: #edd490aa;
+    color: #fff0cd;
+    background: #93672245;
+}
+#selectedPatterns button:hover, .patternChoice.chosen .patternRemove:hover { background: #93572e; }
+#acceptChonbo { color: #ffc5ab; border-color: #e99a777d; }
+#patternTotal { margin-left: auto; font-weight: 700; color: var(--gold); }
+#patternError { color: #ffc3a0; }
+#patternError:empty { display: none; }
+@media (max-width: 560px), (max-height: 520px) {
+    .patternActions { flex-wrap: wrap; gap: .4rem; }
+    #patternTotal { font-size: .9em; }
+    .patternTools span { display: none; }
+    #patternDialog[open] { gap: .4rem; padding: .6rem; }
+    #patternDialog button { padding: .44em .6em; }
+    .patternGroup { padding-left: 3.5em; }
+    #patternDialog { overflow-y: auto; }
+    #patternGroups { min-height: 7rem; }
+}
 #joinTable, #home { padding-inline: .7em; }
 #rules details { scroll-margin-top: 70px; }
 @media (max-height: 740px), (max-width: 720px) {

@@ -1,3 +1,5 @@
+#include <algorithm>
+#include <array>
 #include "Core/WinMatcher/WinMatcher.h"
 #include "FrontendWeb/Choices.h"
 
@@ -68,6 +70,8 @@ void AppendCalls(std::vector<Choice>& Out, const CommonMahjongPlayer& View,
 
 // Web automation uses the event type, independent of the button text.
 std::string_view Choice::Kind() const {
+    if (Event.Type == TranscriptEventType::DeclarePatterns)
+        return "patterns";
     if (Event.Type == TranscriptEventType::CharlestonDiscard)
         return "exchange";
     if (Event.Type == TranscriptEventType::CharlestonOption)
@@ -90,7 +94,9 @@ std::string_view Choice::Kind() const {
 
 std::vector<Choice> Choices(const CommonMahjongPlayer& View, int32 Self, Command Ready) {
     std::vector<Choice> Out;
-    if (Ready == Command::ReadyForExchange) {
+    if (Ready == Command::ReadyForPatterns) {
+        Out.push_back({{.Type = Event::DeclarePatterns, .Player = Self}, "Declare patterns"});
+    } else if (Ready == Command::ReadyForExchange) {
         if (auto Exchange = View.GetExchangeOptions(Self))
             Out.push_back({.Event = {.Type = Event::CharlestonDiscard, .Player = Self},
                            .Label = "Exchange", .Exchange = Exchange});

@@ -337,6 +337,7 @@ enum class TranscriptEventType : uint8 {
     RevealUraDora,
     RevealWinSnapshot,
     MatchEnd,
+    DeclarePatterns, // Action only. Data lists pattern IDs. An empty list claims zero points.
     Count,
 };
 
@@ -394,6 +395,7 @@ public:
         CancelReady,
         ReadyForExchange,
         ReadyForSuit,
+        ReadyForPatterns,
     };
     virtual void ProcessCommand(Command Command) = 0;
 };

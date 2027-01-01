@@ -89,6 +89,8 @@ struct Form {
 
     void Apply(MCRMahjongOptions& R) {
         R.Cycles = Number("length", "Rounds of four deals", R.Cycles, 1, 64);
+        R.bDeclarePatterns = Flag("declarePatterns", "Declare patterns after Ron or Tsumo",
+                                  R.bDeclarePatterns);
         R.MinimumPoints =
             Number("minimum", "Minimum points before flowers", R.MinimumPoints, 0, 1000);
         R.BasePayment = Number("base", "Base payment from each player", R.BasePayment, 0, 1000);

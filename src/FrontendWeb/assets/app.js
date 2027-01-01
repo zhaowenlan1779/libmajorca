@@ -431,6 +431,120 @@ function showSuits(bar) {
     }
 }
 
+const patternDialog = $('#patternDialog');
+const patternSearch = $('#findPattern');
+$('#reviewPatterns').onclick = () => patternDialog.close();
+
+function declarePatterns(action, me, bar) {
+    const concede = $('#acceptChonbo');
+    concede.hidden = !action.allowChonbo;
+    concede.onclick = () => {
+        if (!pending && action.allowChonbo && confirm('Accept Chonbo? You will pay the table penalty and cannot win this deal.'))
+            act(0, undefined, []);
+    };
+    const reopen = node('button', 'primary', 'Declare patterns');
+    reopen.onclick = () => patternDialog.showModal();
+    bar.replaceChildren(reopen);
+    const hand = action.ron ? [...me.hand, action.ron] : me.hand;
+    $('#patternTitle').textContent = (action.ron ? 'Ron' : 'Tsumo') + ' · Declare patterns';
+    $('#patternHand').replaceChildren(updateRack(node('div', 'row win-hand'),
+        {...me, hand, drawn: true}, null, true));
+
+    const selected = new Map();
+    const buttons = new Map();
+    const flowerCount = me.exposures.filter(e => e.flowers).reduce((n, e) => n + e.tiles.length, 0);
+    const submit = $('#submitPatterns');
+    const clear = $('#clearPatterns');
+    const list = $('#selectedPatterns');
+    const groups = $('#patternGroups');
+    groups.replaceChildren();
+    patternSearch.value = '';
+
+    function setCount(fan, count) {
+        if (pending) return;
+        if (count > 0) selected.set(fan, count);
+        else selected.delete(fan);
+        renderSelection();
+    }
+
+    function renderSelection() {
+        $('#patternError').textContent = '';
+        list.replaceChildren();
+        let points = 0, flowers = 0;
+        for (const [fan, {choice, button, counter, remove}] of buttons) {
+            const count = selected.get(fan) || 0;
+            choice.classList.toggle('chosen', !!count);
+            remove.hidden = !count;
+            if (counter) {
+                counter.textContent = count ? '×' + count : '+';
+                button.disabled = count >= fan.maxCount;
+            } else {
+                button.setAttribute('aria-pressed', String(!!count));
+            }
+            if (!count) continue;
+            if (fan.flowers) flowers = flowerCount;
+            else points += count * fan.points;
+            const name = fan.name + (count > 1 ? ' ×' + count : '');
+            const chip = node('button', '', name + '  ×');
+            chip.setAttribute('aria-label', remove.getAttribute('aria-label'));
+            chip.onclick = remove.onclick;
+            list.append(chip);
+        }
+        clear.disabled = !selected.size;
+        if (!selected.size) list.textContent = 'Your selections appear here. Tap one to remove a copy.';
+        submit.disabled = points < action.minimum;
+        $('#patternTotal').textContent = points + ' / ' + action.minimum + ' minimum' +
+            (flowers ? '  + ' + flowers + (flowers === 1 ? ' flower' : ' flowers') : '');
+    }
+
+    let value, group;
+    for (const fan of action.patterns) {
+        if (value !== fan.points) {
+            value = fan.points;
+            group = node('section', 'patternGroup');
+            group.append(node('b', '', value + (value === 1 ? ' pt' : ' pts')));
+            groups.append(group);
+        }
+        const choice = node('div', 'patternChoice');
+        const button = node('button', '', fan.name + (fan.flowers ? ' (all)' : ''));
+        const counter = fan.maxCount > 1 ? node('span', 'patternCount') : null;
+        if (counter) button.append(counter);
+        button.onclick = () => {
+            const count = selected.get(fan) || 0;
+            setCount(fan, fan.maxCount === 1 && count ? 0 : count + 1);
+        };
+        const remove = node('button', 'patternRemove', '×');
+        remove.setAttribute('aria-label', (counter ? 'Remove one ' : 'Remove ') + fan.name);
+        remove.onclick = () => setCount(fan, selected.get(fan) - 1);
+        buttons.set(fan, {choice, button, counter, remove});
+        choice.append(button, remove);
+        group.append(choice);
+    }
+    patternSearch.oninput = () => {
+        const query = patternSearch.value.toLowerCase().trim();
+        for (const [fan, {choice}] of buttons)
+            choice.hidden = !fan.name.toLowerCase().includes(query) && String(fan.points) !== query;
+        for (const section of groups.children)
+            section.hidden = !section.querySelector('.patternChoice:not([hidden])');
+        groups.scrollTop = 0;
+    };
+    clear.onclick = () => {
+        if (pending) return;
+        selected.clear();
+        renderSelection();
+    };
+    submit.onclick = () => {
+        if (pending) return;
+        const patterns = [...selected].flatMap(([fan, n]) => Array(n).fill(fan.id));
+        if (!patterns.length && (action.minimum > 0 || !confirm('Submit a zero-point win?'))) return;
+        submit.disabled = true;
+        act(0, undefined, patterns);
+    };
+    renderSelection();
+    if (!patternDialog.open) patternDialog.showModal();
+    groups.scrollTop = 0;
+}
+
 function showCalls() {
     const bar = $('#actions');
     bar.replaceChildren();
@@ -474,6 +588,11 @@ function showActions(view, actions) {
     $('#playOptions').hidden = !!view.result || ['suit', 'exchange'].includes(actions[0]?.kind);
     $('#status').hidden = true;
     offered = view.result ? [] : actions;
+    if (actions[0]?.kind === 'patterns') {
+        $('#playOptions').hidden = true;
+        return declarePatterns(actions[0], view.players[self], bar);
+    }
+    patternDialog.close();
     if (view.result) {
         const details = node('button', '', 'Results');
         details.id = 'detailsButton';
@@ -566,6 +685,7 @@ function goHome() {
 }
 $('#back').onclick = $('#home').onclick = goHome;
 function connection(title, text, retry = false) {
+    patternDialog.close();
     clearTimeout(discardTimer);
     offered = [];
     $('#connection').hidden = false;
@@ -610,6 +730,13 @@ function receive(message) {
         // A higher-priority call can supersede a choice in transit. Its
         // replacement state has already arrived, so leave that prompt alone.
         if (message.code === 'stale') break;
+        if (message.code === 'patterns') {
+            pending = false;
+            $('#submitPatterns').disabled = false;
+            $('#patternError').textContent = message.message;
+            if (!patternDialog.open) patternDialog.showModal();
+            break;
+        }
         if (!$('#menu').hidden) {
             $('#create').disabled = false;
             $('#menuError').textContent = message.message;
@@ -667,12 +794,12 @@ function receive(message) {
     }
 }
 
-function act(index, indices) {
+function act(index, indices, patterns) {
     clearTimeout(discardTimer);
     if (pending || socket.readyState !== WebSocket.OPEN) return;
     pending = true;
     document.querySelectorAll('[data-action]').forEach(button => button.disabled = true);
-    socket.send(JSON.stringify({type: 'act', turn, index, indices}));
+    socket.send(JSON.stringify({type: 'act', turn, index, indices, patterns}));
 }
 
 document.addEventListener('click', event => {
