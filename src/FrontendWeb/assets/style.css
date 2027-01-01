@@ -1019,12 +1019,20 @@ footer {
 #table:has(.dual) .bottom .call-notice { top: calc(30 * var(--u)); }
 .rack.dual {
     flex-direction: column;
+    align-items: stretch;
+    min-width: 15em;
     font-size: min(3.5 * var(--u), 5.1vw);
     gap: .36em;
 }
 .bottom .rack.dual {
     top: calc(42 * var(--u));
-    font-size: min(5.75 * var(--u), 5.3vw);
+    /* Size tiles from the viewport once, independent of either hand. */
+    font-size: min(5.75 * var(--u), (97vw - 4rem) / 17);
+    display: grid;
+    grid-template: repeat(2, 1.56em) / 100%;
+    --hand-width: 20.6em; /* Four open kongs and a pair */
+    width: min(97vw, var(--hand-width) + 4rem);
+    min-width: 0;
     touch-action: none;
     user-select: none;
     z-index: 1;
@@ -1035,12 +1043,36 @@ footer {
     border-radius: .16em;
     flex: none;
     position: relative;
-    justify-content: center;
+    justify-content: flex-start;
+}
+.dual .handLine > .exposure:not(.exposure ~ .exposure) {
+    margin-left: auto;
+}
+/* The rows have independent scroll areas for unusually lopsided hands.
+   Allow room for lifted tiles and the count or win button. */
+.handTrack {
+    display: flex;
+    width: 97vw;
+    justify-self: center;
+    overflow: auto hidden;
+    overscroll-behavior-x: contain;
+    padding: .23em 4rem .23em 0;
+    margin-block: -.23em;
+    scrollbar-width: thin;
+    touch-action: pan-x;
+}
+.handTrack:has([data-item]) { touch-action: none; }
+/* Grow to the right first. Give up the left margin only once the
+   row reaches the edge of the screen. */
+.handTrack::before {
+    content: "";
+    flex: 0 1 max(0px, (100% - var(--hand-width)) / 2);
 }
 .bottom .dual .handLine {
-    font-size: min(1em, (97vw - 4rem) / var(--tiles));
-    width: calc(var(--tiles) * 1em);
+    min-width: min(100%, var(--hand-width));
+    width: max-content;
 }
+.handTrack:has(.moving) { overflow: visible; }
 .bottom .dual .activeHand { background: #00252035; }
 .bottom .dual .activeHand.target { background: #f7d58535; outline: 1px dashed var(--gold); }
 .dual [data-item] { cursor: grab; }
@@ -1049,7 +1081,7 @@ footer {
     box-shadow: inset 0 0 0 .09em #e9b438, 0 0 .32em #ffcd4f;
 }
 .dual .swept { translate: 0 .12em; }
-.dual .activeHand + .activeHand .swept { translate: 0 -.12em; }
+.handTrack:nth-child(2) .swept { translate: 0 -.12em; }
 .dual .swept:is(:hover,:focus-visible)::before,
 .dual .swept:is(:hover,:focus-visible) svg { translate: none; }
 .dual [data-item].moving { cursor: grabbing; z-index: 4; position: relative; pointer-events: none; }
@@ -1076,13 +1108,10 @@ footer {
 #handPopup { width: min(44rem, 94vw); text-align: center; }
 #handPopup::backdrop { background: #001611bd; }
 #handPopup form { float: right; }
-#actions .winHint { font-size: .92em; gap: .55em; white-space: nowrap; }
-.winHint .tile { font-size: 1.55em; }
 #quick:has([name=seats]) { grid-template-columns: .75fr .65fr 1.65fr; }
 @media (max-aspect-ratio: 4/5) {
     .bottom .rack.dual { top: 28dvh; }
     #table[data-seats="2"] .top .rack { top: -28dvh; }
-    .bottom .dual .handLine { margin-right: 3rem; }
     #table:has(.dual) .bottom .call-notice { top: 18dvh; }
     .dual .handWin, .dual .handAward { font-size: .8rem; }
 }

@@ -211,13 +211,11 @@ const patterns = {
 
 const labels = {
     "Drag tiles or whole sets between rows. Right-click a tile to switch rows, or hold the right button and sweep across several tiles to move them together. The draw can change rows but stays separate. Use the win button beside a complete hand. After your first win, win again or discard. After a first Tsumo, you may also declare a kong or replace a flower. Tap a score to inspect a completed hand.": "可在两行间拖动单张牌或整组副露。右键单击可将牌移到另一行，按住右键划过多张牌，松开即可一起移动。刚摸的牌可换行，但须单独放置。点击成牌一行旁的“和”即可和牌。第一手和牌后可立即再和或出牌，若第一手是自摸和，还可开杠或补花。点击得分可查看已和的牌。",
-    "Two-hand MCR": "双手国标",
+    "Two-hand MCR": "两副牌国标",
     "Two or three players, based on 1998 + MIL 2025. Make two hands from one pool. Only the winner scores, with double points for the second win.": "两人或三人对局，采用 1998 + MIL 2025 规则。自由调配两手牌，和牌者单独得分，第二手得分翻倍。",
     "Seats": "人数",
     "Rounds": "圈数",
     "Base award": "和牌底分",
-    "Arrange a hand or pass": "请理牌或选择过",
-    "Check either row": "可调整两手牌",
     "Scored hands": "计分记录",
     "Accept the point penalty and continue playing?": "接受扣分并继续本局？",
     "East": "东",

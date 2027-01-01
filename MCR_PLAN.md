@@ -187,8 +187,9 @@ scored together. Values below use the 1998 grouping. Move 双暗杠 to 8 for WMO
   it like an ordinary tile. Passing never reveals the tile. A discarded
   flower cannot be claimed. When the wall is empty no replacement is offered.
   Only exposed flowers score. Bots choose to replace whenever possible.
-  On the web, Auto flower does the same for the current deal. It starts off
-  and can be enabled even while deciding whether to replace an opening flower.
+  On the web, Auto flower starts off and can be enabled while deciding
+  whether to replace an opening flower. It stays enabled across deals at
+  the same table until the player turns it off.
 * Distinguish a kong draw from a subsequent flower
   replacement. Only the former qualifies for 杠上开花. A final kong draw can
   also be 妙手回春.

@@ -15,17 +15,55 @@ function items(player) {
     return pool;
 }
 
+// Place a new exposure before matching the remaining loose tiles. Otherwise
+// a duplicate in the other row can be mistaken for a tile used in the call.
+function placeExposure(rows, item) {
+    const {tiles, called} = item.set;
+    // The sideways tile came from the river. A concealed kong may have
+    // two backs in the web view, but all four faces are the same.
+    const held = tiles.filter((_, i) => i !== called)
+        .map(code => code === '?' ? tiles[1] : code);
+    function take(row, needed) {
+        return row.filter(tile => {
+            if (tile.set) return true;
+            const i = needed.indexOf(tile.code);
+            if (i < 0) return true;
+            needed.splice(i, 1);
+            return false;
+        });
+    }
+    const [top, bottom] = rows.map(row => row.length - take(row, held.slice()).length);
+    const preferTop = top === bottom ? size(rows[0]) < size(rows[1]) : top > bottom;
+    const source = preferTop ? 0 : 1;
+    rows[source] = take(rows[source], held);
+    if (held.length) rows[1 - source] = take(rows[1 - source], held);
+    rows[source].push(item);
+}
+
 // Match occurrences across calls and discards, which renumber the pool.
 // Store only an arrangement of the player's own tiles in this browser tab.
 function reconcile(pool, previous, single, discarded, order) {
     const rows = [[], []];
     const restoring = previous.some(row => row.length);
+    if (restoring && !single) {
+        // New sets append in call order. Upgrading a Pung keeps its slot.
+        const oldCount = previous.flat().filter(item => item.set).length;
+        const added = pool.filter(item => item.set).slice(oldCount);
+        if (added.length) {
+            previous = previous.map(row => row.slice());
+            for (const item of added) placeExposure(previous, item);
+        }
+    }
     for (const [r, row] of previous.entries()) {
         for (const old of row) {
             if (!old.set && old.index === discarded) continue;
             // A held copy of the same face must not displace the actual
             // draw when restoring rows or refreshing a pending decision.
-            let i = pool.findIndex(item => item.code === old.code && !!item.drawn === !!old.drawn);
+            // Two identical Chows can belong to different rows. Their
+            // exposure indices stay stable until a hand is scored.
+            let i = old.set && !single
+                ? pool.findIndex(item => item.set && item.index === old.index)
+                : pool.findIndex(item => item.code === old.code && !!item.drawn === !!old.drawn);
             if (i < 0 && old.drawn)
                 i = pool.findIndex(item => item.code === old.code && !item.drawn);
             if (i >= 0) rows[single ? 0 : r].push(pool.splice(i, 1)[0]);
@@ -67,6 +105,11 @@ export function createTwoHandRack({node, order, exposure, auto, send, act, detai
             for (const {piece} of drag.sweep) piece.classList.remove('swept');
         drag.element.classList.remove('moving');
         drag.element.style.transform = '';
+        if (drag.scrollLeft) {
+            const line = drag.lines[drag.from];
+            line.style.translate = '';
+            line.parentElement.scrollLeft = drag.scrollLeft;
+        }
         drag.rack.querySelector('.target')?.classList.remove('target');
         const {sweep, update} = drag;
         drag = undefined;
@@ -81,7 +124,6 @@ export function createTwoHandRack({node, order, exposure, auto, send, act, detai
         const sets = row.filter(item => item.set).sort((a, b) => b.index - a.index);
         const drawn = row.find(item => item.drawn);
         row.splice(0, row.length, ...loose, ...drawn ? [drawn] : [], ...sets);
-        let width = .5;
         for (const item of row) {
             const element = item.set ? exposure(item.set) : tile(item.code, false,
                 playable && context.discards.has(item.index));
@@ -91,14 +133,8 @@ export function createTwoHandRack({node, order, exposure, auto, send, act, detai
                 if (!item.set && context.discards.has(item.index))
                     element.dataset.action = context.discards.get(item.index);
             }
-            width += item.set ? (item.set.added ? 3 : item.set.tiles.length) + .75 : 1.04;
             line.append(element);
         }
-        if (!drawn && size(row) === 13) {
-            line.insertBefore(node('span', 'draw-slot'), line.children[loose.length] ?? null);
-            width += 1.04;
-        }
-        line.style.setProperty('--tiles', Math.max(15, width));
         return line;
     }
 
@@ -115,10 +151,18 @@ export function createTwoHandRack({node, order, exposure, auto, send, act, detai
     function drawOwn() {
         const {rack, me, settled, actions, turn, storage, ended} = context;
         checks.clear();
+        const offsets = [...rack.querySelectorAll('.handTrack')].map(track => track.scrollLeft);
         rack.replaceChildren();
-        if (settled.length) rack.append(completed(settled[0]));
+        function appendRow(line) {
+            const track = node('div', 'handTrack');
+            track.append(line);
+            rack.append(track);
+            const offset = offsets.shift();
+            if (offset) track.scrollLeft = offset;
+        }
+        if (settled.length) appendRow(completed(settled[0]));
         if (settled.length === 2) {
-            rack.append(completed(settled[1]));
+            appendRow(completed(settled[1]));
             return;
         }
         const index = actions.findIndex(action => action.kind === 'win');
@@ -129,7 +173,7 @@ export function createTwoHandRack({node, order, exposure, auto, send, act, detai
             const count = size(row);
             const badge = node('span', 'handCount', count);
             line.append(badge);
-            rack.append(line);
+            appendRow(line);
             if (win && count === (win.ron ? 13 : 14)) {
                 const masks = selection(row);
                 checks.set(++revision, () => {
@@ -182,8 +226,9 @@ export function createTwoHandRack({node, order, exposure, auto, send, act, detai
             const lines = [...rack.querySelectorAll('.activeHand')];
             const from = lines.indexOf(element.parentElement);
             const item = layout[from][element.dataset.item];
-            if (layout.length === 1 && (auto.checked || item.drawn || item.set)) return;
-            drag = {element, item, lines, from, rack, id:event.pointerId, x:event.clientX, y:event.clientY};
+            const canMove = layout.length === 2 || !(auto.checked || item.drawn || item.set);
+            if (!canMove && event.pointerType !== 'touch') return;
+            drag = {element, item, lines, from, rack, canMove, id:event.pointerId, x:event.clientX, y:event.clientY};
             if (right) {
                 event.preventDefault();
                 window.addEventListener('contextmenu', suppressMenu, {once: true, capture: true});
@@ -201,12 +246,34 @@ export function createTwoHandRack({node, order, exposure, auto, send, act, detai
             if (event.pointerId !== drag?.id) return;
             if (drag.sweep) return sweep(event);
             const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+            if (drag.pan) {
+                drag.pan.scrollLeft = drag.startScroll - dx;
+                return;
+            }
             if (!drag.moving && Math.hypot(dx, dy) < 6) return;
             // Capture taps on the tile, but finish a drag on the rack so
             // releasing it can never also trigger the tile's discard.
-            if (!drag.moving) rack.setPointerCapture(event.pointerId);
-            drag.moving = true;
-            drag.element.classList.add('moving');
+            if (!drag.moving) {
+                const line = drag.lines[drag.from];
+                const track = line.parentElement;
+                rack.setPointerCapture(event.pointerId);
+                // A sideways swipe pans only an overfull row. Otherwise the
+                // player can still rearrange tiles within the hand by touch.
+                if (event.pointerType === 'touch' && Math.abs(dx) > Math.abs(dy) &&
+                    track.scrollWidth > track.clientWidth) {
+                    drag.pan = track;
+                    drag.startScroll = track.scrollLeft;
+                    track.scrollLeft = drag.startScroll - dx;
+                    return;
+                }
+                if (!drag.canMove) return;
+                drag.moving = true;
+                // The track stops clipping during a drag. Preserve its scroll
+                // position so the tile stays under the pointer.
+                drag.scrollLeft = track.scrollLeft;
+                if (drag.scrollLeft) line.style.translate = -drag.scrollLeft + 'px';
+                drag.element.classList.add('moving');
+            }
             drag.element.style.transform = 'translate(' + dx + 'px,' + dy + 'px)';
             drag.to = drag.lines.findIndex(line => {
                 const r = line.getBoundingClientRect();
@@ -241,7 +308,7 @@ export function createTwoHandRack({node, order, exposure, auto, send, act, detai
         };
         rack.onpointercancel = finishDrag;
         rack.onlostpointercapture = event => {
-            if (event.target === rack || !drag?.moving) finishDrag();
+            if (event.target === rack || (!drag?.moving && !drag?.pan)) finishDrag();
         };
     }
     function updateOwn(next) {

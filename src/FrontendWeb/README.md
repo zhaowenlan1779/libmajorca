@@ -218,7 +218,8 @@ deal preserves your choices.
 - **Auto win** declares every offered Ron or Tsumo. In MCR a declaration
   below the table minimum can incur Chonbo even with Auto win enabled.
 - **Auto flower** in MCR replaces each offered flower during the opening
-  and on later draws, including a flower drawn as a replacement.
+  and on later draws, including a flower drawn as a replacement. In two-hand
+  play, a possible win in the other hand does not pause Auto flower.
 - **No exposure** skips Chow, Pung and open kong. If Ron is also available,
   the browser still offers Ron and Pass unless Auto win is enabled. Concealed
   and added kongs and riichi stay available.

@@ -809,17 +809,15 @@ function showCalls() {
     }
     const win = offered.findIndex(a => a.kind === 'win');
     if (win >= 0 && currentView?.twoHand) {
-        const choice = offered[win];
-        const hint = node('span', 'row winHint', choice.ron ? 'Arrange a hand or pass' : 'Check either row');
-        if (choice.ron) hint.prepend(tile(choice.ron));
-        if (choice.ron || !currentView.autoSingle) bar.append(hint);
         if (autoWin.checked && !autoWin.parentElement.hidden) {
             const me = currentView.players[self];
             const mask = me.exposures.reduce((m, a, i) => a.flowers ? m : m | (1 << i), 0);
             return act(win, [(1 << me.hand.length) - 1, mask]);
         }
     } else if (autoWin.checked && win >= 0) return act(win);
-    if (autoFlower.checked && !autoFlower.parentElement.hidden && !(currentView?.twoHand && win >= 0)) {
+    // A complete subset of the two-hand pool can coexist with a drawn flower.
+    // Only an actual Auto Win above takes priority over replacing it.
+    if (autoFlower.checked && !autoFlower.parentElement.hidden) {
         const flower = offered.findIndex(a => a.kind === 'flower');
         if (flower >= 0) return act(flower);
     }
