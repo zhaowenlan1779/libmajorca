@@ -24,6 +24,8 @@ SichuanMahjongOptions SichuanPreset(std::string_view Id) {
 }
 
 MCRMahjongOptions MCRPreset(std::string_view Id) {
+    if (Id == "twohand")
+        return MCRMahjongOptions::TwoHand();
     if (Id == "mcr98")
         return MCRMahjongOptions::China1998();
     if (Id == "mil")
@@ -88,31 +90,45 @@ struct Form {
     }
 
     void Apply(MCRMahjongOptions& R) {
-        R.Cycles = Number("length", "Rounds of four deals", R.Cycles, 1, 64);
+        if (R.IsTwoHand())
+            R.Seats = Number("seats", "Seats", R.Seats, 2, 3);
+        R.Cycles = Number("length", R.IsTwoHand() ? "Rounds" : "Rounds of four deals", R.Cycles, 1, 64);
         R.bDeclarePatterns = Flag("declarePatterns", "Declare patterns after Ron or Tsumo",
                                   R.bDeclarePatterns);
         R.MinimumPoints =
             Number("minimum", "Minimum points before flowers", R.MinimumPoints, 0, 1000);
-        R.BasePayment = Number("base", "Base payment from each player", R.BasePayment, 0, 1000);
-        Disclosure(R);
+        R.BasePayment = Number("base", R.IsTwoHand() ? "Base award" : "Base payment from each player",
+                               R.BasePayment, 0, 1000);
+        if (R.IsTwoHand()) {
+            R.bRevealAllHandsAtGameEnd = Flag("revealAllHands", "Reveal all hands at deal end", false);
+            R.Patterns.ChickenPoints = Number("chicken", "Chicken Hand", R.Patterns.ChickenPoints, 1, 1000);
+            R.Patterns.SevenPairsPoints = Number("seven", "Seven Pairs", R.Patterns.SevenPairsPoints, 1, 1000);
+        } else
+            Disclosure(R);
         Group = "Calls";
         CallDisclosure(R);
         Group = "Below-minimum win";
-        int Policy =
-            Select("penalty", "Chonbo penalty", R.ChonboChanges[0] == -40 ? 1 : 2,
-                   {"Prevent declaration", "-40 / 0 / 0 / 0", "-30 / +10 / +10 / +10", "Custom"});
-        std::vector<int32> Custom{Number("offender", "Custom: offender", -40, -10000, 10000),
-                                  Number("next", "Custom: next player", 0, -10000, 10000),
-                                  Number("opposite", "Custom: opposite player", 0, -10000, 10000),
-                                  Number("previous", "Custom: previous player", 0, -10000, 10000)};
-        if (Policy == 0)
-            R.ChonboChanges.clear();
-        if (Policy == 1)
-            R.ChonboChanges = {-40, 0, 0, 0};
-        if (Policy == 2)
-            R.ChonboChanges = {-30, 10, 10, 10};
-        if (Policy == 3)
-            R.ChonboChanges = Custom;
+        if (R.IsTwoHand()) {
+            const int Penalty = Number("penalty", "Chonbo penalty", -R.ChonboChanges.front(), 0, 10000);
+            R.ChonboChanges.assign(R.Seats, 0);
+            R.ChonboChanges.front() = -Penalty;
+        } else {
+            int Policy =
+                Select("penalty", "Chonbo penalty", R.ChonboChanges[0] == -40 ? 1 : 2,
+                       {"Prevent declaration", "-40 / 0 / 0 / 0", "-30 / +10 / +10 / +10", "Custom"});
+            std::vector<int32> Custom{Number("offender", "Custom: offender", -40, -10000, 10000),
+                                      Number("next", "Custom: next player", 0, -10000, 10000),
+                                      Number("opposite", "Custom: opposite player", 0, -10000, 10000),
+                                      Number("previous", "Custom: previous player", 0, -10000, 10000)};
+            if (Policy == 0)
+                R.ChonboChanges.clear();
+            if (Policy == 1)
+                R.ChonboChanges = {-40, 0, 0, 0};
+            if (Policy == 2)
+                R.ChonboChanges = {-30, 10, 10, 10};
+            if (Policy == 3)
+                R.ChonboChanges = Custom;
+        }
         auto& O = R.Patterns;
         Group = "Pattern combinations";
         O.MixedKongPoints =
@@ -442,14 +458,15 @@ json::object RuleMenu(const RiichiMahjongOptions& House, int Humans) {
     Options.emplace_back(json::object{
         {"id", "zungjung"}, {"group", "Zung Jung"}, {"name", "Standard v3.3"},
         {"fields", std::move(F.Fields)}, {"values", std::move(F.Values)}});
-    for (auto Id : {"mcr98", "mil", "mcr"}) {
+    for (auto Id : {"mcr98", "mil", "mcr", "twohand"}) {
         auto R = MCRPreset(Id);
         Form Editor{Empty};
         Editor.Apply(R);
         const std::string_view Key = Id;
         Options.emplace_back(json::object{{"id", Id},
                                           {"group", "MCR"},
-                                          {"name", Key == "mcr98" ? "China 1998"
+                                          {"name", Key == "twohand" ? "Two-hand MCR"
+                                                   : Key == "mcr98" ? "China 1998"
                                                    : Key == "mil" ? "1998 + MIL 2025"
                                                                   : "WMO"},
                                           {"fields", std::move(Editor.Fields)},

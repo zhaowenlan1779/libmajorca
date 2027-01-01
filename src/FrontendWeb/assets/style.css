@@ -630,6 +630,8 @@ footer {
 .setOption[aria-pressed="true"]::after { content: "✓"; margin-left: auto; }
 #tilesPanel p { font-size: .85em; color: var(--muted); }
 #tilesPanel a { color: inherit; }
+#scoredHands { display: flex; flex-wrap: wrap; gap: .5em; }
+#penalty { color: var(--gold); }
 #log { padding: 0; list-style: none; margin-top: 1em; }
 #log li { padding: .55em 0; border-top: 1px solid #d7ead122; }
 #log li:first-child { color: var(--gold); }
@@ -901,30 +903,62 @@ footer {
 }
 .patternGroup + .patternGroup { border-top: 1px solid #c9bb8822; }
 .patternGroup b { position: absolute; left: 0; top: 1.12em; color: var(--gold); font-size: .9em; }
-.patternChoice { display: flex; max-width: 100%; }
+.patternChoice {
+    display: flex;
+    max-width: 100%;
+    --inset: .45em;
+    --remove-width: 2em;
+    --count-width: 1.75em;
+}
 .patternCount {
     display: inline-block;
-    width: 1.5em;
-    margin-left: .25em;
+    width: var(--count-width);
+    padding-left: .25em;
     color: var(--gold);
     font-weight: bold;
 }
-/* Let the remove button take over part of the padding without moving adjacent choices. */
-#patternDialog .patternChoice button:first-child { padding-inline: 1.45em; }
+/* Reserve the remove button's space in the unselected label's padding. */
+#patternDialog .patternChoice button:first-child {
+    padding-inline: calc(var(--inset) + var(--remove-width) / 2);
+}
 .patternCount:empty { display: none; }
-#patternDialog .patternChoice button:has(.patternCount:empty) { padding-inline: 2.325em; }
+#patternDialog .patternChoice button:has(.patternCount:empty) {
+    padding-inline: calc(var(--inset) + (var(--remove-width) + var(--count-width)) / 2);
+}
 #patternDialog .patternChoice.chosen button:first-child {
-    padding-inline: .45em;
+    padding-inline: var(--inset);
     border-radius: .65em 0 0 .65em;
     border-right-color: transparent;
     opacity: 1;
 }
 #patternDialog .patternRemove {
     padding: 0;
-    width: 2em;
+    width: var(--remove-width);
     flex: none;
     border-radius: 0 .65em .65em 0;
     font-weight: bold;
+}
+/* Keep short Chinese names compact. Counts sit on the edge of the button
+   so repeatable patterns take the same space as other names of equal length. */
+.patternGroup:lang(zh) { padding-left: 3em; column-gap: .3em; }
+.patternChoice:lang(zh) {
+    position: relative;
+    --inset: .2em;
+    --remove-width: 1.5em;
+    --count-width: 0em;
+}
+.patternChoice:lang(zh) .patternCount {
+    position: absolute;
+    left: -.2em;
+    top: -.45em;
+    width: auto;
+    padding-inline: .3em;
+    border-radius: 1em;
+    background: var(--gold);
+    color: #18312d;
+    font-size: .8em;
+    line-height: 1.25;
+    pointer-events: none;
 }
 #selectedPatterns, #patternTotal { color: var(--muted); }
 #selectedPatterns {
@@ -966,4 +1000,89 @@ footer {
 #rules details { scroll-margin-top: 70px; }
 @media (max-height: 740px), (max-width: 720px) {
     body:has(#menu:not([hidden])) header { inset: 0 0 auto; padding: 10px 3vw; background: #073c36; }
+}
+
+/* Two-hand MCR. Keep both rows inside the table edges. */
+#table[data-seats="2"], #table[data-seats="3"] {
+    --offset: max(8.5 * var(--u), 50vw - 77 * var(--u));
+}
+/* Keep the standard island. Nine tiles span one edge on a two-hand
+   table. With no side players the river can span twice that width. */
+#table:is([data-seats="2"], [data-seats="3"]) .river {
+    font-size: calc(2 * var(--half) / (9 + 8 * .032));
+}
+#table[data-seats="2"] .river { width: calc(4 * var(--half) + .032em); }
+#table[data-seats="2"] .river .row:nth-child(3) { max-width: none; }
+#table[data-seats="2"] .top .rack { top: calc(-43 * var(--u)); }
+#table[data-seats="2"] .bottom .dual .flowers { left: calc(50% - 48 * var(--u)); }
+#table[data-seats="2"] .top .call-notice { top: calc(-32 * var(--u)); }
+#table:has(.dual) .bottom .call-notice { top: calc(30 * var(--u)); }
+.rack.dual {
+    flex-direction: column;
+    font-size: min(3.5 * var(--u), 5.1vw);
+    gap: .36em;
+}
+.bottom .rack.dual {
+    top: calc(42 * var(--u));
+    font-size: min(5.75 * var(--u), 5.3vw);
+    touch-action: none;
+    user-select: none;
+    z-index: 1;
+}
+.dual .handLine {
+    min-height: 1.56em;
+    gap: .035em;
+    border-radius: .16em;
+    flex: none;
+    position: relative;
+    justify-content: center;
+}
+.bottom .dual .handLine {
+    font-size: min(1em, (97vw - 4rem) / var(--tiles));
+    width: calc(var(--tiles) * 1em);
+}
+.bottom .dual .activeHand { background: #00252035; }
+.bottom .dual .activeHand.target { background: #f7d58535; outline: 1px dashed var(--gold); }
+.dual [data-item] { cursor: grab; }
+.dual .swept::before, .dual .swept .tile::before {
+    outline: .065em solid var(--gold);
+    box-shadow: inset 0 0 0 .09em #e9b438, 0 0 .32em #ffcd4f;
+}
+.dual .swept { translate: 0 .12em; }
+.dual .activeHand + .activeHand .swept { translate: 0 -.12em; }
+.dual .swept:is(:hover,:focus-visible)::before,
+.dual .swept:is(:hover,:focus-visible) svg { translate: none; }
+.dual [data-item].moving { cursor: grabbing; z-index: 4; position: relative; pointer-events: none; }
+.dual [data-item].moving::before, .dual .moving .tile::before { outline: .05em solid var(--gold); }
+.bottom .dual .handLine .exposure { font-size: .92em; margin-left: .32em; align-self: center; }
+.bottom .dual .handLine .exposure:has(.stack) { font-size: .78em; align-self: end; }
+.dual .handWin, .dual .handCount, .dual .handAward {
+    position: absolute;
+    left: calc(100% + .25rem);
+    font-size: .9rem;
+    font-weight: 700;
+    padding: .38em .5em;
+    white-space: nowrap;
+}
+.dual .handWin { min-width: 2.65em; padding-inline: .35em; }
+.dual .handCount { color: var(--muted); }
+.dual .handAward { color: var(--gold); border-color: #e3c06c88; }
+.dual .scored { outline: 1px solid #f5d38c75; background: #bb993624; }
+.dual .scored .tile { pointer-events: none; }
+.dual .handLine.scored { cursor: pointer; }
+.player:not(.bottom) .dual .handAward { font-size: .48em; }
+.player .dual .flowers { font-size: .61em; bottom: calc(100% + .25em); }
+.bottom .dual .flowers { left: 0; }
+#handPopup { width: min(44rem, 94vw); text-align: center; }
+#handPopup::backdrop { background: #001611bd; }
+#handPopup form { float: right; }
+#actions .winHint { font-size: .92em; gap: .55em; white-space: nowrap; }
+.winHint .tile { font-size: 1.55em; }
+#quick:has([name=seats]) { grid-template-columns: .75fr .65fr 1.65fr; }
+@media (max-aspect-ratio: 4/5) {
+    .bottom .rack.dual { top: 28dvh; }
+    #table[data-seats="2"] .top .rack { top: -28dvh; }
+    .bottom .dual .handLine { margin-right: 3rem; }
+    #table:has(.dual) .bottom .call-notice { top: 18dvh; }
+    .dual .handWin, .dual .handAward { font-size: .8rem; }
 }

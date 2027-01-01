@@ -5,12 +5,17 @@
 #include "Core/WinMatcher/Patterns/MCRPatterns.h"
 
 struct MCRMahjongOptions {
+    // Four seats use ordinary MCR. Two or three use the two-hand variant.
+    int32 Seats = 4;
+    static MCRMahjongOptions TwoHand(int32 Seats = 3);
+    bool IsTwoHand() const { return Seats != 4; }
     int32 Cycles = 4;
     std::optional<uint32> Seed;
     MCRPatternOptions Patterns = MCRPatternOptions::World();
     int32 MinimumPoints = 8;
     int32 BasePayment = 8;
-    // Offender, then the next three seats in play order. Empty prevents under-minimum declarations.
+    // Offender, then remaining seats in play order. Empty prevents under-minimum declarations.
+    // In two-hand play only the offender may lose points.
     std::vector<int32> ChonboChanges{-30, 10, 10, 10};
     bool bDeclarePatterns = false;
     bool bDeferWinScoreDisclosure = false;
@@ -25,7 +30,7 @@ struct MCRMahjongOptions {
     CommonMahjongOptions Common() const;
 };
 
-class MCRMahjong final : public CommonMahjong {
+class MCRMahjong : public CommonMahjong {
 public:
     MCRMahjong(const MCRMahjongOptions&, CommonMahjongMatch&, FGameInfo);
     Penalty ValidateDiscards(int32, const std::vector<FTile>&, const std::vector<TileOrientation>&,

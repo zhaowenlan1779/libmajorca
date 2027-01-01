@@ -138,6 +138,134 @@ TEST_CASE("MCR defends late with a poor hand but pushes a scoring wait", "[AI][M
     CHECK(Index(T.Discard("123m456p789s666p1z9m", 0)) == Id("1m"));
 }
 
+namespace {
+struct TwoHandPosition {
+    struct Frontend final : MahjongFrontend {
+        void ProcessCommand(Command) override {}
+        void ProcessEvent(const FTranscriptEvent&) override {}
+    };
+    MahjongClientSystem Client;
+    MCRMahjongOptions Rules;
+    MCRMahjongPlayer View{Rules, Client};
+
+    explicit TwoHandPosition(int Minimum = 12) : Rules([&] {
+        auto Options = MCRMahjongOptions::TwoHand();
+        Options.MinimumPoints = Minimum;
+        return Options;
+    }()) {
+        Client.SelfPlayerIdx = 0;
+        Client.Frontend = std::make_unique<Frontend>();
+        View.GameInfo.PlayerStates.resize(3);
+        View.GameInfo.CommonData.PlayerSeats = {0, 1, 2};
+        View.GameInfo.WallIndex = View.GameInfo.TotalNumTiles - View.GameInfo.TotalRetainTiles - 53;
+    }
+
+    void Threat() {
+        // West has publicly won once and has only a pair wait left.
+        View.Transcript.push_back({.Type = Event::Pick, .Player = 2, .Tiles = {FTile{}}});
+        auto& Other = View.GameInfo.PlayerStates[2].Hand;
+        Other.PureHand.resize(28);
+        static_cast<MahjongPlayer&>(View).ProcessEvent({
+            .Type = Event::Win, .Player = 2, .Tiles = ParseTilesSpec("123456789s456p44z"),
+            .Data = {static_cast<int>(CallType::Tsumo), 0, 14},
+            .ScoreChanges = {0, 0, 42}, .bIsLastPickedTile = true, .WinSourceIndex = 0});
+        Other.PureHand.resize(1);
+        Other.Exposures = {MakeExposure(ExposureType::Chow, "123p"),
+                           MakeExposure(ExposureType::Chow, "456p"),
+                           MakeExposure(ExposureType::Chow, "789p"),
+                           MakeExposure(ExposureType::Pung, "777z")};
+    }
+
+    FTranscriptEvent Choose(std::string_view Tiles, std::string_view Offered = {}) {
+        auto& H = View.GameInfo.PlayerStates[0].Hand;
+        H.PureHand = ParseTilesSpec(Tiles);
+        const bool Draw = Offered.empty();
+        REQUIRE(H.PureHand.size() == (Draw ? 28 : 27));
+        View.NextDiscardPlayer = Draw ? 0 : -1;
+        View.NextPickPlayer = Draw ? -1 : 0;
+        if (Draw)
+            View.Transcript.push_back({.Type = Event::Pick, .Player = 0, .Tiles = {H.PureHand.back()}});
+        else {
+            auto& River = View.GameInfo.PlayerStates[2].Discards;
+            River = {ParseTilesSpec(Offered), {TileOrientation::Normal}};
+            View.Transcript.push_back({.Type = Event::Discard, .Player = 2, .Tiles = River.Tiles});
+        }
+        View.UpdateAllowedCalls();
+        using Command = MahjongFrontend::Command;
+        auto Move = MCRAI::Choose(View, 0, Draw ? Command::ReadyForDiscard : Command::ReadyForCall, Rules);
+        REQUIRE(Move);
+        return *Move;
+    }
+};
+} // namespace
+
+TEST_CASE("Two-hand MCR saves a valuable complete hand until the race becomes urgent", "[AI][MCR][TwoHand]") {
+    TwoHandPosition T;
+    const auto Pool = "11122233344455m1479p1479s123456z";
+    SECTION("Preserve the whole flush while improving the scattered remainder") {
+        auto Move = T.Choose(Pool);
+        REQUIRE(Move.Type == Event::Discard);
+        CHECK(Move.Tiles.front().Suit != TileSuit::Characters);
+    }
+    SECTION("Take the guaranteed points against an opponent showing four sets after a win") {
+        T.Threat();
+        auto Move = T.Choose(Pool);
+        REQUIRE(Move.Type == Event::Call);
+        CHECK(Move.Data.front() == static_cast<int>(CallType::Tsumo));
+    }
+    SECTION("Do not run out the wall waiting for a second hand") {
+        T.View.GameInfo.WallIndex += 51;
+        auto Move = T.Choose(Pool);
+        REQUIRE(Move.Type == Event::Call);
+        CHECK(Move.Data.front() == static_cast<int>(CallType::Tsumo));
+    }
+    SECTION("Take the win if postponing loses the single wait needed for the minimum") {
+        // Pure Straight, Fully Concealed Hand, Mixed Double Chow and One
+        // Voided Suit give 22 fan. Only the real draw adds Single Wait.
+        const auto SingleWait = "123456789m123p5z468p124679s12346z5z";
+        TwoHandPosition LowerMinimum(22);
+        CHECK(LowerMinimum.Choose(SingleWait).Type == Event::Discard);
+        TwoHandPosition HighMinimum(23);
+        auto Move = HighMinimum.Choose(SingleWait);
+        REQUIRE(Move.Type == Event::Call);
+        CHECK(Move.Data.front() == static_cast<int>(CallType::Tsumo));
+    }
+    SECTION("With two completed hands the smaller one scores first") {
+        auto Move = T.Choose("11122233344455m123456789p123s11z");
+        REQUIRE(Move.Type == Event::Call);
+        CHECK(Move.Data[1] == ((1 << 14) - 1) << 14);
+    }
+}
+
+TEST_CASE("Two-hand MCR distinguishes a replaceable Ron from a scarce win", "[AI][MCR][TwoHand]") {
+    TwoHandPosition T;
+    SECTION("Secure a pure straight by Chow and keep the rest flexible") {
+        auto Move = T.Choose("12345678m123p55z25889p14589s1167z", "9m");
+        REQUIRE(Move.Type == Event::Call);
+        REQUIRE(Move.Data.front() == static_cast<int>(CallType::Chow));
+        static_cast<MahjongPlayer&>(T.View).ProcessEvent(Move);
+        auto Discard = MCRAI::Choose(T.View, 0, MahjongFrontend::Command::ReadyForDiscard, T.Rules);
+        REQUIRE(Discard);
+        REQUIRE(Discard->Type == Event::Discard);
+        CHECK(Discard->Tiles.front().Suit != TileSuit::Characters);
+    }
+    SECTION("Take a Ron immediately when the saved flush can score second") {
+        auto Move = T.Choose("11122233344455m12345678p123s11z", "9p");
+        REQUIRE(Move.Type == Event::Call);
+        REQUIRE(Move.Data.front() == static_cast<int>(CallType::Ron));
+        CHECK(Move.Data[1] == ((1 << 13) - 1) << 14);
+    }
+    SECTION("Do not take a smaller Ron that breaks a completed flush") {
+        auto Move = T.Choose("11122233344455m1479p1479s12345z", "6m");
+        CHECK(Move.Type == Event::Pass);
+    }
+    SECTION("Take a scarce Thirteen Orphans wait with no exposure available") {
+        auto Move = T.Choose("19m19s19p1123456z224488m335779p24s", "7z");
+        REQUIRE(Move.Type == Event::Call);
+        CHECK(Move.Data.front() == static_cast<int>(CallType::Ron));
+    }
+}
+
 TEST_CASE("Riichi hand distance includes exposures and special forms", "[AI]") {
     // Open-hand positions from the original ComputeShanTen tests.
     CHECK(Distance("23m407s", 3) == 1);

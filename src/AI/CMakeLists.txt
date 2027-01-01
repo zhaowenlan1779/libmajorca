@@ -2,6 +2,8 @@ add_library(majorca_ai STATIC
     Analysis.h
     MCRAI.h
     MCRAI.cpp
+    MCRStrategy.h
+    TwoHandAI.cpp
     ZungJungAI.h
     ZungJungAI.cpp
     SichuanAI.h

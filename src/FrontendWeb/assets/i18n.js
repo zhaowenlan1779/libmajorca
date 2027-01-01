@@ -210,6 +210,16 @@ const patterns = {
 };
 
 const labels = {
+    "Drag tiles or whole sets between rows. Right-click a tile to switch rows, or hold the right button and sweep across several tiles to move them together. The draw can change rows but stays separate. Use the win button beside a complete hand. After your first win, win again or discard. After a first Tsumo, you may also declare a kong or replace a flower. Tap a score to inspect a completed hand.": "可在两行间拖动单张牌或整组副露。右键单击可将牌移到另一行，按住右键划过多张牌，松开即可一起移动。刚摸的牌可换行，但须单独放置。点击成牌一行旁的“和”即可和牌。第一手和牌后可立即再和或出牌，若第一手是自摸和，还可开杠或补花。点击得分可查看已和的牌。",
+    "Two-hand MCR": "双手国标",
+    "Two or three players, based on 1998 + MIL 2025. Make two hands from one pool. Only the winner scores, with double points for the second win.": "两人或三人对局，采用 1998 + MIL 2025 规则。自由调配两手牌，和牌者单独得分，第二手得分翻倍。",
+    "Seats": "人数",
+    "Rounds": "圈数",
+    "Base award": "和牌底分",
+    "Arrange a hand or pass": "请理牌或选择过",
+    "Check either row": "可调整两手牌",
+    "Scored hands": "计分记录",
+    "Accept the point penalty and continue playing?": "接受扣分并继续本局？",
     "East": "东",
     "South": "南",
     "West": "西",
@@ -370,7 +380,7 @@ const labels = {
     "At tables with manual scoring, a confirmed win opens the pattern list. Choose each pattern as many times as it applies. Flower Tiles covers all exposed flowers. Tap a selected pattern to remove one copy. Omitted points are forfeited. If you cannot reach the minimum before flowers, select Accept Chonbo on tables with a penalty.": "若需手动计番，确认和牌后会显示番种列表。按实际次数选择各番种，花牌只需选一次。点击已选番种可移除一次。漏报的番数不计分。若不计花牌时未达到起和番数，且本桌设有处罚，请选择“接受错和处罚”。",
     "Select Flower to expose one flower and draw a replacement. Pass to keep your remaining flowers at the start of the deal.": "选择“补花”可亮出一张花牌并补摸一张。开局时选择“过”可保留其余花牌。",
     "replaces every flower when possible, including any drawn as replacements.": "会在可以补花时立即补花，补到花牌也会继续补。",
-    "Automatic play settings reset each deal.": "每局开始时重置自动操作选项。",
+    "Auto flower stays on until you turn it off or leave the table. Other automatic play settings reset each deal.": "自动补花开启后会一直生效，直到你手动关闭或离开牌桌。其他自动操作选项每局重置。",
     "Zung Jung": "中庸麻雀",
     "Win with four sets and a pair, Seven Pairs or Thirteen Orphans. Four sequences score 5 points with any pair, even with open calls. A hand without patterns scores 1 unless the table requires 5.": "四组面子加一对将牌、七对子或十三幺九都可以和牌。四组顺子配任意将牌即为平和，计 5 分，副露也可。若本桌不要求 5 分起和，无番的鸡和计 1 分。",
     "On Tsumo each opponent pays the hand value. On Ron each pays up to the shared threshold (normally 25). The responsible player pays the rest.": "自摸时每家支付和牌分数。点和时每家支付至分担上限（通常为 25 分），超出部分由责任家承担。",

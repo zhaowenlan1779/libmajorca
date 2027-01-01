@@ -3,6 +3,7 @@ import { tile, tileName, tileZh } from './tiles.js';
 
 const $ = selector => document.querySelector(selector);
 const summaries = {
+    twohand: 'Two or three players, based on 1998 + MIL 2025. Make two hands from one pool. Only the winner scores, with double points for the second win.',
     mcr98: 'Original Chinese competition rules. Strict Seven Pairs combinations and separate points for a mixed pair of kongs.',
     mil: 'The 1998 rules with MIL trial clarifications. Mixed kongs score 5 points.',
     mcr: 'Modern competition rules. Mixed kongs score 6 and two concealed kongs score 8. Flowers do not count toward the minimum.',
@@ -93,7 +94,23 @@ export function showMenu(menu, send) {
     $('#menuError').textContent = '';
     $('#sample').replaceChildren(...['1s','5m','6z'].map(code => tile(code)));
     let preset, values;
+    function playerCounts(seats) {
+        if (humans.options.length === seats) return;
+        const selected = Math.min(seats, Number(humans.value));
+        humans.replaceChildren();
+        for (let i = 1; i <= seats; ++i) {
+            const option = new Option('', i);
+            const bots = seats - i;
+            const label = (i === 1 ? 'You' : i + ' players') +
+                (bots ? ' + ' + bots + (bots === 1 ? ' bot' : ' bots') : '');
+            const cn = (i === 1 ? '你' : i + ' 位玩家') + (bots ? '和 ' + bots + ' 位电脑玩家' : '');
+            setText(option, label, cn);
+            humans.add(option);
+        }
+        humans.value = selected;
+    }
     function changed() {
+        playerCounts(values.seats === undefined ? 4 : values.seats === 2 ? 2 : 3);
         const count = Object.keys(values).filter(key =>
             JSON.stringify(values[key]) !== JSON.stringify(preset.values[key])).length;
         $('#resetRules').disabled = count === 0;
@@ -106,13 +123,14 @@ export function showMenu(menu, send) {
         setText($('#description'), summaries[next.id]);
         for (const item of $('#presets').querySelectorAll('button'))
             item.setAttribute('aria-pressed', item.dataset.preset === next.id);
-        $('#quick [name=length]')?.parentElement.remove();
+        for (const input of document.querySelectorAll('#quick [name=length], #quick [name=seats]'))
+            input.parentElement.remove();
         const active = original(editor.querySelector('details[open] summary'));
         editor.replaceChildren();
         const groups = new Map();
         for (const field of next.fields ?? menu.fields) {
             const row = control(field, values, changed);
-            if (field.key === 'length') {
+            if (field.key === 'length' || field.key === 'seats') {
                 $('#quick').prepend(row);
                 continue;
             }

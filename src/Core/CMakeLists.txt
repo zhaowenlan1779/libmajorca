@@ -49,6 +49,8 @@ add_library(majorca STATIC
     Rules/SichuanMahjong.h
     Rules/ZungJungMahjong.cpp
     Rules/MCRMahjong.cpp
+    Rules/TwoHandMCR.cpp
+    Rules/TwoHandSearch.cpp
     Rules/ZungJungMahjong.h
     Rules/MCRMahjong.h
     WinMatcher/ZungJungWinMatcher.cpp

@@ -3,7 +3,7 @@
 #include <boost/uuid/random_generator.hpp>
 #include <boost/uuid/uuid_io.hpp>
 #include "AI/MCRAI.h"
-#include "Core/WinMatcher/MCRWinMatcher.h"
+#include "Core/Rules/TwoHandMCR.h"
 #include "AI/RiichiAI.h"
 #include "AI/SichuanAI.h"
 #include "AI/ZungJungAI.h"
@@ -54,7 +54,9 @@ Table::Table(Sender Output, int32 NumHumans, Ruleset Options,
     const auto* Riichi = std::get_if<RiichiMahjongOptions>(&Rules);
     const auto* MCR = std::get_if<MCRMahjongOptions>(&Rules);
     const auto* Zung = std::get_if<ZungJungMahjongOptions>(&Rules);
-    if (Humans < 1 || Humans > 4 || (Riichi && Riichi->CommonOptions.NumPlayers != 4))
+    const auto Seats = MCR ? MCR->Seats : 4;
+    Clients = std::vector<MahjongClientSystem>(Seats);
+    if (Humans < 1 || Humans > Seats || (Riichi && Riichi->CommonOptions.NumPlayers != 4))
         throw std::invalid_argument("Expected one to four human players");
     Server.Server = std::make_unique<Router>(*this);
     if (Riichi)
@@ -67,7 +69,7 @@ Table::Table(Sender Output, int32 NumHumans, Ruleset Options,
         Server.Backend = std::make_unique<SichuanMahjongMatch>(std::get<SichuanMahjongOptions>(Rules), Server);
     namespace P = RiichiAI::Profiles;
     constexpr std::array Profiles{P::Aggressive, P::Balanced, P::Defensive};
-    for (int32 I = 0; I < 4; ++I) {
+    for (int32 I = 0; I < Seats; ++I) {
         auto& Client = Clients[I];
         Client.SelfPlayerIdx = I;
         if (Riichi)
@@ -110,6 +112,19 @@ void Table::Message(Peer Id, std::string_view Text) {
     Request(Id, Packet.as_object());
 }
 
+// The two masks refer to the player's original loose tiles and exposures.
+// No row numbers or row assignments are stored on the table.
+static bool SelectHand(FTranscriptEvent& Call, const json::value& Selection) {
+    if (!Selection.is_array() || Selection.as_array().size() != 2)
+        return false;
+    for (const auto& Mask : Selection.as_array()) {
+        if (!Mask.is_int64() || Mask.as_int64() < 0 || Mask.as_int64() >= (1 << 28))
+            return false;
+        Call.Data.push_back(static_cast<int32>(Mask.as_int64()));
+    }
+    return true;
+}
+
 void Table::Request(Peer Id, const json::object& Msg) {
     const auto* Type = Msg.if_contains("type");
     const auto Player = Find(Id);
@@ -123,6 +138,24 @@ void Table::Request(Peer Id, const json::object& Msg) {
             return Error(Id, "Invalid join");
         return Join(Id, Token->as_string(), Native && Native->as_bool());
     }
+    if (Type && *Type == "checkHand" && Player >= 0 && Started && IsTwoHand()) {
+        const auto& S = Human(Player);
+        const auto* Index = Msg.if_contains("index");
+        const auto* Turn = Msg.if_contains("turn");
+        const auto* Revision = Msg.if_contains("revision");
+        const auto* Selection = Msg.if_contains("selection");
+        if (!Index || !Index->is_int64() || Index->as_int64() < 0 ||
+            static_cast<std::size_t>(Index->as_int64()) >= S.Actions.size() ||
+            !Turn || *Turn != S.Turn || !Revision || !Revision->is_int64() || !Selection)
+            return;
+        auto Attempt = S.Actions[Index->as_int64()].Event;
+        if (S.Actions[Index->as_int64()].Kind() != "win" || !SelectHand(Attempt, *Selection))
+            return;
+        const auto& View = static_cast<const MCRMahjongPlayer&>(*Clients[Player].Player);
+        const auto& Matcher = static_cast<const TwoHandMatcher&>(View.GetWinMatcher());
+        return Send(Id, json::serialize(json::object{{"type", "handCheck"}, {"turn", S.Turn},
+             {"revision", *Revision}, {"valid", Matcher.Valid(Attempt)}}));
+    }
     if (Type && *Type == "act" && Player >= 0 && Started) {
         const auto* Turn = Msg.if_contains("turn");
         const auto* Index = Msg.if_contains("index");
@@ -133,7 +166,14 @@ void Table::Request(Peer Id, const json::object& Msg) {
     Error(Id, "Unexpected message");
 }
 
+bool Table::IsTwoHand() const {
+    const auto* MCR = std::get_if<MCRMahjongOptions>(&Rules);
+    return MCR && MCR->IsTwoHand();
+}
+
 void Table::Join(Peer Id, std::string_view Token, bool Native) {
+    if (Native && IsTwoHand())
+        return Error(Id, "Custom tables require the browser client");
     for (int32 I = 0; I < Humans; ++I) {
         auto& S = Human(I);
         if (S.Token != Token)
@@ -226,7 +266,10 @@ void Table::Act(int32 Player, std::int64_t Turn, std::int64_t Index,
     }
     if (Patterns)
         return Error(S.Id, "Unexpected pattern declaration");
-    if (Choice.Exchange) {
+    if (IsTwoHand() && Choice.Kind() == "win") {
+        if (!Selection || !SelectHand(Input, *Selection))
+            return Error(S.Id, "Invalid choice");
+    } else if (Choice.Exchange) {
         const auto Count = static_cast<std::size_t>(Choice.Exchange->ExchangeCount);
         if (!Selection || !Selection->is_array() || Selection->as_array().size() != Count)
             return Error(S.Id, "Incorrect number of tiles");
@@ -289,10 +332,20 @@ void Table::Flush() {
                 Item["patterns"] = std::move(Menu);
                 Item["allowChonbo"] = Matcher.AllowsChonbo();
                 Item["minimum"] = std::get<MCRMahjongOptions>(Rules).MinimumPoints;
-                const auto& Source = View.Transcript[View.Transcript.back().WinSourceIndex];
-                if (Source.Type != TranscriptEventType::Pick)
-                    Item["ron"] = TileName(Source.Tiles.back());
+                if (const auto* Two = dynamic_cast<const TwoHandMatcher*>(&Matcher)) {
+                    const auto Claim = Two->Select(*Two->Locked).value();
+                    Item["selected"] = json::array{Two->Locked->Data[1], Two->Locked->Data[2]};
+                    Item["usedDraw"] = Claim.Last && !Claim.Ron;
+                    if (Claim.Ron)
+                        Item["ron"] = TileName(*Claim.Last);
+                } else {
+                    const auto& Source = View.Transcript[View.Transcript.back().WinSourceIndex];
+                    if (Source.Type != TranscriptEventType::Pick)
+                        Item["ron"] = TileName(Source.Tiles.back());
+                }
             }
+            if (IsTwoHand() && A.Kind() == "win" && A.Event.Data.front() == static_cast<int>(CallType::Ron))
+                Item["ron"] = TileName(View.Transcript.back().Tiles.back());
             if (A.Exchange) {
                 Item["count"] = A.Exchange->ExchangeCount;
                 Item["sameSuit"] = A.Exchange->bSameSuit;
@@ -318,7 +371,7 @@ void Table::Flush() {
 void Table::Tick() {
     if (!Started)
         return;
-    for (int32 I = Humans; I < 4; ++I) {
+    for (int32 I = Humans; I < static_cast<int32>(Clients.size()); ++I) {
         std::optional<FTranscriptEvent> Input;
         if (!std::holds_alternative<RiichiMahjongOptions>(Rules)) {
             auto& Seat = static_cast<Table::Seat&>(*Clients[I].Frontend);

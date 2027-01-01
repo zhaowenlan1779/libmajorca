@@ -1,15 +1,13 @@
 #include "AI/MCRAI.h"
 
+#include "AI/MCRStrategy.h"
+
 #include <algorithm>
 #include <bit>
-#include "Core/WinMatcher/MCRWinMatcher.h"
-#include "Core/WinMatcher/RiichiShanten.h"
 
 namespace MCRAI {
-namespace {
+namespace Strategy {
 using namespace RiichiHand;
-using Event = TranscriptEventType;
-using Sets = std::vector<FExposure>;
 
 // The six ways to assign 147, 258 and 369 to the suits.
 constexpr auto Knitted = [] {
@@ -147,7 +145,7 @@ int AllTypesNeed(const Counts& Hand, const Counts& Left, const int Fixed[5]) {
 // Compare alternative routes rather than adding mutually exclusive fan.
 // Need counts missing tiles in the target groups, not ordinary shanten.
 double Plans(const Counts& Hand, const Sets& Fixed, const Counts& Left, int Minimum, int Seat,
-             int Round) {
+             int Round, int SevenPairs) {
     int Locked[5]{}, Suits[5]{};
     unsigned Chows = 0;
     int Formed = 0, Pairs = 0, Trips = 0, HonorPoints = 0, LoneHonors = 0;
@@ -228,69 +226,17 @@ double Plans(const Counts& Hand, const Sets& Fixed, const Counts& Left, int Mini
             Route(13 - Suits[S] - Suits[3] - Suits[4] + LoneHonors, 6);
     }
     if (!Formed)
-        Route(7 - Pairs, 24);
+        Route(7 - Pairs, SevenPairs);
     if (!Chows)
         Route(13 - 3 * Trips - 2 * LivePairs, 6);
     return Best + .18 * Next + 6 * HonorPoints;
 }
 
-// Score hypothetical ordinary wins on a separate view. In particular, never
-// inherit a kong draw, a robbed kong or the current player's last-tile bonus.
-struct WaitProjection : MahjongGameView {
-    const MahjongGameView& Source;
-    MCRWinMatcher Matcher;
-    WaitProjection(const MahjongGameView& View, const MCRMahjongOptions& Rules)
-        : Source(View), Matcher(*this, Rules) {
-        Transcript.resize(1);
-    }
-    const std::vector<FTile>& AllTiles() const override {
-        return Source.AllTiles();
-    }
-    const std::vector<FTile>& WallTiles() const override {
-        return Source.WallTiles();
-    }
-
-    // The current discard will move into the claimed set. Count it once.
-    void Prepare(int P, const Sets& Fixed, int Discard, bool Claim) {
-        GameInfo = Source.GameInfo;
-        GameInfo.PlayerStates[P].Hand.Exposures = Fixed;
-        if (Claim) {
-            auto& River = GameInfo.PlayerStates[Source.Transcript.back().Player].Discards;
-            if (!River.TileOrientations.empty())
-                River.TileOrientations.back() = TileOrientation::Taken;
-        }
-        auto& River = GameInfo.PlayerStates[P].Discards;
-        if (Discard >= 0) {
-            River.Tiles.push_back(TileAt(Discard));
-            River.TileOrientations.push_back(TileOrientation::Normal);
-        }
-    }
-
-    int Score(int P, const Counts& Complete, int Wait, bool Draw) {
-        FHand Hand;
-        Hand.Exposures = GameInfo.PlayerStates[P].Hand.Exposures;
-        for (int I = 0; I < 34; ++I)
-            Hand.PureHand.insert(Hand.PureHand.end(), Complete[I], TileAt(I));
-        auto& River = GameInfo.PlayerStates[(P + 3) % 4].Discards;
-        if (!Draw) {
-            River.Tiles.push_back(TileAt(Wait));
-            River.TileOrientations.push_back(TileOrientation::Normal);
-        }
-        Transcript.front().Type = Draw ? Event::Pick : Event::Discard;
-        const auto Win = Matcher.ScoreWin(P, Hand, TileAt(Wait));
-        if (!Draw) {
-            River.Tiles.pop_back();
-            River.TileOrientations.pop_back();
-        }
-        return Win ? Win->BaseScore : 0;
-    }
-};
-
 // MCR has no furiten. A recently passed discard is evidence, never a guarantee.
 // Look for exposed flushes, missing chows, and opponents down to a pair.
 double Risk(int I, int P, const MahjongGameView& View, const Counts& Left) {
     double Total = 0;
-    for (int Other = 0; Other < 4; ++Other) {
+    for (int Other = 0; Other < static_cast<int>(View.GameInfo.PlayerStates.size()); ++Other) {
         const auto& Player = View.GameInfo.PlayerStates[Other];
         if (Other == P || Player.bDisqualified)
             continue;
@@ -344,11 +290,13 @@ double Risk(int I, int P, const MahjongGameView& View, const Counts& Left) {
     }
     return Total;
 }
-} // namespace
+} // namespace Strategy
 
 std::optional<FTranscriptEvent> Choose(const CommonMahjongPlayer& View, int32 P,
                                        MahjongFrontend::Command Cmd, const MCRMahjongOptions& Rules,
                                        const Weights& W) {
+    using namespace Strategy;
+    using namespace RiichiHand;
     using Command = MahjongFrontend::Command;
     if (Cmd == Command::ReadyForPatterns) {
         const auto& Matcher = static_cast<const MCRWinMatcher&>(View.GetWinMatcher());
@@ -360,15 +308,32 @@ std::optional<FTranscriptEvent> Choose(const CommonMahjongPlayer& View, int32 P,
     if (Cmd != Command::ReadyForDiscard && Cmd != Command::ReadyForCall)
         return {};
     const auto Calls = View.GetAllowedCalls();
-    for (const auto& [Type, Allowed] : Calls) {
-        if (Type == CallType::Flower ||
-            (IsWinDeclaration(Type) && View.GetWinMatcher().ScoreWin(P)))
-            return Allowed.Calls.front().Event;
-    }
+    const auto* Two = dynamic_cast<const TwoHandMatcher*>(&View.GetWinMatcher());
     const auto& Info = View.GameInfo;
     const auto& Hand = Info.PlayerStates[P].Hand;
     const auto Held = CountTiles(Hand.PureHand);
-    const auto Left = Remaining(Info, Held);
+    auto Left = Remaining(Info, Held);
+    if (Two) {
+        const auto Revealed = WaitProjection::CompletedTiles(*Two);
+        for (int I = 0; I < 34; ++I)
+            Left[I] = std::max(0, Left[I] - Revealed[I]);
+        if (!Two->Wins(P))
+            return ChooseFromPool(View, *Two, P, Cmd, Calls, Held, Left, Rules);
+    }
+    for (const auto& [Type, Allowed] : Calls) {
+        if (Type == CallType::Flower)
+            return Allowed.Calls.front().Event;
+        if (IsWinDeclaration(Type)) {
+            if (Two) {
+                // Only one hand remains. Use the whole pool and check its minimum.
+                if (auto Claim = Two->Find(P, Type)) {
+                    if (auto Win = Two->Evaluate(*Claim); Win && Two->MeetsMinimum(*Win))
+                        return Claim;
+                }
+            } else if (View.GetWinMatcher().ScoreWin(P))
+                return Allowed.Calls.front().Event;
+        }
+    }
     const int Seat = 27 + Info.CommonData.PlayerSeats[P];
     const int Round = 27 + (Info.CommonData.SetIndex - 1) % 4;
     const int Wall = View.GetNumRemainingTiles();
@@ -382,7 +347,8 @@ std::optional<FTranscriptEvent> Choose(const CommonMahjongPlayer& View, int32 P,
         const int Formed = std::ranges::count_if(
             Fixed, [](const auto& A) { return A.Type != ExposureType::Flowers; });
         const int Away = Distance(N, Formed);
-        const double Plan = Plans(N, Fixed, Left, Rules.MinimumPoints, Seat, Round);
+        const double Plan = Plans(N, Fixed, Left, Rules.MinimumPoints, Seat, Round,
+                                  Rules.Patterns.SevenPairsPoints);
         double Value = -110 * Away + Bonus + W.Plans * Plan;
         const bool Open = std::ranges::any_of(Fixed, [](const auto& A) {
             return A.Type != ExposureType::Flowers && A.Type != ExposureType::ConcealedKong;

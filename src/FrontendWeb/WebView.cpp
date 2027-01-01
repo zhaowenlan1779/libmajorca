@@ -8,7 +8,7 @@
 #include <numeric>
 #include <boost/json.hpp>
 #include "Core/CommonMahjongPlayer.h"
-#include "Core/WinMatcher/MCRWinMatcher.h"
+#include "Core/Rules/TwoHandMCR.h"
 #include "Core/WinMatcher/Patterns/RiichiPatterns.h"
 #include "Core/WinMatcher/RiichiWinMatcher.h"
 #include "Core/WinMatcher/SichuanWinMatcher.h"
@@ -49,13 +49,13 @@ json::array River(const FDiscards& Discards) {
     return Out;
 }
 
-json::array Exposures(const FHand& Hand, const MahjongGameView& View, int32 Owner) {
+json::array Exposures(const FHand& Hand, const MahjongGameView& View, int32 Owner, bool Reveal = false) {
     const auto& Seats = View.GameInfo.CommonData.PlayerSeats;
     json::array Out;
     for (const auto& Exposure : Hand.Exposures) {
         auto Row = Tiles(Exposure.Tiles);
         int32 Called = -1;
-        if (Exposure.Type == ExposureType::ConcealedKong && !ShowAllKongTiles(View)) {
+        if (Exposure.Type == ExposureType::ConcealedKong && !Reveal && !ShowAllKongTiles(View)) {
             // Show the red five, if present, between the two tile backs.
             if (IsAka(Exposure.Tiles.front().Type))
                 Row[1] = Row.front();
@@ -65,7 +65,12 @@ json::array Exposures(const FHand& Hand, const MahjongGameView& View, int32 Owne
             Row.back() = "?";
         } else if (Exposure.CalledTileIndex >= 0) {
             // The position of the sideways tile identifies the supplier.
-            const auto Distance = (Seats[Owner] - Seats[Exposure.FromPlayer] + 4) % 4;
+            const int N = static_cast<int>(Seats.size());
+            int Distance = (Seats[Owner] - Seats[Exposure.FromPlayer] + N) % N;
+            if (N == 2)
+                Distance = 2;
+            else if (N == 3 && Distance == 2)
+                Distance = 3;
             Called = Distance == 3 && Exposure.Type == ExposureType::OpenKong ? 3 : Distance - 1;
             auto Tile = std::move(Row[Exposure.CalledTileIndex]);
             Row.erase(Row.begin() + Exposure.CalledTileIndex);
@@ -276,6 +281,23 @@ void ShowWinners(const CommonMahjongPlayer& Player, json::array& Players, bool E
     }
 }
 
+json::array TwoHandResults(const CommonMahjongPlayer& View, const TwoHandMatcher& Matcher) {
+    json::array Out;
+    for (auto& Entry : Matcher.Results()) {
+        json::array Fans;
+        for (auto& Fan : Entry.Score.Patterns)
+            Fans.emplace_back(json::object{{"name", MCRPatternName(Fan.PatternId)}, {"value", Fan.BaseScore}});
+        Out.emplace_back(json::object{
+            {"player", Entry.Player}, {"from", Entry.From}, {"number", Entry.Number},
+            {"award", Entry.Award}, {"points", Entry.Score.BaseScore}, {"mcr", true},
+            {"total", Entry.Score.BaseScore}, {"unit", "Points"}, {"yaku", std::move(Fans)},
+            {"hand", Tiles(Entry.Hand.PureHand)}, {"drawn", Entry.HasWinningTile},
+            {"exposures", Exposures(Entry.Hand, View, Entry.Player, true)},
+            {"dora", json::array{}}, {"ura", json::array{}}});
+    }
+    return Out;
+}
+
 json::object Result(const CommonMahjongPlayer& Player, const Names& Name, json::array& Ura,
                     const RiichiWinOptions* Rules, const SichuanWinMatcher* Sichuan,
                     const ZungJungWinMatcher* Zung, bool MCR) {
@@ -291,9 +313,12 @@ json::object Result(const CommonMahjongPlayer& Player, const Names& Name, json::
     }
     json::array Wins;
     std::vector<int32> Changes(Name.size());
+    const auto* Two = dynamic_cast<const TwoHandMatcher*>(&Player.GetWinMatcher());
+    if (Two)
+        Wins = TwoHandResults(Player, *Two);
     // Riichi deposits have already been debited during play. Aggregate the
     // settlements, including simultaneous ron and any wall payments.
-    for (const auto& Event : Player.Transcript) {
+    for (const auto& Event : Two ? Player.FullTranscript : Player.Transcript) {
         if (Rules && Event.Type != EventType::Win && Event.Type != EventType::GameEnd &&
             Event.Type != EventType::Chonbo)
             continue;
@@ -438,11 +463,12 @@ json::object WebView(const CommonMahjongPlayer& Player, int32 Self, int32 Humans
     }
     json::value Settlement;
     json::array Ura;
-    if (Ended || Sichuan)
+    const auto* Two = dynamic_cast<const TwoHandMatcher*>(&Player.GetWinMatcher());
+    if (!Two && (Ended || Sichuan))
         ShowWinners(Player, Players, Ended, Sichuan != nullptr);
     if (Ended)
         Settlement = Result(Player, Name, Ura, Rules, Sichuan, Zung, MCR);
-    return {{"round", Round},
+    json::object ResultView{{"round", Round},
             {"mcr", MCR},
             {"sichuan", Sichuan != nullptr},
             {"zungjung", Zung != nullptr},
@@ -458,6 +484,12 @@ json::object WebView(const CommonMahjongPlayer& Player, int32 Self, int32 Humans
             {"status", Ended ? Settlement.at("title") : json::value(Status(Player, Name))},
             {"result", std::move(Settlement)},
             {"finished", Player.HasMatchEnded()}};
+    if (Two) {
+        ResultView["twoHand"] = TwoHandResults(Player, *Two);
+        ResultView["autoSingle"] = Two->Wins(Self) == 1 && !Player.Transcript.empty() &&
+                                    Player.Transcript.back().Type != EventType::Win;
+    }
+    return ResultView;
 }
 
 } // namespace MajorcaWeb

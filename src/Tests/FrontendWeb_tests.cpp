@@ -178,10 +178,27 @@ TEST_CASE("Native and web clients play through a hand over real WebSockets") {
 TEST_CASE("Web settings round-trip preset rules and reject invalid overrides") {
     const auto House = StandardRiichiOptions();
     const auto Menu = RuleMenu(House, 2);
-    REQUIRE(Menu.at("presets").as_array().size() == 10);
+    REQUIRE(Menu.at("presets").as_array().size() == 11);
     for (const auto& Item : Menu.at("presets").as_array()) {
         const auto Id = Item.at("id").as_string();
         CHECK(Item.at("values").at("revealAllHands") == (Id == "sichuan2v2"));
+        if (Id == "twohand") {
+            auto R = ConfigureMCR(Item.at("values").as_object(), Id);
+            CHECK(R.Seats == 3);
+            CHECK(R.BasePayment == 24);
+            CHECK(R.MinimumPoints == 12);
+            CHECK(R.Patterns.ChickenPoints == 12);
+            CHECK(R.Patterns.SevenPairsPoints == 10);
+            const auto MIL = MCRPatternOptions::MIL2025();
+            CHECK(R.Patterns.MixedKongPoints == MIL.MixedKongPoints);
+            CHECK(R.Patterns.TwoConcealedKongPoints == MIL.TwoConcealedKongPoints);
+            CHECK(R.Patterns.ExcludeFullyConcealedHand == MIL.ExcludeFullyConcealedHand);
+            CHECK(R.Patterns.SevenPairsExtensions == MIL.SevenPairsExtensions);
+            CHECK(ConfigureMCR({{"seats", 2}, {"mixedKongs", 6}}, Id).Patterns.MixedKongPoints == 6);
+            CHECK(ConfigureMCR({{"seats", 2}}, Id).Common().NumGamesPerSet == 2);
+            CHECK_THROWS_AS(ConfigureMCR({{"seats", 4}}, Id), std::invalid_argument);
+            continue;
+        }
         if (Id == "mcr" || Id == "mcr98" || Id == "mil") {
             CHECK(Item.at("group") == "MCR");
             auto R = ConfigureMCR(Item.at("values").as_object(), Id);
@@ -547,6 +564,104 @@ TEST_CASE("An MCR web player can correct a rejected declaration on the same turn
         return;
     }
     FAIL("Expected a declaration from the web player");
+}
+
+TEST_CASE("Two-hand tables play full rounds with a private selection", "[MCR][TwoHand]") {
+    struct Prompt final : MahjongFrontend {
+        Command Pending{};
+        void ProcessEvent(const FTranscriptEvent&) override {}
+        void ProcessCommand(Command Next) override { Pending = Next; }
+    };
+    const int Seats = GENERATE(2, 3);
+    auto Options = MCRMahjongOptions::TwoHand(Seats);
+    Options.Cycles = 1;
+    Options.Seed = 19;
+    Options.bDeclarePatterns = GENERATE(false, true);
+    MahjongClientSystem Client;
+    Client.SelfPlayerIdx = 0;
+    Client.Player = std::make_unique<MCRMahjongPlayer>(Options, Client);
+    Client.Frontend = std::make_unique<Prompt>();
+    const auto& View = static_cast<const MCRMahjongPlayer&>(*Client.Player);
+    json::value State, Preview;
+    int Wins = 0, Deals = 0;
+    std::string Token;
+    Table Game([&](Peer, std::string Text) {
+        auto Msg = json::parse(Text);
+        INFO(Text.substr(0, 150));
+        REQUIRE(Msg.at("type") != "error");
+        if (Msg.at("type") == "welcome")
+            Token = Msg.at("token").as_string().c_str();
+        if (Msg.at("type") == "handCheck")
+            Preview = Msg;
+        if (Msg.at("type") == "state") {
+            for (const auto& Event : Msg.at("events").as_array())
+                Client.Player->ProcessEvent(Decode(Event));
+            State = std::move(Msg);
+        }
+    }, 1, Options, 0ms);
+    Game.Message(1, Join);
+    bool Reconnected = false;
+    for (int Step = 0; Step < 2000; ++Step) {
+        CAPTURE(Seats, Step, Options.bDeclarePatterns);
+        const auto& Board = State.at("view");
+        REQUIRE(Board.at("players").as_array().size() == static_cast<std::size_t>(Seats));
+        if (Board.at("finished") == true)
+            break;
+        const auto& Completed = Board.at("twoHand").as_array();
+        if (!Board.at("result").is_null() && Board.at("deal").as_int64() > Deals) {
+            ++Deals;
+            std::vector<int> Scores(Seats);
+            for (const auto& Award : Completed) {
+                ++Wins;
+                const int N = Award.at("number").as_int64();
+                REQUIRE(N >= 1);
+                const int Points = N * (24 + Award.at("points").as_int64());
+                CHECK(Award.at("award") == Points);
+                Scores[Award.at("player").as_int64()] += Points;
+            }
+            CHECK(Board.at("result").at("changes") == json::value_from(Scores));
+        }
+        if (State.at("actions").as_array().empty()) {
+            Game.Tick();
+            continue;
+        }
+        const auto Ready = static_cast<Prompt&>(*Client.Frontend).Pending;
+        auto Input = MCRAI::Choose(View, 0, Ready, Options);
+        REQUIRE(Input);
+        auto Offered = Choices(View, 0, Ready);
+        const bool Win = Input->Type == TranscriptEventType::Call &&
+            IsWinDeclaration(static_cast<CallType>(Input->Data.front()));
+        auto Data = Input->Data;
+        if (Win)
+            Input->Data.resize(1);
+        if (Ready == MahjongFrontend::Command::ReadyForPatterns)
+            Input->Data.clear();
+        auto It = std::ranges::find(Offered, *Input, &Choice::Event);
+        REQUIRE(It != Offered.end());
+        auto Submit = json::parse(Act(State, static_cast<int>(It - Offered.begin())));
+        if (Win) {
+            if (!Reconnected) {
+                Game.Disconnected(1);
+                Game.Message(1, json::serialize(json::object{{"type", "join"}, {"version", MajorcaNet::Version}, {"token", Token}}));
+                Reconnected = true;
+            }
+            json::array Selection{Data.at(1), Data.at(2)};
+            auto Check = Submit;
+            Check.at("type") = "checkHand";
+            Check.as_object()["revision"] = 1;
+            Check.as_object()["selection"] = Selection;
+            Game.Message(1, json::serialize(Check));
+            REQUIRE(Preview.at("valid") == true);
+            Submit.as_object()["indices"] = Selection;
+        }
+        if (Ready == MahjongFrontend::Command::ReadyForPatterns)
+            Submit.as_object()["patterns"] = json::value_from(Data);
+        Game.Message(1, json::serialize(Submit));
+    }
+    CHECK(Deals == Seats);
+    CHECK(Reconnected);
+    CHECK(Wins > 0);
+    REQUIRE(State.at("view").at("finished") == true);
 }
 
 TEST_CASE("MCR web tables play one complete cycle with bots", "[MCR]") {

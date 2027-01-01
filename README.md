@@ -52,6 +52,30 @@ Flowers do not count toward the minimum. An invalid list can be corrected,
 but the win cannot be withdrawn. On tables with penalties, even a hand below
 the minimum goes to the declaration menu. **Accept Chonbo** confirms the
 penalty, reveals the hand and disqualifies the player for the rest of the deal.
+
+### Two-hand MCR (双手国标)
+
+Choose **Two-hand MCR** in the web lobby and set **Seats** to two or three.
+Scoring starts from **1998 + MIL 2025**, with Chicken Hand worth 12 points
+and Seven Pairs worth 10. Each player starts with 27 tiles and aims to win twice.
+Drag tiles or entire sets between the rows, even with **Auto Arrange** on.
+Right-click to switch rows, or hold the right button and sweep across several
+tiles to move them together on release. The draw can switch
+rows but stays separate. A win button appears next to each complete row.
+If any arrangement can Ron, you can rearrange before claiming or passing.
+Auto win is paused while choosing between hands.
+
+A first win reveals and scores just that hand. Win again immediately or
+discard from the remaining 14 tiles. After a first Tsumo you may also make
+a kong or replace a flower. Neither is available immediately after Ron.
+Chow and Pung require a discard. A second win ends the deal.
+
+Only the winner gains points. The first award is 24 plus the hand value
+and the second is double. Each hand needs 12 points before flowers.
+Exposed flowers score again on the second hand. A below-minimum claim
+reveals only the attempted hand and costs 40 points by default. You stay
+in play. A failed Ron passes the claim, and a failed Tsumo requires a
+discard. See the [variant rules](MCR_TWO_HAND_PLAN.md) for details.
 With a zero-point minimum, an empty declaration wins the base payment and
 the Chonbo button is hidden.
 

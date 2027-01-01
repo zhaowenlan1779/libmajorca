@@ -4,6 +4,7 @@
 #include <spdlog/spdlog.h>
 #include "Core/Calls/Call.h"
 #include "Core/CommonMahjongPlayer.h"
+#include "Core/WinMatcher/WinMatcher.h"
 
 CommonMahjongPlayer::CommonMahjongPlayer(MahjongClientSystem& InSystem,
                                          CommonMahjongOptions InOptions)
@@ -80,7 +81,9 @@ void CommonMahjongPlayer::ProcessEvent(FTranscriptEvent Event) {
     if (Event.Type == TranscriptEventType::RevealDora) {
         return; // No change in turn ownership or available actions.
     }
-    if ((PendingNoGame && NextDiscardPlayer != -1) || Event.Type == TranscriptEventType::Win ||
+    if ((PendingNoGame && NextDiscardPlayer != -1) ||
+        (Event.Type == TranscriptEventType::Win &&
+         (Options.bSkipWinners || NextDiscardPlayer != System.SelfPlayerIdx)) ||
         (Event.Type == TranscriptEventType::Chonbo &&
          (NextDiscardPlayer != Event.Player || Options.NumDisqualifiedPlayersToEndGame == 1)) ||
         (Event.Type == TranscriptEventType::Call &&
@@ -143,6 +146,7 @@ void CommonMahjongPlayer::UpdateAllowedCalls() {
     CurrentAllowedCalls.clear();
     for (const auto& Entry : Rules.Calls) {
         if (!CanOfferCall(Entry.Type, *Entry.Handler) ||
+            (Rules.Matcher && !Rules.Matcher->AllowsCall(System.SelfPlayerIdx, Entry.Type)) ||
             !IsCallPermitted(*this, Entry.Ordering, System.SelfPlayerIdx)) {
             continue;
         }

@@ -1,6 +1,6 @@
 #include <catch2/generators/catch_generators.hpp>
 #include "Core/Calls/Call.h"
-#include "Core/WinMatcher/MCRWinMatcher.h"
+#include "Core/Rules/TwoHandMCR.h"
 #include "Tests/CoreTestTable.h"
 
 namespace {
@@ -842,5 +842,228 @@ TEST_CASE("MCR under-minimum declarations reveal, disqualify and continue", "[MC
     REQUIRE(M.ProcessInput(
         P, {.Type = Event::Discard, .Player = P, .Tiles = ParseTilesSpec("4z"), .Data = {0}}));
     CHECK(G.NextDiscardPlayer == (P + 1) % 4);
+}
+TEST_CASE("Two-hand MCR preserves only an unused draw across a win", "[MCR][TwoHand]") {
+    auto R = MCRMahjongOptions::TwoHand(2);
+    R.Seed = 10;
+    MahjongServerSystem System{std::make_unique<RecordingServer>(), nullptr};
+    Match M(R, System);
+    M.StartMatch();
+    M.PassFlowers();
+    auto& G = *M.Game;
+    const auto& Matcher = dynamic_cast<const TwoHandMatcher&>(G.GetWinMatcher());
+    auto& Hand = G.GameInfo.PlayerStates[0].Hand;
+    G.GameInfo.CommonData.PlayerSeats = {0, 1};
+    G.NextDiscardPlayer = 0;
+    G.NextPickPlayer = -1;
+    const auto Last = ParseTilesSpec("5z");
+    G.Transcript = {{.Type = Event::Call, .Player = 0, .Data = {static_cast<int>(CallType::ConcealedKong)}},
+                    {.Type = Event::Pick, .Player = 0, .Tiles = Last}};
+    Hand = {ParseTilesSpec("123m456p789s11z456m456s456p22255z"),
+            {Group(X::ConcealedKong, "7777z"), Group(X::Flowers, "12f")}};
+    const int T = static_cast<int>(CallType::Tsumo);
+    const int A = (1 << 11) - 1, B = (1 << 14) - 1;
+    const auto Select = [&](int Tiles, int Sets) {
+        return FTranscriptEvent{.Type = Event::Call, .Player = 0, .Data = {T, Tiles, Sets}};
+    };
+    SECTION("both orders pay exactly once") {
+        const bool DrawFirst = GENERATE(true, false);
+        const auto First = DrawFirst ? Select(B << 11, 0) : Select(A, 1);
+        REQUIRE_FALSE(M.ProcessInput(0, Select(A, 3)));
+        REQUIRE_FALSE(M.ProcessInput(0, Select(A, 0)));
+        REQUIRE(M.ProcessInput(0, First));
+        REQUIRE(Matcher.Results().size() == 1);
+        CHECK(G.NextDiscardPlayer == 0);
+        CHECK(G.HasDrawnTile(0) == !DrawFirst);
+        CHECK(Matcher.AllowsCall(0, CallType::ConcealedKong));
+        CHECK(Matcher.AllowsCall(0, CallType::Flower));
+        REQUIRE(M.ProcessInput(0, DrawFirst ? Select(A, 1) : Select(B, 0)));
+        REQUIRE(Matcher.Results().size() == 2);
+        const auto& Held = Matcher.Results()[DrawFirst ? 1 : 0].Score;
+        const auto& Draw = Matcher.Results()[DrawFirst ? 0 : 1].Score;
+        CHECK(Points(Held, P::OutWithReplacementTile) == 0);
+        CHECK(Points(Held, P::SingleWait) == 0);
+        CHECK(Points(Held, P::FullyConcealedHand) == 4);
+        CHECK(Points(Draw, P::SingleWait) == 1);
+        CHECK(Points(Draw, P::OutWithReplacementTile) == 8);
+        CHECK(Points(Draw, P::FlowerTiles) == 2);
+        CHECK(Points(Held, P::FlowerTiles) == 2);
+        CHECK(G.GameInfo.PlayerPersistentStates[1].Score == 0);
+        int Total = 0;
+        for (auto& Entry : Matcher.Results())
+            Total += (24 + Entry.Score.BaseScore) * Entry.Number;
+        CHECK(G.GameInfo.PlayerPersistentStates[0].Score == Total);
+        CHECK(G.Transcript.back().Type == Event::GameEnd);
+    }
+    SECTION("a replacement after a first Tsumo leaves the first flower count frozen") {
+        const bool DrawFirst = GENERATE(true, false);
+        const auto Flower = ParseTilesSpec("3f").front();
+        Hand.PureHand[DrawFirst ? 0 : 11] = Flower;
+        REQUIRE(M.ProcessInput(0, DrawFirst ? Select(B << 11, 0) : Select(A, 1)));
+        REQUIRE(Matcher.Wins(0) == 1);
+        REQUIRE(M.ProcessInput(0, ReplaceFlower(0, Flower)));
+        CHECK(G.Transcript.back().Type == Event::Pick);
+        CHECK(G.HasDrawnTile(0));
+        CHECK(Hand.Exposures.back().Tiles.size() == 3);
+        CHECK(Matcher.Results().front().Hand.Exposures.back().Tiles.size() == 2);
+        CHECK(Points(Matcher.Results().front().Score, P::FlowerTiles) == 2);
+    }
+    SECTION("active sets are capped at eight, then four") {
+        for (int I = 0; I < 7; ++I)
+            Hand.Exposures.push_back(Group(X::Pung, "333p"));
+        for (auto C : {CallType::Chow, CallType::Pung, CallType::OpenKong, CallType::ConcealedKong})
+            CHECK_FALSE(Matcher.AllowsCall(0, C));
+        CHECK(Matcher.AllowsCall(0, CallType::SemiOpenKong));
+        Hand.Exposures.resize(5);
+        REQUIRE(M.ProcessInput(0, Select(B << 11, 0)));
+        CHECK_FALSE(Matcher.AllowsCall(0, CallType::ConcealedKong));
+        Hand.Exposures.pop_back();
+        CHECK(Matcher.AllowsCall(0, CallType::ConcealedKong));
+    }
+    SECTION("kong after a first Tsumo consumes four tiles and draws a replacement") {
+        Hand.PureHand = ParseTilesSpec("123m456p789s11z3333m456s456p2255z");
+        REQUIRE(M.ProcessInput(0, Select(A, 1)));
+        REQUIRE(M.ProcessInput(0, {.Type = Event::Call, .Player = 0,
+            .Tiles = ParseTilesSpec("3333m"),
+            .Data = {static_cast<int>(CallType::ConcealedKong), static_cast<int>(TileSuit::Characters), 3}}));
+        CHECK(G.Transcript.back().Type == Event::Pick);
+        CHECK(Hand.PureHand.size() == 11);
+        CHECK(Hand.Exposures.back().Type == X::ConcealedKong);
+    }
+    SECTION("an unselected pung is visible but does not open the scoring hand") {
+        Hand.Exposures[0] = Group(X::Pung, "555m");
+        G.Transcript = {{.Type = Event::Pick, .Player = 0, .Tiles = ParseTilesSpec("5m")}};
+        Hand.PureHand = ParseTilesSpec("123m456p789s11z123m456s456p22z46m5m");
+        auto Score = Matcher.Evaluate(Select(B << 11, 0));
+        REQUIRE(Score);
+        CHECK(Points(*Score, P::LastTile) == 4);
+        CHECK(Points(*Score, P::FullyConcealedHand) == 4);
+    }
+    SECTION("shape search covers special forms and distinguishes an identical draw") {
+        Hand.Exposures.clear();
+        for (auto Spec : {"19m19s19p12345677z", "147m258p3s1234567z",
+                          "147m258p369s11122z", "1122m3344s5566p77z"}) {
+            CAPTURE(Spec);
+            Hand.PureHand = ParseTilesSpec(Spec);
+            Hand.PureHand.push_back(Hand.PureHand.back());
+            G.Transcript.back().Tiles = {Hand.PureHand.back()};
+            bool Held = false, Drawn = false;
+            Matcher.VisitCandidates(0, CallType::Tsumo, [&](const FTranscriptEvent& Call) {
+                if (Matcher.Valid(Call)) {
+                    if (Call.Data[1] & (1 << 14))
+                        Drawn = true;
+                    else
+                        Held = true;
+                }
+                return Drawn && Held;
+            });
+            CHECK(Held);
+            CHECK(Drawn);
+        }
+    }
+    SECTION("after Chow or Pung a held win is unavailable") {
+        for (auto C : {CallType::Chow, CallType::Pung}) {
+            G.Transcript.back() = {.Type = Event::Call, .Player = 0, .Data = {static_cast<int>(C)}};
+            CHECK_FALSE(Matcher.Find(0, CallType::Tsumo));
+            CHECK_FALSE(M.ProcessInput(0, Select(A, 1)));
+        }
+    }
+    SECTION("a failed Tsumo does not consume either hand") {
+        Hand = {ParseTilesSpec("123m456m789s234p55z456m456s456p22255z")};
+        REQUIRE(M.ProcessInput(0, Select(B, 0)));
+        REQUIRE(Matcher.Results().size() == 1);
+        CHECK(Matcher.Wins(0) == 0);
+        CHECK(Hand.PureHand.size() == 28);
+        CHECK_FALSE(G.GameInfo.PlayerStates[0].bDisqualified);
+        CHECK(G.GameInfo.PlayerPersistentStates[0].Score == -40);
+        CHECK_FALSE(M.ProcessInput(0, Select(B << 14, 0)));
+        CHECK_FALSE(G.GetValidDiscards(0).empty());
+    }
+}
+
+TEST_CASE("Two-hand Chonbo releases a lower-priority claim on the same tile", "[MCR][TwoHand]") {
+    auto R = MCRMahjongOptions::TwoHand();
+    R.Seed = 19;
+    R.bDeclarePatterns = GENERATE(false, true);
+    R.ChonboChanges = {-17, 0, 0};
+    MahjongServerSystem System{std::make_unique<RecordingServer>(), nullptr};
+    Match M(R, System);
+    M.StartMatch();
+    M.PassFlowers();
+    auto& G = *M.Game;
+    auto& States = G.GameInfo.PlayerStates;
+    G.GameInfo.CommonData.PlayerSeats = {0, 1, 2};
+    G.NextDiscardPlayer = 0;
+    G.NextPickPlayer = -1;
+    G.Transcript = {{.Type = Event::Pick, .Player = 0, .Tiles = ParseTilesSpec("5z")}};
+    States[0].Hand = {ParseTilesSpec("5z")};
+    States[1].Hand = {ParseTilesSpec("123m456m789s234p5z456m456s456p22277z")};
+    States[2].Hand = {ParseTilesSpec("55z")};
+    REQUIRE(M.ProcessInput(0, {.Type = Event::Discard, .Player = 0, .Tiles = ParseTilesSpec("5z"),
+                               .Data = {0}, .bIsLastPickedTile = true}));
+    const auto Pung = FTranscriptEvent{.Type = Event::Call, .Player = 2, .Tiles = ParseTilesSpec("555z"),
+                                       .Data = {static_cast<int>(CallType::Pung), 3, 5}};
+    if (!R.bDeclarePatterns)
+        REQUIRE(M.ProcessInput(2, Pung));
+    REQUIRE(M.ProcessInput(1, {.Type = Event::Call, .Player = 1,
+                              .Data = {static_cast<int>(CallType::Ron), (1 << 13) - 1, 0}}));
+    if (R.bDeclarePatterns) {
+        REQUIRE(M.ProcessInput(2, Pung));
+        REQUIRE_FALSE(M.ProcessInput(1, {.Type = Event::DeclarePatterns, .Player = 1,
+                                         .Data = {ToPatternID(P::BigFourWinds)}}));
+        REQUIRE(M.ProcessInput(1, {.Type = Event::DeclarePatterns, .Player = 1}));
+    }
+    const auto& Matcher = dynamic_cast<const TwoHandMatcher&>(G.GetWinMatcher());
+    REQUIRE(Matcher.Results().size() == 1);
+    CHECK(Matcher.Results()[0].Award == -17);
+    CHECK(Matcher.Results()[0].Hand.PureHand.size() == 14);
+    CHECK(States[1].Hand.PureHand.size() == 27);
+    CHECK_FALSE(States[1].bDisqualified);
+    CHECK(G.NextDiscardPlayer == 2);
+    REQUIRE(States[2].Hand.Exposures.size() == 1);
+    CHECK(States[2].Hand.Exposures[0].Type == X::Pung);
+    CHECK(States[0].Discards.TileOrientations.back() == TileOrientation::Taken);
+}
+
+TEST_CASE("Two-hand Ron takes the discard and prohibits replacements until discard", "[MCR][TwoHand]") {
+    auto R = MCRMahjongOptions::TwoHand();
+    R.Seed = 19;
+    MahjongServerSystem System{std::make_unique<RecordingServer>(), nullptr};
+    Match M(R, System);
+    M.StartMatch();
+    M.PassFlowers();
+    auto& G = *M.Game;
+    auto& States = G.GameInfo.PlayerStates;
+    G.GameInfo.CommonData.PlayerSeats = {0, 1, 2};
+    G.NextDiscardPlayer = 0;
+    G.NextPickPlayer = -1;
+    G.Transcript = {{.Type = Event::Pick, .Player = 0, .Tiles = ParseTilesSpec("5z")}};
+    States[0].Hand = {ParseTilesSpec("5z")};
+    States[1].Hand = {ParseTilesSpec("123m456m789s234p5z456m456s456p22255z")};
+    States[2].Hand = {ParseTilesSpec("111222333444m5z456m456s456p22255z")};
+    const auto& Matcher = dynamic_cast<const TwoHandMatcher&>(G.GetWinMatcher());
+    REQUIRE(M.ProcessInput(0, {.Type = Event::Discard, .Player = 0, .Tiles = ParseTilesSpec("5z"),
+                                .Data = {0}, .bIsLastPickedTile = true}));
+    for (int Player : {2, 1}) {
+        REQUIRE(Matcher.Find(Player, CallType::Ron));
+        REQUIRE(M.ProcessInput(Player, {.Type = Event::Call, .Player = Player,
+              .Data = {static_cast<int>(CallType::Ron), (1 << 13) - 1, 0}}));
+    }
+    REQUIRE(Matcher.Results().size() == 2);
+    CHECK(Matcher.Results()[0].Award == -40);
+    CHECK(Matcher.Wins(1) == 0);
+    CHECK(Matcher.Wins(2) == 1);
+    CHECK(States[1].Hand.PureHand.size() == 27);
+    CHECK(States[2].Hand.PureHand.size() == 14);
+    CHECK(States[0].Discards.TileOrientations.back() == TileOrientation::Taken);
+    CHECK(G.NextDiscardPlayer == 2);
+    CHECK_FALSE(Matcher.AllowsCall(2, CallType::Flower));
+    CHECK_FALSE(Matcher.AllowsCall(2, CallType::ConcealedKong));
+    CHECK_FALSE(Matcher.AllowsCall(2, CallType::SemiOpenKong));
+    REQUIRE(M.ProcessInput(2, {.Type = Event::Call, .Player = 2,
+          .Data = {static_cast<int>(CallType::Tsumo), (1 << 14) - 1, 0}}));
+    CHECK(Matcher.Wins(2) == 2);
+    CHECK_FALSE(Matcher.Results().back().HasWinningTile);
+    CHECK(G.Transcript.back().Type == Event::GameEnd);
 }
 } // namespace

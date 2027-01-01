@@ -40,6 +40,7 @@ protected:
     virtual bool HandleDiscard(int32 Player, FTranscriptEvent Event);
     virtual bool HandleCall(int32 Player, FTranscriptEvent Event);
     virtual bool HandlePass(int32 Player);
+    virtual void ResolvePendingCalls();
 
     struct AllowedCalls {
         std::vector<std::pair<int32, CallType>> Calls;

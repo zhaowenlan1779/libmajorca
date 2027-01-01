@@ -210,8 +210,10 @@ made. The setting leaves scoring and winner priority unchanged.
 
 ## Automatic play
 
-The options below the hand reset at the start of every deal, including a
-dealer repeat. Reloading the same tab during a deal preserves your choices.
+In MCR, **Auto flower** carries over between deals at the same table,
+including in two-hand play. Other automatic play options reset at the start
+of every deal, including a dealer repeat. Reloading the same tab during a
+deal preserves your choices.
 
 - **Auto win** declares every offered Ron or Tsumo. In MCR a declaration
   below the table minimum can incur Chonbo even with Auto win enabled.
@@ -284,6 +286,17 @@ each synchronous backend operation has finished.
    returns `error` with a code and message for invalid requests. A `stale`
    code means a newer state already superseded the prompt. An empty action
    list means wait for the next update.
+   On browser-only `twohand` tables, set `rules.seats` to 2 or 3. Rows are
+   local to the browser. A `win` offer indicates a possible shape somewhere
+   in the pool. Preview a row with
+   `{"type":"checkHand","turn":12,"index":0,"revision":3,"selection":[8191,0]}`.
+   The two integers are bit masks over the unsorted hand and exposure list.
+   Omit shared flowers and the offered Ron tile. The private `handCheck`
+   reply echoes the turn and revision with a boolean `valid`. It checks
+   shape only and leaves the action pending. To commit, pass the same
+   pair as `indices` in `act`. The server validates the selection again.
+   The `view.twoHand` list contains public settlements. A hand number of
+   zero records a failed claim.
 5. For manual MCR scoring, send the chosen pattern IDs in a `"patterns"`
    array in selection order. Repeat an ID for each copy. If these claims
    conflict, the `patterns` error includes `"rejected"` with zero-based

@@ -39,6 +39,14 @@ const FTranscriptEvent* MahjongGameView::GetDiscardSource(int32 Player) const {
         It->Data.front() == static_cast<int32>(CallType::Riichi)) {
         ++It;
     }
+    // A partial win can leave the original draw for the next decision.
+    if (It != Transcript.rend() && It->Player == Player && NextDiscardPlayer == Player &&
+        (It->Type == TranscriptEventType::Win || It->Type == TranscriptEventType::Chonbo) &&
+        !It->bIsLastPickedTile && It->WinSourceIndex >= 0) {
+        const auto& Source = Transcript[It->CheckedWinSourceIndex(Transcript.size() - 1)];
+        if (Source.Type == TranscriptEventType::Pick)
+            return &Source;
+    }
     if (It == Transcript.rend() || It->Player != Player ||
         (It->Type == TranscriptEventType::Pick && LastPickWasExchange(*this)))
         return nullptr;
@@ -89,10 +97,10 @@ static void ApplyScoreChanges(FGameInfo& Info, const std::vector<int32>& Changes
         Info.CommonData.RiichiAmount -= Total;
 }
 
-void MahjongGameView::RecordEventAndScore(FTranscriptEvent ActualEvent) {
+void MahjongGameView::RecordEventAndScore(FTranscriptEvent ActualEvent, bool Deposits) {
     // Non-zero-sum penalties leave the table. They are not riichi deposits.
     ApplyScoreChanges(GameInfo, ActualEvent.ScoreChanges,
-                      ActualEvent.Type != TranscriptEventType::Chonbo);
+                      Deposits && ActualEvent.Type != TranscriptEventType::Chonbo);
 
     if (ShouldEventBeInTranscript(ActualEvent)) {
         Transcript.emplace_back(ActualEvent);
@@ -332,6 +340,20 @@ void CommonMahjongCommon::ApplyEvent(const FTranscriptEvent& Event, TileVisibili
     if (State == GameState::Charleston) {
         Rules.Opening->ApplyEvent(*this, Event, Visibility);
         RecordEventAndScore(Event);
+        return;
+    }
+    if (Rules.Matcher && Rules.Matcher->ApplySettlement(Event, Visibility.Observer)) {
+        if (Event.Type == TranscriptEventType::Win)
+            PendingDelayedCall.reset();
+        // A provisional claim or unsuccessful Ron leaves the discard/added kong
+        // as the play source. The full replay still includes the declaration.
+        if (Event.Type == TranscriptEventType::Call ||
+            (Event.Type == TranscriptEventType::Chonbo && Event.Player != NextDiscardPlayer)) {
+            ApplyScoreChanges(GameInfo, Event.ScoreChanges, false);
+            FullTranscript.push_back(Event);
+        } else {
+            RecordEventAndScore(Event, false);
+        }
         return;
     }
     switch (Event.Type) {

@@ -33,6 +33,7 @@ private:
     struct Router;
     Seat& Human(int32 Player);
     int32 Find(Peer Id);
+    bool IsTwoHand() const;
     void Join(Peer Id, std::string_view Token, bool Native);
     void Lobby();
     void Flush();
@@ -47,7 +48,7 @@ private:
     const std::string Room;
     Clock::time_point Deadline;
     bool Started = false;
-    std::array<MahjongClientSystem, 4> Clients;
+    std::vector<MahjongClientSystem> Clients;
     MahjongServerSystem Server;
 };
 } // namespace MajorcaWeb

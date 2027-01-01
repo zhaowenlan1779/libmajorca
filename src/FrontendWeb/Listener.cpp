@@ -73,6 +73,7 @@ struct Listener::Impl {
         };
         Load("/", "index.html", "text/html; charset=utf-8");
         Load("/i18n.js", "i18n.js", "text/javascript; charset=utf-8");
+        Load("/two-hand.js", "two-hand.js", "text/javascript; charset=utf-8");
         Load("/app.js", "app.js", "text/javascript; charset=utf-8");
         Load("/menu.js", "menu.js", "text/javascript; charset=utf-8");
         Load("/tiles.js", "tiles.js", "text/javascript; charset=utf-8");

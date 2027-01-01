@@ -98,6 +98,8 @@ constexpr int32 ToPatternID(MCRPatterns Pattern) {
 struct MCRPatternOptions {
     std::set<MCRPatterns> SevenPairsExtensions;
     std::set<MCRPatterns> ExcludeFullyConcealedHand;
+    int32 ChickenPoints = 8;
+    int32 SevenPairsPoints = 24;
     int32 MixedKongPoints = 0; // Zero scores the two single kong fans separately.
     int32 TwoConcealedKongPoints = 6;
     bool bAddConcealedKongBonuses = false;
@@ -115,9 +117,9 @@ struct MCRPatternOptions {
 
 struct Combination;
 int32 CountMCRTileHogs(const std::vector<Combination>& Groups);
-class WinMatcher;
+class MCRWinMatcher;
 class PatternMatcher;
 std::string_view MCRPatternName(int32 Id);
-std::map<int32, std::unique_ptr<PatternMatcher>> CreateMCRPatterns(WinMatcher&,
+std::map<int32, std::unique_ptr<PatternMatcher>> CreateMCRPatterns(MCRWinMatcher&,
                                                                    const MCRPatternOptions&);
 std::map<int32, std::vector<int32>> GetMCRPatternRelations(const MCRPatternOptions&);

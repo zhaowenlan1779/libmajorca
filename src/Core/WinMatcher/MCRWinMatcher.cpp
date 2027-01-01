@@ -85,6 +85,32 @@ MCRWinMatcher::MCRWinMatcher(MahjongGameView& Parent, const MCRMahjongOptions& O
       Patterns(SortPatternsTopologically(CreateMCRPatterns(*this, Config.Patterns),
                                          GetMCRPatternRelations(Config.Patterns))) {}
 
+int MCRWinMatcher::VisibleSets(const FHand& Hand, const FTile& Tile) {
+    int Count = 0;
+    for (const auto& A : Hand.Exposures)
+        if (A.Type != ExposureType::ConcealedKong && A.Type != ExposureType::Flowers)
+            for (const auto& T : A.Tiles)
+                Count += IsSameSuitRank(Tile, T);
+    return Count;
+}
+
+int MCRWinMatcher::VisibleCopies(const FGameInfo& Info, const FTile& Tile) {
+    int Count = 0;
+    for (const auto& Player : Info.PlayerStates) {
+        const auto& River = Player.Discards;
+        for (std::size_t i = 0; i < River.Tiles.size(); ++i)
+            if (River.TileOrientations[i] != TileOrientation::Taken &&
+                IsSameSuitRank(Tile, River.Tiles[i]))
+                ++Count;
+        Count += VisibleSets(Player.Hand, Tile);
+    }
+    return Count;
+}
+
+int MCRWinMatcher::VisibleCopies(const FTile& Tile) const {
+    return VisibleCopies(GameInfo(), Tile);
+}
+
 bool MCRWinMatcher::IsRonAllowed(int32 Player) const {
     if (View.Transcript.empty())
         return false;
@@ -160,7 +186,7 @@ std::optional<WinningCombination> MCRWinMatcher::ScoreWin(
     const std::pair<FGameInfo, std::size_t>* Snapshot) const {
     if (std::ranges::any_of(Hand.PureHand, [](auto T) { return T.Suit == TileSuit::Flower; }))
         return {};
-    if (Config.bDeclarePatterns && Snapshot && Snapshot->second < View.Transcript.size()) {
+    if (!Config.IsTwoHand() && Config.bDeclarePatterns && Snapshot && Snapshot->second < View.Transcript.size()) {
         const auto& Evt = View.Transcript[Snapshot->second];
         if (Evt.Type == E::Win && Last) {
             // The accepted names are part of the win, including in replays.
@@ -176,10 +202,10 @@ std::optional<WinningCombination> MCRWinMatcher::ScoreWin(
     if (!Win)
         return {};
     if (Win->BaseScore == 0) {
-        Win->Patterns.push_back({ToPatternID(P::ChickenHand), 8, true});
-        Win->BaseScore = 8;
+        Win->Patterns.push_back({ToPatternID(P::ChickenHand), Config.Patterns.ChickenPoints, true});
+        Win->BaseScore = Config.Patterns.ChickenPoints;
     }
-    if (Win->BaseScore < Config.MinimumPoints)
+    if (!Config.IsTwoHand() && Win->BaseScore < Config.MinimumPoints)
         return {};
     int Flowers = 0;
     for (auto& A : Hand.Exposures)
@@ -210,6 +236,10 @@ std::optional<WinningCombination> MCRWinMatcher::MatchForm(
     int TerminalAllowance = 0;
     for (auto& [Id, Matcher, Children] : Patterns) {
         const auto X = static_cast<P>(Id - ToPatternID(P::BigFourWinds));
+        if (Config.IsTwoHand() && R.LastTileIndexInCombination < 0 &&
+            (WaitFan(X) || X == P::NineGates || X == P::LastTile || X == P::LastTileDraw ||
+             X == P::LastTileClaim || X == P::OutWithReplacementTile || X == P::RobbingTheKong))
+            continue;
         // An omitted pattern cannot suppress a lower declaration.
         if ((Requested && !Requested->contains(Id)) || Excluded.contains(Id))
             continue;
@@ -288,7 +318,7 @@ std::optional<WinningCombination> MCRWinMatcher::MatchForm(
 }
 
 std::vector<FPattern> MCRWinMatcher::PatternMenu() const {
-    std::vector<FPattern> Menu{{ToPatternID(P::ChickenHand), 8}, {ToPatternID(P::FlowerTiles), 1}};
+    std::vector<FPattern> Menu{{ToPatternID(P::ChickenHand), Config.Patterns.ChickenPoints}, {ToPatternID(P::FlowerTiles), 1}};
     for (const auto& [Id, Matcher, _] : Patterns)
         if (const auto Points = Matcher->GetBaseScore(0); Points > 0)
             Menu.push_back({Id, Points});
@@ -328,7 +358,7 @@ bool MCRWinMatcher::MeetsMinimum(const WinningCombination& Win) const {
 }
 
 std::optional<WinningCombination> MCRWinMatcher::MatchDeclaration(
-    int32 Player, const FHand& Hand, FTile Last, std::span<const int32> Names) const {
+    int32 Player, const FHand& Hand, std::optional<FTile> Last, std::span<const int32> Names) const {
     std::map<int32, int> Requested;
     for (int Id : Names) {
         if (Id < ToPatternID(P::BigFourWinds) || Id >= ToPatternID(P::Count) ||
@@ -353,8 +383,8 @@ std::optional<WinningCombination> MCRWinMatcher::MatchDeclaration(
         Win = FindBestCombination(Player, Hand, Last, false);
         if (!Win || Win->BaseScore)
             return {};
-        Win->Patterns.push_back({ToPatternID(P::ChickenHand), 8, true});
-        Win->BaseScore = 8;
+        Win->Patterns.push_back({ToPatternID(P::ChickenHand), Config.Patterns.ChickenPoints, true});
+        Win->BaseScore = Config.Patterns.ChickenPoints;
     } else {
         Win = FindBestCombination(Player, Hand, Last, true, [&](const auto& R) {
             return MatchForm(Player, R, &Requested);
@@ -404,11 +434,15 @@ std::vector<int32> MCRWinMatcher::BestDeclaration() const {
     const auto Win = ScoreWin(Call.Player, &Snapshot);
     if (!Win)
         return {};
+    return DeclarationNames(*Win);
+}
+
+std::vector<int32> MCRWinMatcher::DeclarationNames(const WinningCombination& Win) const {
     // Scoring may combine repeated patterns into a single row. The menu gives
     // the unit price for this edition. Flowers always take just one name.
     const auto Menu = PatternMenu();
     std::vector<int32> Names;
-    for (const auto& Fan : Win->Patterns) {
+    for (const auto& Fan : Win.Patterns) {
         const auto Entry = std::ranges::find(Menu, Fan.PatternId, &FPattern::PatternId);
         assert(Entry != Menu.end());
         const int Copies = Fan.PatternId == ToPatternID(P::FlowerTiles)
@@ -433,10 +467,10 @@ std::vector<int32> MCRWinMatcher::CalculateScoreChanges(const FTranscriptEvent& 
 }
 
 std::vector<int32> MCRWinMatcher::GetChonboScoreChanges(int32 Player) const {
-    std::vector<int32> Changes(4);
+    std::vector<int32> Changes(Config.Seats);
     const auto& Seats = GameInfo().CommonData.PlayerSeats;
     if (!Config.ChonboChanges.empty())
-        for (int i = 0; i < 4; ++i)
-            Changes[i] = Config.ChonboChanges[(Seats[i] - Seats[Player] + 4) % 4];
+        for (int i = 0; i < Config.Seats; ++i)
+            Changes[i] = Config.ChonboChanges[(Seats[i] - Seats[Player] + Config.Seats) % Config.Seats];
     return Changes;
 }

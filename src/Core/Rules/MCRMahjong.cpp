@@ -5,7 +5,7 @@
 #include "Core/Calls/Ron.h"
 #include "Core/Calls/SemiOpenKong.h"
 #include "Core/Calls/Tsumo.h"
-#include "Core/Rules/MCRMahjong.h"
+#include "Core/Rules/TwoHandMCR.h"
 #include "Core/WinMatcher/MCRWinMatcher.h"
 
 MCRMahjongOptions MCRMahjongOptions::China1998() {
@@ -18,12 +18,33 @@ MCRMahjongOptions MCRMahjongOptions::World() {
     return {};
 }
 
+MCRMahjongOptions MCRMahjongOptions::TwoHand(int32 Seats) {
+    if (Seats != 2 && Seats != 3)
+        throw std::invalid_argument("Expected two or three seats");
+    auto R = MIL2025();
+    R.Seats = Seats;
+    R.MinimumPoints = 12;
+    R.BasePayment = 24;
+    R.Patterns.ChickenPoints = 12;
+    R.Patterns.SevenPairsPoints = 10;
+    R.ChonboChanges.assign(Seats, 0);
+    R.ChonboChanges.front() = -40;
+    return R;
+}
+
 CommonMahjongOptions MCRMahjongOptions::Common() const {
+    if (Seats < 2 || Seats > 4 ||
+        (IsTwoHand() && (ChonboChanges.empty() || ChonboChanges.front() > 0 ||
+                         std::any_of(ChonboChanges.begin() + 1, ChonboChanges.end(),
+                                     [](int32 V) { return V != 0; }))) ||
+        Patterns.ChickenPoints < 1 || Patterns.ChickenPoints > 1000 ||
+        Patterns.SevenPairsPoints < 1 || Patterns.SevenPairsPoints > 1000)
+        throw std::invalid_argument("Invalid MCR table options");
     if (Patterns.MixedKongPoints < 0 || Patterns.MixedKongPoints > 88 ||
         Patterns.TwoConcealedKongPoints < 1 || Patterns.TwoConcealedKongPoints > 88)
         throw std::invalid_argument("Invalid MCR kong points");
     if (Cycles < 1 || Cycles > 64 || MinimumPoints < 0 || MinimumPoints > 1000 || BasePayment < 0 ||
-        BasePayment > 1000 || (!ChonboChanges.empty() && ChonboChanges.size() != 4) ||
+        BasePayment > 1000 || (!ChonboChanges.empty() && ChonboChanges.size() != static_cast<std::size_t>(Seats)) ||
         std::any_of(ChonboChanges.begin(), ChonboChanges.end(),
                     [](int32 v) { return v < -10000 || v > 10000; }))
         throw std::invalid_argument("Invalid MCR settings");
@@ -35,9 +56,12 @@ CommonMahjongOptions MCRMahjongOptions::Common() const {
         C.WallTiles.push_back(T);
     C.RetainTiles = 0;
     C.bOfferOpeningFlowers = true;
-    C.NumDisqualifiedPlayersToEndGame = 4;
+    C.NumPlayers = C.NumGamesPerSet = Seats;
+    C.NumDisqualifiedPlayersToEndGame = Seats;
+    C.bSkipWinners = !IsTwoHand();
+    C.bChonboResultsInDisqualification = !IsTwoHand();
     C.AfterOtherChonbo = C.AfterOyaChonbo = CommonMahjongOptions::DealContinuation::AdvanceReset;
-    C.StartScore.assign(4, 0);
+    C.StartScore.assign(Seats, 0);
     C.MinScore = std::numeric_limits<int32>::min();
     C.ReturnScore = 0;
     C.ScoreResolution = 1;
@@ -46,7 +70,7 @@ CommonMahjongOptions MCRMahjongOptions::Common() const {
     C.Ties = CommonMahjongOptions::TiePolicy::SplitTies;
     C.DoubleRon = C.TripleRon = CommonMahjongOptions::MultiRonOption::AllowOne;
     C.MaxNumProcessedValidWinners = 1;
-    C.bDeferWinScoreDisclosure = bDeferWinScoreDisclosure;
+    C.bDeferWinScoreDisclosure = !IsTwoHand() && bDeferWinScoreDisclosure;
     C.bRevealAllHandsAtGameEnd = bRevealAllHandsAtGameEnd;
     C.bDisclosePreemptableCallsImmediately = bDisclosePreemptableCallsImmediately;
     C.bDisclosePreemptedCallsAfterResolution = bDisclosePreemptedCallsAfterResolution;
@@ -58,23 +82,29 @@ CommonMahjongOptions MCRMahjongOptions::Common() const {
 namespace {
 MahjongRules MakeRules(CommonMahjongCommon& View, const MCRMahjongOptions& Config) {
     MahjongRules Rules;
-    Rules.Matcher = std::make_unique<MCRWinMatcher>(View, Config);
+    if (Config.IsTwoHand())
+        Rules.Matcher = std::make_unique<TwoHandMatcher>(View, Config);
+    else
+        Rules.Matcher = std::make_unique<MCRWinMatcher>(View, Config);
     auto& Matcher = *Rules.Matcher;
     auto& Calls = Rules.Calls;
-    Calls.emplace_back(
-        CallType::Ron, CallOrdering::AllowSimultaneous,
-        std::make_unique<Ron>(View, Matcher,
-                              RonOptions{.bOnlyValidWin = Config.ChonboChanges.empty()}));
+    auto WinCall = [&](CallType Type) -> std::unique_ptr<MahjongCall> {
+        if (Config.IsTwoHand())
+            return std::make_unique<TwoHandWinCall>(View, static_cast<TwoHandMatcher&>(Matcher), Type);
+        if (Type == CallType::Ron)
+            return std::make_unique<Ron>(View, Matcher,
+                                         RonOptions{.bOnlyValidWin = Config.ChonboChanges.empty()});
+        return std::make_unique<Tsumo>(View, Matcher,
+                                       TsumoOptions{.bOnlyValidWin = Config.ChonboChanges.empty()});
+    };
+    Calls.emplace_back(CallType::Ron, CallOrdering::AllowSimultaneous, WinCall(CallType::Ron));
     Calls.emplace_back(CallType::Pung, CallOrdering::NoOrdering,
                        std::make_unique<Pung>(View, false));
     Calls.emplace_back(CallType::OpenKong, CallOrdering::NoOrdering,
                        std::make_unique<OpenKong>(View, false), true);
     Calls.emplace_back(CallType::Chow, CallOrdering::NextSeatOnly,
                        std::make_unique<Chow>(View, false));
-    Calls.emplace_back(
-        CallType::Tsumo, CallOrdering::BeforeDiscard,
-        std::make_unique<Tsumo>(View, Matcher,
-                                TsumoOptions{.bOnlyValidWin = Config.ChonboChanges.empty()}));
+    Calls.emplace_back(CallType::Tsumo, CallOrdering::BeforeDiscard, WinCall(CallType::Tsumo));
     Calls.emplace_back(
         CallType::ConcealedKong, CallOrdering::BeforeDiscard,
         std::make_unique<ConcealedKong>(View, ConcealedKongOptions{.bTilesHidden = true}, Matcher));
@@ -82,7 +112,7 @@ MahjongRules MakeRules(CommonMahjongCommon& View, const MCRMahjongOptions& Confi
                        std::make_unique<SemiOpenKong>(View, SemiOpenKongOptions{}));
     Calls.emplace_back(
         CallType::Flower, CallOrdering::BeforeDiscard,
-        std::make_unique<Flower>(View, FlowerOptions{.bAllowFlowerAfterCall = false,
+        std::make_unique<Flower>(View, FlowerOptions{.bAllowFlowerAfterCall = Config.IsTwoHand(),
                                                      .NukiTiles = ParseTilesSpec("12345678f")}));
     return Rules;
 }
@@ -176,6 +206,15 @@ bool MCRMahjong::ProcessInput(int32 Player, FTranscriptEvent Event) {
 }
 
 void MCRMahjongPlayer::ProcessEvent(FTranscriptEvent Event) {
+    // A provisional Ron does not resolve another seat's outstanding options.
+    if (!Options.bSkipWinners && Event.Player != System.SelfPlayerIdx &&
+        ((Event.Type == TranscriptEventType::Call &&
+          Event.Data.front() == static_cast<int32>(CallType::Ron)) ||
+         (Event.Type == TranscriptEventType::Chonbo && NextDiscardPlayer == -1))) {
+        ApplyEvent(Event, TileVisibility{System.SelfPlayerIdx});
+        System.Frontend->ProcessEvent(Event);
+        return;
+    }
     const bool Declare = Event.Type == TranscriptEventType::Call &&
                          Event.Player == System.SelfPlayerIdx &&
                          IsWinDeclaration(static_cast<CallType>(Event.Data.front())) &&
@@ -189,7 +228,7 @@ void MCRMahjong::OnWallGame() {
     PublishEvent({.Type = TranscriptEventType::WallGame});
     Parent.OnGameEnd({.Type = TranscriptEventType::GameEnd,
                       .Data = {static_cast<int32>(GameEndReason::WallGame)},
-                      .ScoreChanges = std::vector<int32>(4)});
+                      .ScoreChanges = std::vector<int32>(Options.NumPlayers)});
 }
 
 MCRMahjongMatch::MCRMahjongMatch(MCRMahjongOptions Rules, MahjongServerSystem& System)
@@ -206,13 +245,16 @@ void MCRMahjongMatch::OnGameEnd(FTranscriptEvent Event) {
 }
 
 void MCRMahjongMatch::CreateGame(FGameInfo Info) {
-    Game = std::make_unique<MCRMahjong>(Config, *this, std::move(Info));
+    if (Config.IsTwoHand())
+        Game = std::make_unique<TwoHandGame>(Config, *this, std::move(Info));
+    else
+        Game = std::make_unique<MCRMahjong>(Config, *this, std::move(Info));
 }
 
 void MCRMahjongMatch::RotatePlayerSeats(std::vector<int32>& Seats) const {
     const auto& Common = MatchTranscript.back().CommonData;
     CommonMahjongMatch::RotatePlayerSeats(Seats);
-    if (Common.GameIndex != 4)
+    if (Config.IsTwoHand() || Common.GameIndex != 4)
         return;
     // Original player -> seat in each round (Green Book, appendix 4).
     static constexpr int32 Position[][4] = {{0, 1, 2, 3}, {1, 0, 3, 2}, {3, 2, 0, 1}, {2, 3, 1, 0}};

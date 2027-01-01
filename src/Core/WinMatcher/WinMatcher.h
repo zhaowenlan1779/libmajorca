@@ -83,6 +83,9 @@ public:
     // A ruleset may score completed calls and track missed winning opportunities.
     // Public payments on a winning declaration can depend on the entire accepted batch.
     virtual void ScoreCall(FTranscriptEvent& Event, std::span<const int32> Winners = {}) const {}
+    virtual bool AllowsCall(int32, CallType) const { return true; }
+    // A variant can settle just part of the hand and keep the winner active.
+    virtual bool ApplySettlement(const FTranscriptEvent&, std::optional<int32>) { return false; }
     virtual void BeforeEvent(const FTranscriptEvent& Event, std::optional<int32> Observer) {}
     virtual bool IsRonAllowed(int32 Player) const = 0;
 
@@ -125,7 +128,7 @@ protected:
     const std::vector<FTile>& WallTiles() const;
     const FGameInfo& GameInfo() const;
     std::span<const FTranscriptEvent> Transcript() const;
-    bool IsTsumo() const;
+    virtual bool IsTsumo() const;
     bool IsCombinationConcealed(const Combination& Combination) const;
     int32 GetNumRemainingTiles() const;
     int32 GetLastEventIndex() const;

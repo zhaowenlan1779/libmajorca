@@ -67,7 +67,7 @@ struct MahjongGameView {
 
     bool ShouldEventBeInTranscript(const FTranscriptEvent& Event) const;
     bool ShouldEventBeInFullTranscript(const FTranscriptEvent& Event) const;
-    void RecordEventAndScore(FTranscriptEvent Event);
+    void RecordEventAndScore(FTranscriptEvent Event, bool Deposits = true);
 
 protected:
     GameState State = GameState::Idle;

@@ -1,3 +1,4 @@
+import { createTwoHandRack, selectedHand } from './two-hand.js';
 import { callZh, initLanguage, original, patternZh, setAttr, setText, tr, winZh, zh } from './i18n.js';
 import { showMenu } from './menu.js';
 import { installTiles, selectTileSet, selectedTileSet, suitIcon, tile, tileName, tileSets, tileZh } from './tiles.js';
@@ -149,9 +150,9 @@ function tileAt(row, index, code) {
     return next;
 }
 
-function updateRiver(river, discards, highlight) {
-    // Only the first two rows wrap. All subsequent discards extend the third.
-    const rowSize = 6;
+function updateRiver(river, discards, highlight, count) {
+    // Two-hand tables have longer rivers. Keep the same three-row depth.
+    const rowSize = count === 2 ? 18 : count === 3 ? 9 : 6;
     const maxRows = 3;
     const rows = Math.min(maxRows, Math.ceil(discards.length / rowSize));
     while (river.childElementCount > rows) river.lastChild.remove();
@@ -210,6 +211,7 @@ function arrangeHand(hand) {
 }
 
 autoArrange.onchange = () => {
+    if (ownRack.classList.contains('dual')) return twoHand.sort();
     stopDrag();
     ownRack.classList.toggle('manual', !autoArrange.checked);
     if (autoArrange.checked) {
@@ -288,6 +290,49 @@ ownRack.addEventListener('click', event => {
 }, true);
 
 const callEntries = [];
+let currentView;
+const twoHand = createTwoHandRack({
+    node, order: tileOrder, exposure: exposureGroup, auto: autoArrange, act,
+    send(packet) {
+        if (!pending && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(packet));
+    },
+    details: showHand
+});
+
+function showHand(win) {
+    $('#handDetails').replaceChildren(winningHand(win, currentView.players));
+    $('#handPopup').showModal();
+}
+
+function scoredHands(view) {
+    const panel = $('#scoredHands');
+    panel.replaceChildren();
+    for (const win of view.twoHand || []) {
+        const name = view.players[win.player].name;
+        const amount = (win.award > 0 ? '+' : '') + win.award;
+        const label = win.number ? 'Hand ' + win.number : 'Chonbo';
+        const cn = win.number ? '第' + win.number + '手' : '错和';
+        const button = node('button', '', name + ' · ' + label + ' ' + amount,
+            zh(name) + ' · ' + cn + ' ' + amount);
+        button.onclick = () => showHand(win);
+        panel.append(button);
+    }
+    const attempt = view.twoHand?.findLast(win => !win.number);
+    const penalty = $('#penalty');
+    penalty.hidden = !attempt || !!view.result;
+    if (!penalty.hidden) {
+        setText(penalty, 'Chonbo ' + attempt.award, '错和 ' + attempt.award);
+        penalty.onclick = () => showHand(attempt);
+    }
+}
+
+function sideOf(player, view) {
+    const n = view.players.length;
+    const distance = (player.seat - view.players[self].seat + n) % n;
+    if (n === 2 && distance === 1) return 2;
+    if (n === 3 && distance === 2) return 3;
+    return distance;
+}
 
 function logEntry(text, cn) {
     const entry = node('li', '', text, cn);
@@ -321,7 +366,7 @@ function recordCalls(view) {
         else callEntries.push(logEntry(text, cn));
 
         if (view.result || (restoring && !call.pending)) continue;
-        const side = (player.seat - view.players[self].seat + 4) % 4;
+        const side = sideOf(player, view);
         const seat = seats[side];
         clearTimeout(seat.noticeTimer);
         setText(seat.notice, call.short, callZh(call.label === 'Nuki' ? 'Nuki' : call.short, view));
@@ -333,7 +378,16 @@ function recordCalls(view) {
     restoring = false;
 }
 
-function drawTable(view, self, discards) {
+function drawTable(view, self, discards, actions = []) {
+    currentView = view;
+    $('#table').dataset.seats = view.players.length;
+    $('#twoHandHelp').hidden = !view.twoHand;
+    scoredHands(view);
+    for (const seat of seats) {
+        seat.section.hidden = true;
+        if (seat.rack.classList.contains('dual') !== !!view.twoHand) seat.rack.replaceChildren();
+        seat.rack.classList.toggle('dual', !!view.twoHand);
+    }
     for (const id of ['round', 'remaining', 'honba', 'sticks']) {
         setText($('#' + id), view[id]);
     }
@@ -345,19 +399,27 @@ function drawTable(view, self, discards) {
     updateIndicators($('#ura'), view.ura);
 
     view.players.forEach((player, id) => {
-        const side = (player.seat - view.players[self].seat + 4) % 4;
+        const side = sideOf(player, view);
         const { section, rack, river } = seats[side];
+        section.hidden = false;
         setAttr(section, 'aria-label', player.name + ' · ' + winds[player.seat],
             zh(player.name) + ' · ' + zh(winds[player.seat]));
         section.classList.toggle('active', view.active === id);
         section.classList.toggle('won', !!player.winType);
         const last = view.status.startsWith(player.name + ' discarded ');
         if (side === 0) {
-            rack.classList.toggle('manual', !autoArrange.checked && !player.won && !view.result);
+            rack.classList.toggle('manual', !view.twoHand && !autoArrange.checked && !player.won && !view.result);
             autoArrange.parentElement.hidden = !!player.won;
         }
-        updateRack(rack, player, side === 0 ? discards : null);
-        updateRiver(river, player.river, last);
+        if (view.twoHand) {
+            const settled = view.twoHand.filter(win => win.number && win.player === id);
+            twoHand.render(rack, player, settled, side === 0 ? {
+                actions, turn, discards, storage: token + '/' + view.deal,
+                ended: !!view.result, discarded: discardedIndex
+            } : null);
+            if (side === 0) discardedIndex = undefined;
+        } else updateRack(rack, player, side === 0 ? discards : null);
+        updateRiver(river, player.river, last, view.players.length);
         section.querySelector('.plaque')?.remove();
         section.append(plaque(player, view));
     });
@@ -390,10 +452,10 @@ function yakuTable(win) {
 }
 
 function winningHand(win, players) {
-    const winner = players[win.player];
+    const winner = win.hand ? {...players[win.player], ...win} : players[win.player];
     const panel = node('section', 'winner');
-    const from = win.from === -1 ? '' : ' · From ' + players[win.from].name;
-    const fromZh = win.from === -1 ? '' : ' · ' + zh(players[win.from].name) + ' 放铳';
+    const from = win.from === -1 || win.number === 0 ? '' : ' · From ' + players[win.from].name;
+    const fromZh = win.from === -1 || win.number === 0 ? '' : ' · ' + zh(players[win.from].name) + ' 放铳';
     panel.append(node('h2', '', winds[winner.seat] + ' · ' + winner.name + from,
         zh(winds[winner.seat]) + ' · ' + zh(winner.name) + fromZh),
         updateRack(node('div', 'row win-hand'), winner, null, true));
@@ -406,7 +468,12 @@ function winningHand(win, players) {
         bonuses.append(group);
     }
     const method = win.from === -1 ? 'Tsumo' : 'Ron';
-    if (win.mcr) {
+    if (win.award !== undefined) {
+        const label = win.number ? 'Hand ' + win.number + ' · ' + method : 'Chonbo';
+        const cn = win.number ? '第' + win.number + '手 · ' + winZh(method, win) : '错和';
+        const amount = (win.award > 0 ? '+' : '') + win.award;
+        panel.append(node('p', '', label + ' · ' + amount + ' points', cn + ' · ' + amount + ' 分'));
+    } else if (win.mcr) {
         panel.append(node('p', '', method + ' · ' + win.points + ' points',
             winZh(method, win) + ' · ' + win.points + ' 番'));
     } else if (win.zungjung) {
@@ -471,9 +538,12 @@ const playOptions = [autoWin, autoFlower, noExposure, autoExcluded];
 const playKey = 'majorca.playOptions';
 let deal;
 let offered = [];
-function beginDeal(index) {
+function beginDeal({deal: index, mcr}) {
     if (deal === index) return;
+    const firstView = deal === undefined;
     deal = index;
+    twoHand.reset();
+    $('#handPopup').close();
     stopDrag();
     discardedIndex = undefined;
     ownRack.replaceChildren();
@@ -483,12 +553,20 @@ function beginDeal(index) {
         seat.pendingCall = undefined;
         seat.notice.replaceChildren();
     }
-    for (const option of playOptions) option.checked = false;
-    // Only restore a refresh of this seat in this very deal, even on repeats.
+    // Auto flower is a match preference. All other choices last one deal.
+    for (const option of playOptions) {
+        if (firstView || !mcr || option !== autoFlower) option.checked = false;
+    }
+    if (!firstView) return;
+
+    // A refresh can reconnect this seat after the table has advanced.
     try {
         const saved = JSON.parse(sessionStorage.getItem(playKey));
-        if (saved?.token === token && saved.deal === deal) {
-            for (const option of playOptions) option.checked = !!saved[option.id];
+        if (saved?.token === token) {
+            for (const option of playOptions) {
+                if (option === autoFlower ? mcr : saved.deal === deal)
+                    option.checked = !!saved[option.id];
+            }
         } else {
             sessionStorage.removeItem(playKey);
         }
@@ -569,11 +647,15 @@ const patternDialog = $('#patternDialog');
 const patternSearch = $('#findPattern');
 $('#reviewPatterns').onclick = () => patternDialog.close();
 
+let declarationTurn;
 function declarePatterns(action, me, bar) {
+    if (action.selected) me = selectedHand(me, action);
     const concede = $('#acceptChonbo');
     concede.hidden = !action.allowChonbo;
     concede.onclick = () => {
-        if (!pending && action.allowChonbo && confirm(tr('Accept Chonbo? You will pay the table penalty and cannot win this deal.')))
+        if (!pending && action.allowChonbo && confirm(tr(action.selected ?
+            'Accept the point penalty and continue playing?' :
+            'Accept Chonbo? You will pay the table penalty and cannot win this deal.')))
             act(0, undefined, []);
     };
     const reopen = node('button', 'primary', 'Declare patterns');
@@ -583,7 +665,7 @@ function declarePatterns(action, me, bar) {
     const method = action.ron ? 'Ron' : 'Tsumo';
     setText($('#patternTitle'), method + ' · Declare patterns', winZh(method, {mcr: true}) + ' · 申报番种');
     $('#patternHand').replaceChildren(updateRack(node('div', 'row win-hand'),
-        {...me, hand, drawn: true}, null, true));
+        {...me, hand, drawn: !action.selected || !!action.ron || action.usedDraw}, null, true));
 
     // Wire order is selection order. A repeated pattern can have just one
     // rejected occurrence, even if other patterns were picked in between.
@@ -726,8 +808,18 @@ function showCalls() {
         }
     }
     const win = offered.findIndex(a => a.kind === 'win');
-    if (autoWin.checked && win >= 0) return act(win);
-    if (autoFlower.checked && !autoFlower.parentElement.hidden) {
+    if (win >= 0 && currentView?.twoHand) {
+        const choice = offered[win];
+        const hint = node('span', 'row winHint', choice.ron ? 'Arrange a hand or pass' : 'Check either row');
+        if (choice.ron) hint.prepend(tile(choice.ron));
+        if (choice.ron || !currentView.autoSingle) bar.append(hint);
+        if (autoWin.checked && !autoWin.parentElement.hidden) {
+            const me = currentView.players[self];
+            const mask = me.exposures.reduce((m, a, i) => a.flowers ? m : m | (1 << i), 0);
+            return act(win, [(1 << me.hand.length) - 1, mask]);
+        }
+    } else if (autoWin.checked && win >= 0) return act(win);
+    if (autoFlower.checked && !autoFlower.parentElement.hidden && !(currentView?.twoHand && win >= 0)) {
         const flower = offered.findIndex(a => a.kind === 'flower');
         if (flower >= 0) return act(flower);
     }
@@ -738,6 +830,7 @@ function showCalls() {
     if (skip && pass >= 0 && offered.every(a => a.kind === 'pass' || a.kind === 'exposure'))
         return act(pass);
     offered.forEach((action, i) => {
+        if (currentView?.twoHand && action.kind === 'win') return;
         if (action.discard === undefined && !(skip && action.kind === 'exposure'))
             bar.append(choiceButton(action, i));
     });
@@ -747,6 +840,8 @@ function showActions(view, actions) {
     const bar = $('#actions');
     $('#resultChoices').replaceChildren();
     autoFlower.parentElement.hidden = !view.mcr;
+    autoWin.parentElement.hidden = !!view.twoHand && !view.autoSingle;
+    if (view.twoHand && view.result) $('#handPopup').close();
     autoExcluded.parentElement.hidden = !view.sichuan || !(view.players[self].excluded >= 0);
     $('#playOptions').hidden = !!view.result;
     $('#playOptions').classList.toggle('choosing', ['suit', 'exchange'].includes(actions[0]?.kind));
@@ -755,6 +850,9 @@ function showActions(view, actions) {
     offered = view.result ? [] : actions;
     if (actions[0]?.kind === 'patterns') {
         $('#playOptions').hidden = true;
+        // Another seat can respond while the claimant is picking patterns.
+        if (declarationTurn === turn && reportPatternError) return;
+        declarationTurn = turn;
         return declarePatterns(actions[0], view.players[self], bar);
     }
     patternDialog.close();
@@ -847,12 +945,17 @@ function goHome() {
     deal = undefined;
     finished = false;
     $('#log').replaceChildren();
+    $('#scoredHands').replaceChildren();
+    $('#penalty').hidden = true;
     history.replaceState(null, '', location.pathname);
     connect();
 }
 $('#back').onclick = $('#home').onclick = goHome;
 function connection(title, text, retry = false) {
     patternDialog.close();
+    declarationTurn = undefined;
+    $('#handPopup').close();
+    $('#penalty').hidden = true;
     stopDrag();
     clearTimeout(discardTimer);
     offered = [];
@@ -867,6 +970,9 @@ function connection(title, text, retry = false) {
 
 function receive(message) {
     switch (message.type) {
+    case 'handCheck':
+        twoHand.checked(message);
+        break;
     case 'menu':
         retries = 0;
         $('#menu').hidden = $('#joinTable').hidden = false;
@@ -929,7 +1035,7 @@ function receive(message) {
         break;
     case 'state': {
         const { view, actions } = message;
-        beginDeal(view.deal);
+        beginDeal(view);
         clearTimeout(discardTimer);
         turn = message.turn;
         pending = false;
@@ -947,7 +1053,7 @@ function receive(message) {
         const autoDiscard = me.riichi && me.drawn && actions.length === 1 &&
             actions[0].discard === me.hand.length - 1;
         if (autoDiscard) discards.clear();
-        drawTable(view, self, discards);
+        drawTable(view, self, discards, actions);
         recordCalls(view);
         showResult(view);
         showActions(view, actions);

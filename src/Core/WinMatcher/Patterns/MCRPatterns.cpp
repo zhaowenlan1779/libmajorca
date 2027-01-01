@@ -3,7 +3,7 @@
 #include <bit>
 #include "Core/WinMatcher/Patterns/MCRPatterns.h"
 #include "Core/WinMatcher/Patterns/Pattern.h"
-#include "Core/WinMatcher/WinMatcher.h"
+#include "Core/WinMatcher/MCRWinMatcher.h"
 
 namespace {
 using P = MCRPatterns;
@@ -213,22 +213,6 @@ bool NineGateShape(const Sets& G, int Index) {
     }
     return N == std::array<int, 10>{0, 3, 1, 1, 1, 1, 1, 1, 1, 3};
 }
-bool LastVisible(const FGameInfo& Info, const FTile& Tile, bool Draw) {
-    int Count = 0;
-    for (auto& Player : Info.PlayerStates) {
-        const auto& River = Player.Discards;
-        for (std::size_t i = 0; i < River.Tiles.size(); ++i)
-            if (River.TileOrientations[i] != TileOrientation::Taken &&
-                IsSameSuitRank(Tile, River.Tiles[i]))
-                ++Count;
-        for (auto& A : Player.Hand.Exposures)
-            if (A.Type != ExposureType::ConcealedKong && A.Type != ExposureType::Flowers)
-                for (auto& T : A.Tiles)
-                    Count += IsSameSuitRank(Tile, T);
-    }
-    return Count == (Draw ? 3 : 4);
-}
-
 class MCRPattern : public PatternMatcher {
 protected:
     const MCRPatternOptions& Rules;
@@ -350,7 +334,7 @@ BEGIN_DEFINE_PATTERN(AllTerminalsAndHonors, 32)
 return AllowsForm(G) && EveryTile(G, Cardinal) && !EveryTile(G, Honor) && !EveryTile(G, Terminal);
 END_DEFINE_PATTERN()
 
-BEGIN_DEFINE_PATTERN(SevenPairs, 24)
+BEGIN_DEFINE_PATTERN(SevenPairs, Rules.SevenPairsPoints)
 return Pairs(G);
 END_DEFINE_PATTERN()
 
@@ -522,7 +506,8 @@ END_DEFINE_PATTERN()
 BEGIN_DEFINE_PATTERN(LastTile, 4)
 for (auto& A : G)
     if (A.Exposure == ExposureType::Win && Index >= 0)
-        return LastVisible(GameInfo(), A.Tiles[Index], IsTsumo());
+        return static_cast<const MCRWinMatcher&>(Parent).VisibleCopies(A.Tiles[Index]) ==
+               (IsTsumo() ? 3 : 4);
 return false;
 END_DEFINE_PATTERN()
 
@@ -674,7 +659,7 @@ std::string_view MCRPatternName(int32 Id) {
     return I < std::size(Names) ? Names[I] : "Unknown";
 }
 
-std::map<int32, std::unique_ptr<PatternMatcher>> CreateMCRPatterns(WinMatcher& Parent,
+std::map<int32, std::unique_ptr<PatternMatcher>> CreateMCRPatterns(MCRWinMatcher& Parent,
                                                                    const MCRPatternOptions& Rules) {
     return MakeMany<
         MCRPatternOptions, BigFourWinds, BigThreeDragons, AllGreen, NineGates, FourKongs,

@@ -399,6 +399,11 @@ bool CommonMahjong::HandlePass(int32 Player) {
         return Group.Calls.empty() && Group.Responses.empty();
     });
 
+    ResolvePendingCalls();
+    return true;
+}
+
+void CommonMahjong::ResolvePendingCalls() {
     if (!PendingCalls.empty()) {
         auto& First = PendingCalls.front();
         if (!First.Responses.empty() && (!First.bAllowSimultaneous || First.Calls.empty())) {
@@ -423,7 +428,6 @@ bool CommonMahjong::HandlePass(int32 Player) {
             ResetPendingCalls();
         }
     }
-    return true;
 }
 
 void CommonMahjong::AnnounceCall(const FTranscriptEvent& Call) {
@@ -532,6 +536,7 @@ std::vector<CommonMahjong::AllowedCalls> CommonMahjong::GetAllowedCalls() const 
         int32 Player = NextPickPlayer;
         do {
             if (!GameInfo.PlayerStates[Player].bDisqualified &&
+                (!Rules.Matcher || Rules.Matcher->AllowsCall(Player, Type)) &&
                 Call->CheckCall(Player, SortedHands[Player])) {
                 if (Priority >= Out.size()) {
                     Out.resize(Priority + 1);
@@ -561,7 +566,9 @@ bool CommonMahjong::ValidateCall(const FTranscriptEvent& Event) const {
     }
     const auto Type = static_cast<CallType>(Event.Data.front());
     const auto* Call = Rules.FindCall(Type);
-    return Call && CanOfferCall(Type, *Call) && Call->ValidateCall(Event);
+    return Call && CanOfferCall(Type, *Call) &&
+           (!Rules.Matcher || Rules.Matcher->AllowsCall(Event.Player, Type)) &&
+           Call->ValidateCall(Event);
 }
 
 void CommonMahjong::ExecuteCall(FTranscriptEvent Event, bool bIsSecondPhase) {

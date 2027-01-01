@@ -109,3 +109,48 @@ Two further comparisons helped narrow down the effects.
   8.00% to 6.47% and mixed chows from 42.9% to 40.9%. The gain of 0.36
   points per deal had a standard error of 0.35. The default keeps the
   moderate flush preference.
+
+## Two-hand MCR
+
+Before the first win the bot tries three ways of grouping tiles by suit
+and compares both hands' distances and scoring routes after each discard.
+The split can change on every turn. A Seven Pairs plan uses the table's
+configured fan value, which is 10 in the two-hand preset.
+
+For a possible first win the bot checks up to 64 qualifying selections
+for immediate double wins. It compares both orders on a draw. After Ron
+the second hand must qualify without the winning tile or its bonuses.
+Otherwise the bot examines up to six promising selections in detail.
+It considers the possible discards from each remainder, estimates live
+improvements and tests ready hands for qualifying Ron and Tsumo separately.
+These tests include the tiles the first win would reveal. The estimate
+gives extra weight to finishing the second hand because it pays double.
+
+The bot can keep a complete hand private and discard from the other one.
+It rescores the saved hand without a winning tile so it knows when a wait
+bonus is essential. On Ron it considers taking the tile by Chow or Pung
+if the resulting hand would still qualify. A scarce wait favors taking
+the points. A valuable saved hand, a weak remainder and the risk of
+enabling Last Tile for opponents favor waiting. A short wall or a previous
+winner showing several sets or repeatedly discarding the draw favors
+scoring immediately. These are estimates from the player's own view.
+
+### Comparison with the previous two-hand bot
+
+For each seed from 2001 through 2750, one new bot played each seat once
+against the previous bot in every other seat. Each game used a single
+deal with the default two-hand settings. The seeds were separate from
+the tuning deals. Scores include the base award and the doubled second win.
+
+| Players | Deals | Bot | Points per deal | Won twice | Mean tiles left at first win |
+| --- | ---: | --- | ---: | ---: | ---: |
+| 2 | 1,500 | Previous | 83.79 | 46.93% | 83.36 |
+| 2 | 1,500 | New | 88.90 | 50.27% | 75.68 |
+| 3 | 2,250 | Previous | 58.88 | 19.98% | 53.90 |
+| 3 | 2,250 | New | 64.90 | 25.20% | 45.86 |
+
+Each result is per player. The paired gain was 5.11 points per deal at
+two players and 6.02 at three players. Approximate 95% margins of error
+were 4.3 and 2.2 points respectively, grouping rotations by seed.
+The two-player estimate is less precise. Both comparisons measure this
+specific matchup against the earlier bot.
