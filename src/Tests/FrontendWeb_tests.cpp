@@ -529,6 +529,8 @@ TEST_CASE("An MCR web player can correct a rejected declaration on the same turn
         Submit.as_object()["patterns"] = json::array{Id, Id};
         Game.Message(1, json::serialize(Submit));
         REQUIRE(Error.at("code") == "patterns");
+        REQUIRE_FALSE(Error.at("rejected").as_array().empty());
+        CHECK(Error.at("rejected").as_array().back() == 1);
         Error = nullptr;
         Submit.at("patterns") = Response == Reply::Correct ? json::value_from(Input->Data)
                                                             : json::value(json::array{});

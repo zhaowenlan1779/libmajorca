@@ -237,6 +237,7 @@ A nonzero deduction leaves the match and creates no Riichi deposits.
   It does not yet plan specifically for knitted hands.
 * [Core tests](src/Tests/MCR_tests.cpp) and
   [web preset and gameplay tests](src/Tests/FrontendWeb_tests.cpp)
+* [Independent scoring comparisons and reproduction steps](tools/mcr/README.md)
 
 ## References and precedence
 

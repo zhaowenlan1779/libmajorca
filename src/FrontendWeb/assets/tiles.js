@@ -1,3 +1,5 @@
+import { setAttr } from './i18n.js';
+
 // Classic and Black use the bundled FluffyStuff SVG artwork. The labeled
 // faces below use an inline sprite with a 64 × 84 coordinate system.
 export const tileSets = { classic: 'Classic', black: 'Black', labeled: 'Labeled' };
@@ -18,6 +20,15 @@ export function tileName(code) {
     if (suit === 'f') return ['Spring', 'Summer', 'Autumn', 'Winter', 'Plum', 'Orchid', 'Chrysanthemum', 'Bamboo'][rank - 1];
     if (suit === 'z') return honors[rank - 1];
     return (rank === '0' ? 'Red 5' : rank) + ' of ' + suits[suit];
+}
+
+const suitsZh = { m: '万', s: '条', p: '筒' };
+export function tileZh(code) {
+    if (code === '?') return '牌背';
+    const [rank, suit] = code;
+    if (suit === 'f') return '春夏秋冬梅兰菊竹'[rank - 1];
+    if (suit === 'z') return '东南西北白发中'[rank - 1];
+    return (rank === '0' ? '赤五' : '一二三四五六七八九'[rank - 1]) + suitsZh[suit];
 }
 
 function repeatAround(n, shape) {
@@ -57,9 +68,10 @@ const emblems = {
 export function suitIcon(suit) {
     const icon = document.createElement('span');
     icon.className = 'suit-icon';
-    icon.title = 'Missing ' + (suit === 'p' ? 'dots' : suits[suit]);
+    const label = 'Missing ' + (suit === 'p' ? 'dots' : suits[suit]);
+    setAttr(icon, 'title', label, '缺' + suitsZh[suit]);
     icon.setAttribute('role', 'img');
-    icon.setAttribute('aria-label', icon.title);
+    setAttr(icon, 'aria-label', label, '缺' + suitsZh[suit]);
     icon.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24">' + emblems[suit] + '</svg>';
     return icon;
 }
@@ -187,8 +199,9 @@ export function selectTileSet(set) {
 export function tile(code, sideways = false, playable = false, previewSet) {
     const element = document.createElement(playable ? 'button' : 'span');
     element.className = 'tile' + (sideways ? ' sideways' : '') + (code === '?' ? ' back' : '');
-    element.title = tileName(code);
-    element.setAttribute('aria-label', (playable ? 'Discard ' : '') + element.title);
+    setAttr(element, 'title', tileName(code), tileZh(code));
+    setAttr(element, 'aria-label', (playable ? 'Discard ' : '') + tileName(code),
+        (playable ? '打出' : '') + tileZh(code));
     if (!playable) element.setAttribute('role', 'img');
     if (/^[0-9][mps]$|^[1-7]z$/.test(code)) {
         element.innerHTML = '<svg aria-hidden="true"><use/></svg>';

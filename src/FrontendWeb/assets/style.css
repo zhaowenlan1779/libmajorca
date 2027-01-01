@@ -224,6 +224,7 @@ button.tile[data-set="black"]:enabled:is(:hover,:focus-visible)::before {
     bottom: 0;
     right: calc(100% - 100vw + 2 * var(--inset));
 }
+:lang(zh) #ura::before { content: "里宝牌"; }
 #ura::before {
     position: absolute;
     content: "Ura dora";
@@ -292,6 +293,7 @@ button.tile[data-set="black"]:enabled:is(:hover,:focus-visible)::before {
     opacity: .65;
 }
 #round { font: bold 3.25em/1.15 var(--serif); color: var(--gold); }
+:lang(zh) #wall::before { content: "余 "; }
 #wall { font-size: 1.65em; color: #d6e3d8; }
 #remaining { color: white; font-size: 1.75em; line-height: 1.2; }
 .counters {
@@ -383,6 +385,18 @@ button.tile[data-set="black"]:enabled:is(:hover,:focus-visible)::before {
     transform: rotate(var(--angle));
 }
 .drawn, .draw-slot { margin-left: .24em; }
+.rack.manual { touch-action: none; cursor: grab; }
+.rack.manual > button.tile:not(.drawn) { cursor: grab; }
+.rack.manual > button.tile:disabled:not(.drawn) { pointer-events: none; }
+.rack.manual > button.tile.dragging {
+    z-index: 2;
+    cursor: grabbing;
+    translate: 0 -.25em;
+    filter: drop-shadow(0 .12em .09em #00181288);
+}
+.rack.manual > button.tile.dragging::before { outline: .05em solid var(--gold); }
+.rack.manual:has(.dragging) > button.tile:is(:hover,:focus-visible)::before,
+.rack.manual:has(.dragging) > button.tile:is(:hover,:focus-visible) svg { translate: none; }
 .exposure { gap: .035em; margin-left: .4em; align-items: end; }
 .stack { display: flex; flex-direction: column; gap: .035em; }
 .rack .exposure { height: 1.36em; }
@@ -482,6 +496,7 @@ footer {
     cursor: pointer;
 }
 #playOptions label:has(:checked) { color: var(--gold); }
+#playOptions.choosing label:not(:has(#autoArrange)) { display: none; }
 #status { color: var(--gold); }
 #actions { gap: .55em; overflow-x: auto; min-width: 0; margin-inline: auto; }
 #actions:empty { display: none; }
@@ -725,7 +740,7 @@ footer {
     border-radius: 1em;
 }
 .primary .suit-count { background: #61400e25; }
-@media (max-width: 720px) {
+@media (max-width: 900px) {
     #playOptions {
         flex-wrap: wrap;
         justify-content: center;
@@ -896,6 +911,8 @@ footer {
 }
 /* Let the remove button take over part of the padding without moving adjacent choices. */
 #patternDialog .patternChoice button:first-child { padding-inline: 1.45em; }
+.patternCount:empty { display: none; }
+#patternDialog .patternChoice button:has(.patternCount:empty) { padding-inline: 2.325em; }
 #patternDialog .patternChoice.chosen button:first-child {
     padding-inline: .45em;
     border-radius: .65em 0 0 .65em;
@@ -925,6 +942,12 @@ footer {
     background: #93672245;
 }
 #selectedPatterns button:hover, .patternChoice.chosen .patternRemove:hover { background: #93572e; }
+#selectedPatterns button.rejected, #patternDialog .patternChoice.rejected button {
+    color: #fff;
+    border-color: #ff9999;
+    background: #a32633;
+    border-style: dashed;
+}
 #acceptChonbo { color: #ffc5ab; border-color: #e99a777d; }
 #patternTotal { margin-left: auto; font-weight: 700; color: var(--gold); }
 #patternError { color: #ffc3a0; }

@@ -1,6 +1,8 @@
+import { callZh, initLanguage, original, patternZh, setAttr, setText, tr, winZh, zh } from './i18n.js';
 import { showMenu } from './menu.js';
-import { installTiles, selectTileSet, selectedTileSet, suitIcon, tile, tileName, tileSets } from './tiles.js';
+import { installTiles, selectTileSet, selectedTileSet, suitIcon, tile, tileName, tileSets, tileZh } from './tiles.js';
 
+initLanguage();
 await installTiles();
 const $ = selector => document.querySelector(selector);
 // Suit IDs follow the engine. Both the rack and the declaration prompt use rackOrder.
@@ -10,30 +12,30 @@ const winds = ['East', 'South', 'West', 'North'];
 const sides = ['bottom', 'right', 'top', 'left'];
 const score = number => number.toLocaleString('en-US');
 
-function node(tag, className, text) {
+function node(tag, className, text, cn) {
     const element = document.createElement(tag);
     element.className = className;
-    if (text !== undefined) element.textContent = text;
+    if (text !== undefined) setText(element, text, cn);
     return element;
 }
 
-function plaque(player) {
+function plaque(player, view) {
     const panel = node('div', 'plaque');
     const wind = winds[player.seat];
-    const badge = node('b', 'wind', wind[0]);
-    badge.title = wind;
+    const badge = node('b', 'wind', wind[0], zh(wind));
+    setAttr(badge, 'title', wind);
     panel.append(badge, node('span', 'name', player.name), node('b', 'score', score(player.score)));
     if (player.excluded >= 0)
         panel.append(suitIcon(suitCodes[player.excluded]));
     if (player.disqualified)
         panel.append(node('b', 'seat-state', 'Dead hand'));
     if (player.won)
-        panel.append(node('b', 'seat-state', player.winType || 'Won'));
+        panel.append(node('b', 'seat-state', player.winType || 'Won', winZh(player.winType || 'Won', view)));
     if (player.riichi) {
         const stick = node('i', 'stick');
-        stick.title = 'Riichi';
+        setAttr(stick, 'title', 'Riichi');
         stick.setAttribute('role', 'img');
-        stick.setAttribute('aria-label', 'Riichi');
+        setAttr(stick, 'aria-label', 'Riichi');
         panel.append(stick);
     }
     return panel;
@@ -43,7 +45,8 @@ function exposureGroup({tiles, called, added, flowers}) {
     const group = node('div', 'row exposure');
     if (flowers) {
         group.classList.add('flowers');
-        group.title = 'Nuki · ' + tiles.map(tileName).join(', ');
+        setAttr(group, 'title', 'Nuki · ' + tiles.map(tileName).join(', '),
+            (tiles[0]?.endsWith('f') ? '花牌' : '拔牌') + ' · ' + tiles.map(tileZh).join('、'));
         if (tiles.length <= 4) {
             for (const code of tiles) group.append(tile(code));
         } else {
@@ -65,15 +68,20 @@ function exposureGroup({tiles, called, added, flowers}) {
     return group;
 }
 
+const autoArrange = $('#autoArrange');
+function tileOrder(code) {
+    const rank = code[0] === '0' ? 4.5 : Number(code[0]) || 0;
+    return rackOrder.indexOf(code[1]) * 10 + rank;
+}
+
 function updateRack(rack, player, discards, winning = false) {
     // Preserve server hand indices through the visual sort, including duplicate tiles.
     const hand = player.hand.map((code, index) => {
         const drawn = player.drawn && index === player.hand.length - 1;
-        const rank = code[0] === '0' ? 4.5 : Number(code[0]) || 0;
-        const order = drawn ? Infinity : rackOrder.indexOf(code[1]) * 10 + rank;
-        return {code, index, drawn, order};
+        return {code, index, drawn, order: drawn ? Infinity : tileOrder(code)};
     });
     hand.sort((a, b) => a.order - b.order);
+    if (discards) arrangeHand(hand);
     // Keep the SVG faces mounted across turns, even when a discard changes
     // the server indices of the remaining tiles.
     const old = [...rack.children];
@@ -88,7 +96,8 @@ function updateRack(rack, player, discards, winning = false) {
             piece.dataset.handIndex = index;
             piece.onclick = null;
             piece.removeAttribute('aria-pressed');
-            piece.setAttribute('aria-label', 'Discard ' + piece.title + (excluded ? ' (excluded suit)' : ''));
+            setAttr(piece, 'aria-label', 'Discard ' + tileName(code) + (excluded ? ' (excluded suit)' : ''),
+                '打出' + tileZh(code) + (excluded ? '（定缺）' : ''));
             piece.disabled = !discards.has(index);
             if (piece.disabled) delete piece.dataset.action;
             else piece.dataset.action = discards.get(index);
@@ -104,7 +113,7 @@ function updateRack(rack, player, discards, winning = false) {
     // Reserve the gap before the draw and the smaller gaps between tiles.
     let held = pieces.length + .24 + (pieces.length - 1) * .035;
     let sets = 0;
-    for (const exposure of player.exposures) {
+    for (const exposure of [...player.exposures].reverse()) {
         const key = exposure.tiles.join('') + ':' + exposure.called + (exposure.added ? '+' : '') +
             (exposure.flowers ? 'f' : '');
         const i = old.findIndex(group => group.dataset.exposure === key);
@@ -176,10 +185,112 @@ const seats = sides.map(side => {
     return { section, rack, river, notice };
 });
 
+const ownRack = seats[0].rack;
+const heldTiles = () => [...ownRack.querySelectorAll(':scope > button.tile:not(.drawn)')];
+let discardedIndex, drag, suppressClick = false;
+
+function arrangeHand(hand) {
+    const discarded = discardedIndex;
+    discardedIndex = undefined;
+    if (!ownRack.classList.contains('manual')) {
+        stopDrag();
+        return;
+    }
+    // Reuse the visual order across server updates. Match by face because
+    // calls and discards renumber the hand. A retained draw joins at the end.
+    const kept = [];
+    for (const piece of heldTiles()) {
+        if (Number(piece.dataset.handIndex) === discarded) continue;
+        const i = hand.findIndex(t => !t.drawn && t.code === piece.dataset.code);
+        if (i >= 0) kept.push(hand.splice(i, 1)[0]);
+    }
+    if (drag && (kept.length !== drag.pieces.length || hand.some(t => !t.drawn)))
+        stopDrag();
+    hand.unshift(...kept);
+}
+
+autoArrange.onchange = () => {
+    stopDrag();
+    ownRack.classList.toggle('manual', !autoArrange.checked);
+    if (autoArrange.checked) {
+        const pieces = heldTiles();
+        const end = pieces.at(-1)?.nextSibling || null;
+        pieces.sort((a, b) => tileOrder(a.dataset.code) - tileOrder(b.dataset.code));
+        for (const piece of pieces) ownRack.insertBefore(piece, end);
+    }
+};
+
+ownRack.addEventListener('pointerdown', event => {
+    if (!event.isPrimary || event.button !== 0 || drag) return;
+    suppressClick = false;
+    if (!ownRack.classList.contains('manual') || event.target.closest('.exposure')) return;
+    const pieces = heldTiles();
+    if (pieces.length < 2) return;
+    // Disabled discard buttons can still be arranged between turns.
+    const {clientX: x, clientY: y} = event;
+    const boxes = pieces.map(piece => piece.getBoundingClientRect());
+    const from = boxes.findIndex(box => x >= box.left && x <= box.right && y >= box.top && y <= box.bottom);
+    if (from < 0) return;
+    drag = {id: event.pointerId, pieces, from, to: from, x, y,
+            step: boxes[1].left - boxes[0].left};
+});
+
+window.addEventListener('pointermove', event => {
+    if (!drag || event.pointerId !== drag.id) return;
+    const {pieces, from, x, y, step} = drag;
+    const dx = event.clientX - x;
+    if (!drag.moving) {
+        if (Math.hypot(dx, event.clientY - y) < 6) return;
+        drag.moving = true;
+        suppressClick = true;
+        ownRack.setPointerCapture(event.pointerId);
+        pieces[from].classList.add('dragging');
+    }
+    const offset = Math.max(-from * step, Math.min(dx, (pieces.length - 1 - from) * step));
+    const to = from + Math.round(offset / step);
+    drag.to = to;
+    pieces.forEach((piece, i) => {
+        const shift = i === from ? offset : i > from && i <= to ? -step : i < from && i >= to ? step : 0;
+        piece.style.transform = 'translateX(' + shift + 'px)';
+    });
+});
+
+function stopDrag(commit = false) {
+    if (!drag) return;
+    const {pieces, from, to, id, moving} = drag;
+    drag = null;
+    if (!commit) suppressClick = true;
+    if (!moving) return;
+    if (ownRack.hasPointerCapture(id)) ownRack.releasePointerCapture(id);
+    pieces[from].classList.remove('dragging');
+    for (const piece of pieces) piece.style.transform = '';
+    if (commit && from !== to)
+        ownRack.insertBefore(pieces[from], from < to ? pieces[to].nextSibling : pieces[to]);
+}
+
+window.addEventListener('pointerup', event => {
+    if (event.pointerId === drag?.id) stopDrag(true);
+});
+for (const type of ['pointercancel', 'lostpointercapture']) {
+    ownRack.addEventListener(type, event => {
+        if (event.pointerId === drag?.id && (type === 'pointercancel' || event.target === ownRack))
+            stopDrag();
+    });
+}
+window.addEventListener('blur', () => stopDrag());
+window.addEventListener('resize', () => stopDrag());
+ownRack.addEventListener('click', event => {
+    // A drag must never become a discard or an exchange selection.
+    if (suppressClick && event.detail) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+    }
+}, true);
+
 const callEntries = [];
 
-function logEntry(text) {
-    const entry = node('li', '', text);
+function logEntry(text, cn) {
+    const entry = node('li', '', text, cn);
     $('#log').prepend(entry);
     if ($('#log').childElementCount > 100) $('#log').lastChild.remove();
     $('#history').disabled = false;
@@ -203,15 +314,17 @@ function recordCalls(view) {
         const label = call.label + (call.proposed ? '?' : '');
         const text = player.name + ' · ' + label + (tiles ? ' · ' + tiles : '');
         const previous = callEntries[i];
-        if (previous?.textContent === text) continue;
-        if (previous) previous.textContent = text;
-        else callEntries.push(logEntry(text));
+        if (original(previous) === text) continue;
+        const cn = zh(player.name) + ' · ' + callZh(call.label, view) + (call.proposed ? '?' : '') +
+            (tiles ? ' · ' + call.tiles.map(tileZh).join('、') : '');
+        if (previous) setText(previous, text, cn);
+        else callEntries.push(logEntry(text, cn));
 
         if (view.result || (restoring && !call.pending)) continue;
         const side = (player.seat - view.players[self].seat + 4) % 4;
         const seat = seats[side];
         clearTimeout(seat.noticeTimer);
-        seat.notice.textContent = call.short;
+        setText(seat.notice, call.short, callZh(call.label === 'Nuki' ? 'Nuki' : call.short, view));
         seat.notice.classList.toggle('proposed', call.proposed);
         seat.pendingCall = call.pending ? i : undefined;
         if (!call.pending)
@@ -222,7 +335,7 @@ function recordCalls(view) {
 
 function drawTable(view, self, discards) {
     for (const id of ['round', 'remaining', 'honba', 'sticks']) {
-        $('#' + id).textContent = view[id];
+        setText($('#' + id), view[id]);
     }
     $('#indicators').hidden = $('.counters').hidden = $('#riichiHelp').hidden = !!view.sichuan || !!view.zungjung || !!view.mcr;
     $('#zungjungHelp').hidden = !view.zungjung;
@@ -234,37 +347,44 @@ function drawTable(view, self, discards) {
     view.players.forEach((player, id) => {
         const side = (player.seat - view.players[self].seat + 4) % 4;
         const { section, rack, river } = seats[side];
-        section.setAttribute('aria-label', player.name + ' · ' + winds[player.seat]);
+        setAttr(section, 'aria-label', player.name + ' · ' + winds[player.seat],
+            zh(player.name) + ' · ' + zh(winds[player.seat]));
         section.classList.toggle('active', view.active === id);
         section.classList.toggle('won', !!player.winType);
         const last = view.status.startsWith(player.name + ' discarded ');
+        if (side === 0) {
+            rack.classList.toggle('manual', !autoArrange.checked && !player.won && !view.result);
+            autoArrange.parentElement.hidden = !!player.won;
+        }
         updateRack(rack, player, side === 0 ? discards : null);
         updateRiver(river, player.river, last);
         section.querySelector('.plaque')?.remove();
-        section.append(plaque(player));
+        section.append(plaque(player, view));
     });
 }
 
 function yakuTable(win) {
     const table = node('table', 'yaku');
-    const header = table.createTHead().insertRow();
-    header.append(node('th', '', win.sichuan || win.zungjung || win.mcr ? 'Pattern' : 'Yaku'), node('th', '', win.unit));
-    if (win.yaku.length > 1) {
-        table.classList.add('split');
-        const repeat = header.cloneNode(true);
-        repeat.setAttribute('aria-hidden', 'true');
-        header.after(repeat);
+    const head = table.createTHead();
+    const split = win.yaku.length > 1;
+    table.classList.toggle('split', split);
+    for (let i = 0; i < (split ? 2 : 1); ++i) {
+        const header = head.insertRow();
+        if (i) header.setAttribute('aria-hidden', 'true');
+        header.append(node('th', '', win.sichuan || win.zungjung || win.mcr ? 'Pattern' : 'Yaku'),
+            node('th', '', win.unit, win.mcr ? '番' : undefined));
     }
     const body = table.createTBody();
     for (const {name, value} of win.yaku) {
         const row = body.insertRow();
-        row.insertCell().textContent = name;
+        setText(row.insertCell(), name, patternZh(name, win));
         row.insertCell().textContent = value;
     }
     const total = table.createTFoot().insertRow();
-    total.insertCell().textContent = win.fu ? `Total · ${win.fu} fu` : 'Total';
+    setText(total.insertCell(), win.fu ? 'Total · ' + win.fu + ' fu' : 'Total',
+        win.fu ? '合计 · ' + win.fu + ' 符' : '合计');
     if (win.zungjung && win.yaku.reduce((sum, item) => sum + item.value, 0) > win.total)
-        total.cells[0].textContent = 'Total (capped)';
+        setText(total.cells[0], 'Total (capped)');
     total.insertCell().textContent = win.total;
     return table;
 }
@@ -273,7 +393,9 @@ function winningHand(win, players) {
     const winner = players[win.player];
     const panel = node('section', 'winner');
     const from = win.from === -1 ? '' : ' · From ' + players[win.from].name;
-    panel.append(node('h2', '', `${winds[winner.seat]} · ${winner.name}${from}`),
+    const fromZh = win.from === -1 ? '' : ' · ' + zh(players[win.from].name) + ' 放铳';
+    panel.append(node('h2', '', winds[winner.seat] + ' · ' + winner.name + from,
+        zh(winds[winner.seat]) + ' · ' + zh(winner.name) + fromZh),
         updateRack(node('div', 'row win-hand'), winner, null, true));
     const bonuses = node('div', 'bonuses');
     for (const [label, codes] of [['Dora', win.dora], ['Ura dora', win.ura]]) {
@@ -283,17 +405,22 @@ function winningHand(win, players) {
         group.append(node('h3', '', label), tiles);
         bonuses.append(group);
     }
+    const method = win.from === -1 ? 'Tsumo' : 'Ron';
     if (win.mcr) {
-        panel.append(node('p', '', (win.from === -1 ? 'Tsumo' : 'Ron') + ' \u00b7 ' + win.points + ' points'));
+        panel.append(node('p', '', method + ' · ' + win.points + ' points',
+            winZh(method, win) + ' · ' + win.points + ' 番'));
     } else if (win.zungjung) {
         const excess = win.responsible >= 0 && win.points > win.threshold;
         const payment = excess ? 'Excess paid by ' + players[win.responsible].name
             : win.points + (win.points === 1 ? ' point each' : ' points each');
-        panel.append(node('p', '', payment + ' · Winner collects ' + (3 * win.points)));
+        const paymentZh = excess ? '超出部分由' + zh(players[win.responsible].name) + '支付' :
+            '每家支付 ' + win.points + ' 分';
+        panel.append(node('p', '', payment + ' · Winner collects ' + (3 * win.points),
+            paymentZh + ' · 和牌者获得 ' + (3 * win.points) + ' 分'));
     } else if (win.sichuan) {
         const payment = win.from === -1 ? ' per active opponent' : '';
-        panel.append(node('p', '', (win.from === -1 ? 'Tsumo' : 'Ron') +
-            ' · ' + win.points + (win.points === 1 ? ' point' : ' points') + payment));
+        panel.append(node('p', '', method + ' · ' + win.points + (win.points === 1 ? ' point' : ' points') + payment,
+            winZh(method, win) + ' · ' + (payment ? '每位仍在行牌的对手支付 ' : '') + win.points + ' 分'));
     } else panel.append(bonuses);
     if (win.yaku) panel.append(yakuTable(win));
     return panel;
@@ -305,7 +432,7 @@ function showResult(view) {
     if (!result) return;
     $('#result').classList.toggle('win', result.wins.length > 0);
     $('#result').scrollTop = 0;
-    $('#result h1').textContent = result.title;
+    setText($('#result h1'), result.title, winZh(result.title, view));
     $('#details').replaceChildren(...result.wins.map(win => winningHand(win, view.players)),
         ...result.lines.map(line => node('p', '', line)));
     $('#changes').classList.toggle('teams', view.players[0].partner !== undefined);
@@ -325,7 +452,8 @@ function showResult(view) {
 }
 
 function choiceButton(action, index) {
-    const button = node('button', action.kind === 'pass' ? '' : 'primary', action.label);
+    const button = node('button', action.kind === 'pass' ? '' : 'primary', action.label,
+        action.labelZh);
     button.dataset.action = index;
     if (action.tiles.length) {
         const icons = node('span', 'row');
@@ -346,6 +474,9 @@ let offered = [];
 function beginDeal(index) {
     if (deal === index) return;
     deal = index;
+    stopDrag();
+    discardedIndex = undefined;
+    ownRack.replaceChildren();
     callEntries.length = 0;
     for (const seat of seats) {
         clearTimeout(seat.noticeTimer);
@@ -385,13 +516,14 @@ function showExchange(bar) {
     const totals = new Map();
     for (const piece of hand)
         totals.set(suit(piece), (totals.get(suit(piece)) || 0) + 1);
-    bar.append(node('span', '', 'Pick ' + count + (sameSuit ? ' of one suit' : ' tiles')), confirm);
+    bar.append(node('span', '', 'Pick ' + count + (sameSuit ? ' of one suit' : ' tiles'),
+        '选择 ' + count + ' 张' + (sameSuit ? '同花色的牌' : '牌')), confirm);
     function refresh() {
         const first = selected.values().next().value;
         for (const piece of hand) {
             const picked = selected.has(piece);
             const eligible = !sameSuit || (first ? suit(piece) === suit(first) : totals.get(suit(piece)) >= count);
-            piece.setAttribute('aria-label', 'Exchange ' + piece.title);
+            setAttr(piece, 'aria-label', 'Exchange ' + tileName(piece.dataset.code), '换出' + tileZh(piece.dataset.code));
             piece.setAttribute('aria-pressed', String(picked));
             piece.disabled = !picked && (!eligible || selected.size === count);
             piece.classList.toggle('unavailable', piece.disabled);
@@ -402,7 +534,7 @@ function showExchange(bar) {
                 refresh();
             };
         }
-        confirm.textContent = 'Exchange ' + selected.size + '/' + count;
+        setText(confirm, 'Exchange ' + selected.size + '/' + count, '换牌 ' + selected.size + '/' + count);
         confirm.disabled = selected.size !== count;
     }
     confirm.onclick = () => act(0, [...selected].map(piece => Number(piece.dataset.handIndex)));
@@ -423,14 +555,16 @@ function showSuits(bar) {
         const button = choiceButton(action, index);
         button.classList.add('suit-choice');
         button.classList.toggle('primary', count === fewest);
-        button.setAttribute('aria-label', action.label + ', ' + count + (count === 1 ? ' tile' : ' tiles') +
-            (count === fewest ? ', fewest' : ''));
+        setAttr(button, 'aria-label', action.label + ', ' + count + (count === 1 ? ' tile' : ' tiles') +
+            (count === fewest ? ', fewest' : ''), zh(action.label) + '，' + count + ' 张' +
+            (count === fewest ? '，最少' : ''));
         button.prepend(suitIcon(suit));
         button.append(node('b', 'suit-count', count));
         bar.append(button);
     }
 }
 
+let reportPatternError;
 const patternDialog = $('#patternDialog');
 const patternSearch = $('#findPattern');
 $('#reviewPatterns').onclick = () => patternDialog.close();
@@ -439,18 +573,21 @@ function declarePatterns(action, me, bar) {
     const concede = $('#acceptChonbo');
     concede.hidden = !action.allowChonbo;
     concede.onclick = () => {
-        if (!pending && action.allowChonbo && confirm('Accept Chonbo? You will pay the table penalty and cannot win this deal.'))
+        if (!pending && action.allowChonbo && confirm(tr('Accept Chonbo? You will pay the table penalty and cannot win this deal.')))
             act(0, undefined, []);
     };
     const reopen = node('button', 'primary', 'Declare patterns');
     reopen.onclick = () => patternDialog.showModal();
     bar.replaceChildren(reopen);
     const hand = action.ron ? [...me.hand, action.ron] : me.hand;
-    $('#patternTitle').textContent = (action.ron ? 'Ron' : 'Tsumo') + ' · Declare patterns';
+    const method = action.ron ? 'Ron' : 'Tsumo';
+    setText($('#patternTitle'), method + ' · Declare patterns', winZh(method, {mcr: true}) + ' · 申报番种');
     $('#patternHand').replaceChildren(updateRack(node('div', 'row win-hand'),
         {...me, hand, drawn: true}, null, true));
 
-    const selected = new Map();
+    // Wire order is selection order. A repeated pattern can have just one
+    // rejected occurrence, even if other patterns were picked in between.
+    const selected = [];
     const buttons = new Map();
     const flowerCount = me.exposures.filter(e => e.flowers).reduce((n, e) => n + e.tiles.length, 0);
     const submit = $('#submitPatterns');
@@ -460,83 +597,105 @@ function declarePatterns(action, me, bar) {
     groups.replaceChildren();
     patternSearch.value = '';
 
-    function setCount(fan, count) {
-        if (pending) return;
-        if (count > 0) selected.set(fan, count);
-        else selected.delete(fan);
+    function removeAt(index) {
+        if (pending || index < 0) return;
+        const [removed] = selected.splice(index, 1);
+        // Removing an accepted pattern can change which later claims conflict.
+        if (!removed.rejected)
+            for (const item of selected.slice(index)) item.rejected = false;
         renderSelection();
     }
 
     function renderSelection() {
-        $('#patternError').textContent = '';
+        if (!selected.some(item => item.rejected)) $('#patternError').textContent = '';
         list.replaceChildren();
         let points = 0, flowers = 0;
         for (const [fan, {choice, button, counter, remove}] of buttons) {
-            const count = selected.get(fan) || 0;
+            const copies = selected.filter(item => item.fan === fan);
+            const count = copies.length;
             choice.classList.toggle('chosen', !!count);
+            choice.classList.toggle('rejected', copies.some(item => item.rejected));
             remove.hidden = !count;
             if (counter) {
-                counter.textContent = count ? '×' + count : '+';
+                counter.textContent = count ? '×' + count : '';
                 button.disabled = count >= fan.maxCount;
             } else {
                 button.setAttribute('aria-pressed', String(!!count));
             }
-            if (!count) continue;
-            if (fan.flowers) flowers = flowerCount;
-            else points += count * fan.points;
-            const name = fan.name + (count > 1 ? ' ×' + count : '');
-            const chip = node('button', '', name + '  ×');
-            chip.setAttribute('aria-label', remove.getAttribute('aria-label'));
-            chip.onclick = remove.onclick;
-            list.append(chip);
         }
-        clear.disabled = !selected.size;
-        if (!selected.size) list.textContent = 'Your selections appear here. Tap one to remove a copy.';
+        selected.forEach(({fan, rejected}, index) => {
+            if (fan.flowers) flowers = flowerCount;
+            else points += fan.points;
+            const name = patternZh(fan.name, {mcr: true});
+            const chip = node('button', rejected ? 'rejected' : '', fan.name + '  ×', name + '  ×');
+            setAttr(chip, 'aria-label', (rejected ? 'Rejected. ' : '') + 'Remove ' + fan.name,
+                (rejected ? '申报无效。' : '') + '移除' + name);
+            chip.onclick = () => removeAt(index);
+            list.append(chip);
+        });
+        clear.disabled = !selected.length;
+        if (!selected.length) setText(list, 'Your selections appear here. Tap one to remove a copy.');
         submit.disabled = points < action.minimum;
-        $('#patternTotal').textContent = points + ' / ' + action.minimum + ' minimum' +
-            (flowers ? '  + ' + flowers + (flowers === 1 ? ' flower' : ' flowers') : '');
+        setText($('#patternTotal'), points + ' / ' + action.minimum + ' minimum' +
+            (flowers ? '  + ' + flowers + (flowers === 1 ? ' flower' : ' flowers') : ''),
+            points + ' 番 / ' + action.minimum + ' 番起和' + (flowers ? '  + ' + flowers + ' 花' : ''));
     }
+
+    reportPatternError = message => {
+        selected.forEach((item, index) => item.rejected = message.rejected?.includes(index));
+        renderSelection();
+        setText($('#patternError'), message.message);
+        list.querySelector('.rejected')?.scrollIntoView({block: 'nearest'});
+    };
 
     let value, group;
     for (const fan of action.patterns) {
         if (value !== fan.points) {
             value = fan.points;
             group = node('section', 'patternGroup');
-            group.append(node('b', '', value + (value === 1 ? ' pt' : ' pts')));
+            group.append(node('b', '', value + (value === 1 ? ' pt' : ' pts'), value + ' 番'));
             groups.append(group);
         }
         const choice = node('div', 'patternChoice');
-        const button = node('button', '', fan.name + (fan.flowers ? ' (all)' : ''));
+        const name = patternZh(fan.name, {mcr: true});
+        const button = node('button', '', fan.name + (fan.flowers ? ' (all)' : ''),
+            name + (fan.flowers ? '（全部）' : ''));
         const counter = fan.maxCount > 1 ? node('span', 'patternCount') : null;
         if (counter) button.append(counter);
         button.onclick = () => {
-            const count = selected.get(fan) || 0;
-            setCount(fan, fan.maxCount === 1 && count ? 0 : count + 1);
+            if (pending) return;
+            const index = selected.findIndex(item => item.fan === fan);
+            if (!counter && index >= 0) return removeAt(index);
+            selected.push({fan, rejected: false});
+            renderSelection();
         };
         const remove = node('button', 'patternRemove', '×');
-        remove.setAttribute('aria-label', (counter ? 'Remove one ' : 'Remove ') + fan.name);
-        remove.onclick = () => setCount(fan, selected.get(fan) - 1);
+        setAttr(remove, 'aria-label', (counter ? 'Remove one ' : 'Remove ') + fan.name,
+            (counter ? '移除一次' : '移除') + name);
+        remove.onclick = () => removeAt(selected.findLastIndex(item => item.fan === fan));
         buttons.set(fan, {choice, button, counter, remove});
         choice.append(button, remove);
         group.append(choice);
     }
     patternSearch.oninput = () => {
-        const query = patternSearch.value.toLowerCase().trim();
+        // The WMO prints 单调将. Accept the common spelling 单钓将 too.
+        const query = patternSearch.value.toLowerCase().trim().replace('钓', '调');
         for (const [fan, {choice}] of buttons)
-            choice.hidden = !fan.name.toLowerCase().includes(query) && String(fan.points) !== query;
+            choice.hidden = !fan.name.toLowerCase().includes(query) &&
+                !patternZh(fan.name, {mcr: true}).includes(query) && String(fan.points) !== query;
         for (const section of groups.children)
             section.hidden = !section.querySelector('.patternChoice:not([hidden])');
         groups.scrollTop = 0;
     };
     clear.onclick = () => {
         if (pending) return;
-        selected.clear();
+        selected.length = 0;
         renderSelection();
     };
     submit.onclick = () => {
         if (pending) return;
-        const patterns = [...selected].flatMap(([fan, n]) => Array(n).fill(fan.id));
-        if (!patterns.length && (action.minimum > 0 || !confirm('Submit a zero-point win?'))) return;
+        const patterns = selected.map(item => item.fan.id);
+        if (!patterns.length && (action.minimum > 0 || !confirm(tr('Submit a zero-point win?')))) return;
         submit.disabled = true;
         act(0, undefined, patterns);
     };
@@ -555,11 +714,15 @@ function showCalls() {
         // The DOM is in rack order, with the draw on the right. Never skip
         // a win, Kong or other choice to make an automatic discard.
         if (autoExcluded.checked && offered.every(a => a.kind === 'discard')) {
-            const first = seats[0].rack.querySelector('button.excluded[data-action]');
-            if (first) {
-                const index = Number(first.dataset.action);
-                discardTimer = setTimeout(() => act(index), 450);
+            function discardExcluded() {
+                if (drag) {
+                    discardTimer = setTimeout(discardExcluded, 150);
+                    return;
+                }
+                const first = ownRack.querySelector('button.excluded[data-action]');
+                if (first) act(Number(first.dataset.action));
             }
+            discardTimer = setTimeout(discardExcluded, 450);
         }
     }
     const win = offered.findIndex(a => a.kind === 'win');
@@ -585,14 +748,17 @@ function showActions(view, actions) {
     $('#resultChoices').replaceChildren();
     autoFlower.parentElement.hidden = !view.mcr;
     autoExcluded.parentElement.hidden = !view.sichuan || !(view.players[self].excluded >= 0);
-    $('#playOptions').hidden = !!view.result || ['suit', 'exchange'].includes(actions[0]?.kind);
+    $('#playOptions').hidden = !!view.result;
+    $('#playOptions').classList.toggle('choosing', ['suit', 'exchange'].includes(actions[0]?.kind));
     $('#status').hidden = true;
+    for (const action of actions) action.labelZh = callZh(action.label, view);
     offered = view.result ? [] : actions;
     if (actions[0]?.kind === 'patterns') {
         $('#playOptions').hidden = true;
         return declarePatterns(actions[0], view.players[self], bar);
     }
     patternDialog.close();
+    reportPatternError = undefined;
     if (view.result) {
         const details = node('button', '', 'Results');
         details.id = 'detailsButton';
@@ -611,8 +777,9 @@ function showActions(view, actions) {
     } else {
         showCalls();
     }
-    const text = view.status.replace(/\b[0-9][mpsz]\b/g, tileName);
-    if (text && $('#log').firstChild?.textContent !== text) logEntry(text);
+    const text = view.status.replace(/\b[0-9][mpszf]\b/g, tileName);
+    if (text && original($('#log').firstChild) !== text)
+        logEntry(text, zh(view.status).replace(/ discarded (\d[mpszf])$/, (_, code) => ' 打出' + tileZh(code)));
 }
 
 $('#review').onclick = () => {
@@ -622,7 +789,7 @@ $('#review').onclick = () => {
 $('#history').disabled = true;
 for (const [set, label] of Object.entries(tileSets)) {
     const option = node('button', 'setOption');
-    option.setAttribute('aria-label', label);
+    setAttr(option, 'aria-label', label);
     const preview = node('span', 'row');
     preview.setAttribute('aria-hidden', 'true');
     for (const code of ['1s', '3m', '0p', '1z'])
@@ -672,7 +839,7 @@ let socket, self, turn, pending, retryTimer, discardTimer;
 let retries = 0, restoring = false;
 function goHome() {
     if (token && !finished && !$('#table').hidden &&
-        !confirm('Leave this match? You will lose access to your seat.')) return;
+        !confirm(tr('Leave this match? You will lose access to your seat.'))) return;
     if (socket.readyState === WebSocket.OPEN && room)
         socket.send(JSON.stringify({type: 'leave'}));
     room = '';
@@ -686,11 +853,12 @@ function goHome() {
 $('#back').onclick = $('#home').onclick = goHome;
 function connection(title, text, retry = false) {
     patternDialog.close();
+    stopDrag();
     clearTimeout(discardTimer);
     offered = [];
     $('#connection').hidden = false;
-    $('#connection h1').textContent = title;
-    $('#connection p').textContent = text;
+    setText($('#connection h1'), title);
+    setText($('#connection p'), text);
     $('#retry').hidden = !retry;
     $('#menu').hidden = $('#joinTable').hidden = $('#home').hidden = true;
     $('#back').hidden = !retry;
@@ -732,14 +900,13 @@ function receive(message) {
         if (message.code === 'stale') break;
         if (message.code === 'patterns') {
             pending = false;
-            $('#submitPatterns').disabled = false;
-            $('#patternError').textContent = message.message;
             if (!patternDialog.open) patternDialog.showModal();
+            reportPatternError(message);
             break;
         }
         if (!$('#menu').hidden) {
             $('#create').disabled = false;
-            $('#menuError').textContent = message.message;
+            setText($('#menuError'), message.message);
             break;
         }
         if (message.code === 'token') {
@@ -750,7 +917,8 @@ function receive(message) {
             socket.close();
         } else if (pending) {
             pending = false;
-            $('#status').textContent = message.message;
+            discardedIndex = undefined;
+            setText($('#status'), message.message);
             $('#status').hidden = false;
             document.querySelectorAll('[data-action]').forEach(button => button.disabled = false);
         } else {
@@ -798,6 +966,7 @@ function act(index, indices, patterns) {
     clearTimeout(discardTimer);
     if (pending || socket.readyState !== WebSocket.OPEN) return;
     pending = true;
+    discardedIndex = offered[index]?.discard;
     document.querySelectorAll('[data-action]').forEach(button => button.disabled = true);
     socket.send(JSON.stringify({type: 'act', turn, index, indices, patterns}));
 }

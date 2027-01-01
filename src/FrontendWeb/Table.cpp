@@ -212,9 +212,16 @@ void Table::Act(int32 Player, std::int64_t Turn, std::int64_t Index,
             Input.Data.push_back(static_cast<int32>(Id.as_int64()));
         }
         // An invalid list leaves this prompt and its turn number intact.
-        if (!Server.Backend->ProcessInput(Player, std::move(Input)))
-            return Error(S.Id, "Declaration rejected. Check the patterns and counts, then try again.",
-                         "patterns");
+        if (!Server.Backend->ProcessInput(Player, Input)) {
+            const auto& View = static_cast<const MCRMahjongPlayer&>(*Clients[Player].Player);
+            const auto& Matcher = static_cast<const MCRWinMatcher&>(View.GetWinMatcher());
+            auto Rejected = Matcher.RejectedDeclarations(Input.Data);
+            if (Rejected.empty())
+                return Error(S.Id, "The declaration is below the minimum.", "patterns");
+            return Send(S.Id, json::serialize(json::object{
+                {"type", "error"}, {"code", "patterns"}, {"rejected", json::value_from(Rejected)},
+                {"message", "Check the highlighted patterns and try again."}}));
+        }
         return Flush();
     }
     if (Patterns)

@@ -143,6 +143,29 @@ TEST_CASE("MCR knitted hands, ordinary pair and winning placement", "[MCR]") {
     CHECK_FALSE(B.Try("147m258p369s11234z", "4z"));
 }
 
+TEST_CASE("MCR MIL rulings where the reference calculators disagree", "[MCR]") {
+    Board B(MCRMahjongOptions::MIL2025());
+    SECTION("The fourth pung must continue the sequence") {
+        auto W = B.Score("22233344466688s", "2s");
+        CHECK(W.BaseScore == 162);
+        CHECK(Points(W, P::PureShiftedPungs) == 24);
+        CHECK_FALSE(Points(W, P::FourPureShiftedPungs));
+    }
+    SECTION("The winning tile can finish the pair as well as the knitted straight") {
+        auto W = B.Score("112347m25888p369s", "8p");
+        CHECK(W.BaseScore == 17);
+        CHECK(Points(W, P::KnittedStraight) == 12);
+        CHECK(Points(W, P::SingleWait) == 1);
+    }
+    SECTION("Last Tile Draw absorbs Self-Drawn even for special hands") {
+        B.View.GameInfo.WallIndex = 144;
+        auto W = B.Score("19m19p19s11234567z", "3z", true);
+        CHECK(W.BaseScore == 96);
+        CHECK(Points(W, P::LastTileDraw) == 8);
+        CHECK_FALSE(Points(W, P::SelfDrawn));
+    }
+}
+
 TEST_CASE("MCR kong and concealed pung accounting", "[MCR]") {
     auto Open = Group(X::OpenKong, "1111m"), Hidden = Group(X::ConcealedKong, "2222s");
     auto Other = Group(X::ConcealedKong, "4444p");
@@ -363,6 +386,10 @@ TEST_CASE("MCR declarations must fit one legal interpretation", "[MCR][Declare]"
         CHECK(Claim({P::LowerFour})->BaseScore == 12);
         CHECK(Claim({P::LowerTiles})->BaseScore == 24);
         CHECK_FALSE(Claim({P::LowerFour, P::LowerTiles}));
+        const std::array Names{ToPatternID(P::LowerFour), ToPatternID(P::LowerTiles),
+                               ToPatternID(P::PureDoubleChow), ToPatternID(P::PureDoubleChow),
+                               ToPatternID(P::FlowerTiles)};
+        CHECK(Matcher.RejectedDeclarations(Names) == std::vector<int32>{1, 3});
         CHECK_FALSE(Claim({P::LowerFour, P::NoHonors}));
         CHECK_FALSE(Claim({P::ChickenHand}));
         CHECK_FALSE(Claim({P::UpperFour}));

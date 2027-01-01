@@ -47,7 +47,7 @@ int main(int argc, char** argv) try {
         }
     }
     spdlog::set_level(spdlog::level::warn);
-    for (auto File : {"index.html", "app.js", "menu.js", "style.css", "tiles.js", "riichi.svg"})
+    for (auto File : {"index.html", "app.js", "i18n.js", "menu.js", "style.css", "tiles.js", "riichi.svg"})
         if (!std::filesystem::is_regular_file(Assets / File))
             throw std::runtime_error("Missing web asset: " + (Assets / File).string());
     Listener* Socket = nullptr;

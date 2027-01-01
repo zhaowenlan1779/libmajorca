@@ -41,6 +41,7 @@
                 </svg>
                 <span>History</span>
             </button>
+            <button id="language" type="button">中文</button>
             <button id="help" aria-label="How to play" title="How to play">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
                     <circle cx="12" cy="12" r="9"/>
@@ -102,7 +103,8 @@
     </main>
 
     <footer hidden>
-        <div id="playOptions" class="row" role="group" aria-label="Automatic play">
+        <div id="playOptions" class="row" role="group" aria-label="Hand and play options">
+            <label title="Uncheck to drag tiles into your preferred order"><input type="checkbox" id="autoArrange" checked>Auto Arrange</label>
             <label title="Automatically declare Ron or Tsumo"><input type="checkbox" id="autoWin">Auto win</label>
             <label hidden title="Replace each flower as soon as it is offered"><input type="checkbox" id="autoFlower">Auto flower</label>
             <label title="Skip Chow, Pung and open kong"><input type="checkbox" id="noExposure">No exposure</label>
@@ -134,7 +136,7 @@
         <div id="patternHand" class="winner"></div>
         <div class="patternTools">
             <input id="findPattern" type="search" placeholder="Find a pattern" aria-label="Find a pattern">
-            <span>Tap to toggle · + allows more copies · × removes one</span>
+            <span>Tap again to toggle or add a copy · × removes one</span>
         </div>
         <div id="patternGroups"></div>
         <div id="selectedPatterns" aria-label="Selected patterns"></div>
@@ -160,6 +162,7 @@
         <section id="helpPanel" hidden>
             <h1>How to play</h1>
             <p>Your hand is at the bottom. On your turn, select a tile to discard it. The last tile, set apart, is your draw.</p>
+            <p>Uncheck <b>Auto Arrange</b> to drag tiles into your preferred order, even between turns. Your draw stays on the right until you discard. Check the box again to sort your hand.</p>
             <p>A common winning hand has four sets and a pair. A set can be three consecutive numbers in one suit, three identical tiles, or four identical tiles declared as a kong.</p>
             <div id="mcrHelp" hidden>
                 <h3>MCR</h3>

@@ -271,7 +271,7 @@ each synchronous backend operation has finished.
    In doubles each player has a `partner` index. Both partners carry the same
    team score and changes, so display each pair once in the standings.
    Browser actions have a label, tiles, a `kind` (`win`, `exposure`, `pass`,
-   `discard`, `exchange`, `suit` or `manual`) and an optional `discard` index into the unsorted
+   `discard`, `exchange`, `suit`, `patterns` or `manual`) and an optional `discard` index into the unsorted
    hand. A suit choice includes the numeric `suit` ID (0 for characters,
    1 for bamboos, 2 for dots). An exchange offers one action with a tile count (`count`) and a
    `sameSuit` flag. Native Riichi actions contain the exact candidate events.
@@ -284,6 +284,11 @@ each synchronous backend operation has finished.
    returns `error` with a code and message for invalid requests. A `stale`
    code means a newer state already superseded the prompt. An empty action
    list means wait for the next update.
+5. For manual MCR scoring, send the chosen pattern IDs in a `"patterns"`
+   array in selection order. Repeat an ID for each copy. If these claims
+   conflict, the `patterns` error includes `"rejected"` with zero-based
+   positions in that array. The server checks each claim against the valid
+   claims preceding it. Correct the list and resubmit on the same turn.
 
 [Protocol.cpp](../Network/Protocol.cpp) maps the eight fields of `FTranscriptEvent` to
 `type`, `player`, `tiles`, `data`, `scores`, `drawn`, `source` and `disqualified`.

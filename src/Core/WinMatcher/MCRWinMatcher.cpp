@@ -383,6 +383,20 @@ std::optional<WinningCombination> MCRWinMatcher::ScoreDeclaration(std::span<cons
     return MatchDeclaration(Call.Player, Hand, Last, Names);
 }
 
+std::vector<int32> MCRWinMatcher::RejectedDeclarations(std::span<const int32> Names) const {
+    // Only diagnose a failed submission. Preserve earlier compatible claims and
+    // check later ones against them without settling a win or applying a penalty.
+    std::vector<int32> Accepted, Rejected;
+    for (std::size_t i = 0; i < Names.size(); ++i) {
+        Accepted.push_back(Names[i]);
+        if (!ScoreDeclaration(Accepted)) {
+            Rejected.push_back(static_cast<int32>(i));
+            Accepted.pop_back();
+        }
+    }
+    return Rejected;
+}
+
 std::vector<int32> MCRWinMatcher::BestDeclaration() const {
     const auto& Call = View.Transcript.back();
     const auto Source = Call.CheckedWinSourceIndex(View.Transcript.size() - 1);

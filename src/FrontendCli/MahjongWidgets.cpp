@@ -2,6 +2,7 @@
 // Refer to LICENSE file included.
 
 #include <array>
+#include <ranges>
 #include <unordered_map>
 #include <spdlog/fmt/fmt.h>
 #include <spdlog/spdlog.h>
@@ -1079,7 +1080,7 @@ static void DrawWinningHand(WINDOW* Window, int Width, const FHand& Hand,
     if (!Tiles.empty())
         X += 2;
     Add(Winner, TileOrientation::Normal, HighlightType::Selected);
-    for (const auto& Exposure : Hand.Exposures) {
+    for (const auto& Exposure : Hand.Exposures | std::views::reverse) {
         X += 2;
         for (std::size_t i = 0; i < Exposure.Tiles.size(); ++i) {
             const bool Called = static_cast<int32>(i) == Exposure.CalledTileIndex;

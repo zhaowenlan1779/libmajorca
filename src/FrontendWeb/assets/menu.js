@@ -1,4 +1,5 @@
-import { tile } from './tiles.js';
+import { original, setAttr, setText } from './i18n.js';
+import { tile, tileName, tileZh } from './tiles.js';
 
 const $ = selector => document.querySelector(selector);
 const summaries = {
@@ -17,7 +18,7 @@ const summaries = {
 function button(text) {
     const item = document.createElement('button');
     item.type = 'button';
-    item.textContent = text;
+    setText(item, text);
     return item;
 }
 
@@ -30,7 +31,7 @@ function tilePicker(values, changed) {
             const option = button('');
             const face = tile(code);
             option.append(face);
-            option.setAttribute('aria-label', face.title);
+            setAttr(option, 'aria-label', tileName(code), tileZh(code));
             option.setAttribute('aria-pressed', values.nuki.includes(code));
             option.onclick = () => {
                 const remove = values.nuki.includes(code);
@@ -48,7 +49,7 @@ function tilePicker(values, changed) {
 function control(field, values, changed) {
     const {key, label, choices, min, max, step} = field;
     const row = document.createElement(key === 'nuki' ? 'div' : 'label');
-    row.textContent = label;
+    setText(row, label);
     if (key === 'nuki') {
         row.append(tilePicker(values, changed));
         return row;
@@ -58,7 +59,11 @@ function control(field, values, changed) {
     const flag = typeof values[key] === 'boolean';
     const units = key === 'halfHan' ? 2 : 1;
     if (choices) {
-        choices.forEach((name, index) => input.add(new Option(name, index)));
+        choices.forEach((name, index) => {
+            const option = new Option('', index);
+            setText(option, name);
+            input.add(option);
+        });
         input.value = values[key];
     } else if (flag) {
         input.type = 'checkbox';
@@ -92,16 +97,17 @@ export function showMenu(menu, send) {
         const count = Object.keys(values).filter(key =>
             JSON.stringify(values[key]) !== JSON.stringify(preset.values[key])).length;
         $('#resetRules').disabled = count === 0;
-        $('#resetRules').textContent = count ? 'Reset changes (' + count + ')' : 'Preset defaults';
+        setText($('#resetRules'), count ? 'Reset changes (' + count + ')' : 'Preset defaults',
+            count ? '重置更改（' + count + '）' : '预设默认值');
     }
     function select(next) {
         preset = next;
         values = structuredClone(next.values);
-        $('#description').textContent = summaries[next.id];
+        setText($('#description'), summaries[next.id]);
         for (const item of $('#presets').querySelectorAll('button'))
             item.setAttribute('aria-pressed', item.dataset.preset === next.id);
         $('#quick [name=length]')?.parentElement.remove();
-        const active = editor.querySelector('details[open] summary')?.textContent;
+        const active = original(editor.querySelector('details[open] summary'));
         editor.replaceChildren();
         const groups = new Map();
         for (const field of next.fields ?? menu.fields) {
@@ -113,7 +119,7 @@ export function showMenu(menu, send) {
             if (!groups.has(field.group)) {
                 const section = document.createElement('details');
                 const title = document.createElement('summary');
-                title.textContent = field.group;
+                setText(title, field.group);
                 section.open = active === field.group;
                 section.ontoggle = () => {
                     if (section.open) section.scrollIntoView({block: 'start'});
@@ -131,7 +137,7 @@ export function showMenu(menu, send) {
         if (!sections.has(option.group)) {
             const section = document.createElement('section');
             const heading = document.createElement('h2');
-            heading.textContent = option.group;
+            setText(heading, option.group, option.group === 'Riichi' ? '日本立直麻将' : undefined);
             section.append(heading);
             sections.set(option.group, section);
         }

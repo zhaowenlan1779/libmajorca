@@ -16,6 +16,8 @@ cmake --build build --target majorca-server
 Open [http://127.0.0.1:8080/](http://127.0.0.1:8080/), choose a rule preset and
 select **Create table**. You can fill the other seats with bots or invite friends
 by table code. **Table rules** includes nagashi mangan and an optional nuki tile picker.
+Use **中文** or **EN** in the header to switch between Simplified Chinese
+and English. The browser remembers your choice across tables.
 Select a tile to discard it. Calls and other decisions appear below the table.
 On Windows the executable is `build\bin\majorca-server.exe`.
 
@@ -41,9 +43,11 @@ for the 81 fans, mixed kongs and examples of set reuse.
 Enable **Declare patterns after Ron or Tsumo** or add `--declare-patterns`
 to the local MCR command to score only the patterns each player names.
 After a win is confirmed, select patterns in the menu, starting at 1 point.
-Tap a pattern again to deselect it. For patterns marked **+**, tap again
-to add a copy. Either **×** removes one copy. **Flower Tiles** claims all
-flowers at once.
+Tap a pattern again to deselect it or, for repeatable patterns, to add
+another copy. Either **×** removes one copy. **Flower Tiles** claims all
+flowers at once. The browser accepts English or Chinese pattern names in
+the search field. On rejection, it marks individual invalid selections in
+red. Earlier valid selections take precedence when two claims conflict.
 Flowers do not count toward the minimum. An invalid list can be corrected,
 but the win cannot be withdrawn. On tables with penalties, even a hand below
 the minimum goes to the declaration menu. **Accept Chonbo** confirms the

@@ -17,6 +17,8 @@ public:
     int MaxDeclarations(int32 PatternId) const;
     // No value means the names are incompatible. A valid list can still fall below minimum.
     std::optional<WinningCombination> ScoreDeclaration(std::span<const int32> Names) const;
+    // Positions in the submitted list, so a rejected duplicate is distinguishable.
+    std::vector<int32> RejectedDeclarations(std::span<const int32> Names) const;
     std::vector<int32> BestDeclaration() const;
     bool MeetsMinimum(const WinningCombination&) const;
     bool AllowsChonbo() const { return Config.MinimumPoints > 0 && !Config.ChonboChanges.empty(); }
