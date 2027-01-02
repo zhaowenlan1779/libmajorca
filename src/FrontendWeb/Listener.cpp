@@ -1,5 +1,7 @@
 #include "FrontendWeb/Listener.h"
 
+#include "FrontendWeb/Credentials.h"
+#include <algorithm>
 #include <chrono>
 #include <deque>
 #include <fstream>
@@ -28,7 +30,31 @@ constexpr std::size_t MaxMessage = 64 * 1024;
 constexpr std::size_t MaxQueueBytes = 2 * 1024 * 1024;
 constexpr std::size_t MaxQueueSize = 128;
 
-bool AllowedOrigin(const http::request<http::empty_body>& Request) {
+std::string DeviceCookie(const http::request<http::empty_body>& Request, std::string_view Name) {
+    if (Request.count(http::field::cookie) != 1)
+        return {};
+    std::string_view Cookies = Request[http::field::cookie];
+    while (!Cookies.empty()) {
+        const auto End = Cookies.find(';');
+        auto Pair = Cookies.substr(0, End);
+        Pair.remove_prefix(std::min(Pair.size(), Pair.find_first_not_of(" \t")));
+        if (Pair.starts_with(Name)) {
+            auto Value = Pair.substr(Name.size());
+            if (Value.size() == 64 && Value.find_first_not_of("0123456789abcdef") == Value.npos)
+                return std::string(Value);
+            return {};
+        }
+        if (End == Cookies.npos)
+            break;
+        Cookies.remove_prefix(End + 1);
+    }
+    return {};
+}
+
+bool AllowedOrigin(const http::request<http::empty_body>& Request, const std::string& PublicOrigin) {
+    if (!PublicOrigin.empty())
+        return Request.count(http::field::origin) == 1 &&
+               beast::iequals(Request[http::field::origin], PublicOrigin);
     if (Request.count(http::field::host) != 1 || Request[http::field::host].empty())
         return false;
     // Native clients can omit Origin. Browsers must use this HTTP server's
@@ -49,6 +75,8 @@ struct Listener::Impl {
     };
 
     Handler& Events;
+    const std::string PublicOrigin;
+    std::string CookieName;
     std::map<std::string_view, Asset> Files;
     asio::io_context Context{1};
     tcp::acceptor Acceptor;
@@ -58,8 +86,16 @@ struct Listener::Impl {
     Peer NextId = 1;
 
     Impl(const std::string& Address, unsigned short Port, const std::filesystem::path& Assets,
-         Handler& Callbacks)
-        : Events(Callbacks), Acceptor(Context, {asio::ip::make_address(Address), Port}) {
+         Handler& Callbacks, std::string Origin)
+        : Events(Callbacks), PublicOrigin(std::move(Origin)),
+          Acceptor(Context, {asio::ip::make_address(Address), Port}) {
+        if (!PublicOrigin.empty() &&
+            (!PublicOrigin.starts_with("https://") || PublicOrigin.size() == 8 ||
+             PublicOrigin.find_first_of("/?#@ \\\t\r\n", 8) != std::string::npos))
+            throw std::invalid_argument("Expected --public-origin https://host[:port]");
+        CookieName = PublicOrigin.empty()
+                         ? "majorca_" + std::to_string(Acceptor.local_endpoint().port()) + "="
+                         : "__Host-majorca=";
         // Only these fixed names ever reach the filesystem. Read them once
         // before Run so disk I/O cannot stall a turn.
         auto Load = [&](std::string_view Route, const char* Name, const char* Type) {
@@ -75,6 +111,7 @@ struct Listener::Impl {
         Load("/i18n.js", "i18n.js", "text/javascript; charset=utf-8");
         Load("/two-hand.js", "two-hand.js", "text/javascript; charset=utf-8");
         Load("/app.js", "app.js", "text/javascript; charset=utf-8");
+        Load("/scoresheet.js", "scoresheet.js", "text/javascript; charset=utf-8");
         Load("/menu.js", "menu.js", "text/javascript; charset=utf-8");
         Load("/tiles.js", "tiles.js", "text/javascript; charset=utf-8");
         Load("/riichi.svg", "riichi.svg", "image/svg+xml");
@@ -130,10 +167,14 @@ struct Listener::Impl::Session : std::enable_shared_from_this<Session> {
             Response.set(http::field::allow, "GET");
             return Reply(http::status::method_not_allowed);
         }
+        if (!Owner.PublicOrigin.empty() &&
+            (Request.count(http::field::host) != 1 ||
+             !beast::iequals(Request[http::field::host], Owner.PublicOrigin.substr(8))))
+            return Reply(http::status::forbidden);
         if (Request.target() == "/play") {
             if (!ws::is_upgrade(Request) || Input.size() != 0)
                 return Reply(http::status::bad_request);
-            if (!AllowedOrigin(Request))
+            if (!AllowedOrigin(Request, Owner.PublicOrigin))
                 return Reply(http::status::forbidden);
 
             Stream.next_layer().expires_never();
@@ -144,7 +185,9 @@ struct Listener::Impl::Session : std::enable_shared_from_this<Session> {
                 if (Ec)
                     return Self->Finish();
                 Self->Connected = true;
-                Self->Owner.Events.Connected(Self->Id);
+                const auto& Request = Self->Parser.get();
+                Self->Owner.Events.Connected(Self->Id, Request.count(http::field::origin)
+                    ? DeviceCookie(Request, Self->Owner.CookieName) : std::string{});
                 Self->Read();
             });
             return;
@@ -155,7 +198,17 @@ struct Listener::Impl::Session : std::enable_shared_from_this<Session> {
         if (It == Owner.Files.end())
             return Reply(http::status::not_found);
         Response.set(http::field::content_type, It->second.Type);
-        Response.set(http::field::cache_control, "no-cache");
+        if (Target == "/") {
+            auto Device = DeviceCookie(Request, Owner.CookieName);
+            if (Device.empty())
+                Device = NewSecret();
+            Response.set(http::field::set_cookie, Owner.CookieName + Device +
+                "; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax" +
+                (Owner.PublicOrigin.empty() ? "" : "; Secure"));
+            Response.set("Referrer-Policy", "no-referrer");
+            Response.set("X-Frame-Options", "DENY");
+        }
+        Response.set(http::field::cache_control, Target == "/" ? "no-store" : "no-cache");
         Response.body() = {It->second.Data.data(), It->second.Data.size()};
         Reply(http::status::ok);
     }
@@ -280,8 +333,8 @@ void Listener::Impl::Accept() {
 }
 
 Listener::Listener(std::string Address, unsigned short Port, std::filesystem::path Assets,
-                   Handler& Events)
-    : Server(std::make_unique<Impl>(Address, Port, Assets, Events)) {}
+                   Handler& Events, std::string PublicOrigin)
+    : Server(std::make_unique<Impl>(Address, Port, Assets, Events, std::move(PublicOrigin))) {}
 
 Listener::~Listener() = default;
 

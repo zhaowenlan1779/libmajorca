@@ -9,25 +9,34 @@ namespace MajorcaWeb {
 class Lobby final : public Handler {
 public:
     Lobby(Table::Sender Send, int Humans, const RiichiMahjongOptions& House,
-          std::chrono::milliseconds Delay);
-    void Connected(Peer) override {}
+          std::chrono::milliseconds Delay, Table::Retire Close = {},
+          std::chrono::seconds DefaultTakeover = {});
+    void Connected(Peer Id, std::string_view Device) override;
     void Message(Peer Id, std::string_view Text) override;
     void Disconnected(Peer Id) override;
-    void Tick() override;
+    using Clock = Table::Clock;
+    void Tick() override { Tick(Clock::now()); }
+    void Tick(Clock::time_point Now);
 
 private:
-    using Clock = std::chrono::steady_clock;
     struct Room {
         std::unique_ptr<Table> Game;
         int Online = 0;
-        Clock::time_point EmptySince;
+        Clock::time_point EmptySince{};
+        Clock::time_point FinishedSince{};
     };
     void Remove(Peer Id, bool Leave);
+    void Retire(Peer Id);
+    void ResetDefault();
 
     Table::Sender Send;
     RiichiMahjongOptions House;
     std::chrono::milliseconds Delay;
+    Table::Retire Close;
+    int DefaultHumans;
+    std::chrono::seconds DefaultTakeover;
     std::string Menu;
+    std::map<Peer, std::string> Devices;
     std::map<std::string, Room> Rooms;
     std::map<Peer, std::string> Seats;
 };

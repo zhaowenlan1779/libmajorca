@@ -353,7 +353,7 @@ json::object Result(const CommonMahjongPlayer& Player, const Names& Name, json::
         if (Rules || Zung || MCR)
             Title = Tsumo ? "Tsumo" : "Ron";
         else if (End.front() != static_cast<int32>(GameEndReason::WallGame))
-            Title = Teams ? "Both partners won" : "Three winners";
+            Title = Teams ? "Win" : "Three winners";
         if (Player.HasMatchEnded())
             continue;
         json::object Detail{{"player", Event.Player}, {"from", Tsumo ? -1 : Source.Player},

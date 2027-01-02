@@ -37,6 +37,8 @@ int main(int argc, char** argv) try {
     using namespace MajorcaWeb;
     std::string Bind = "127.0.0.1";
     int Port = 8080;
+    std::string PublicOrigin;
+    int Takeover = 0;
     int Humans = 1;
     int Delay = 500;
     bool LaunchBrowser = true;
@@ -52,6 +54,10 @@ int main(int argc, char** argv) try {
             Humans = Number(argv[++I], 1, 4);
         else if (Arg == "--bot-ms" && I + 1 < argc)
             Delay = Number(argv[++I], 0, 60000);
+        else if (Arg == "--bot-after" && I + 1 < argc)
+            Takeover = Number(argv[++I], 0, 3600);
+        else if (Arg == "--public-origin" && I + 1 < argc)
+            PublicOrigin = argv[++I];
         else if (Arg == "--assets" && I + 1 < argc)
             Assets = argv[++I];
         else if (Arg == "--no-browser")
@@ -64,24 +70,27 @@ int main(int argc, char** argv) try {
             Options.CommonOptions.bIsOyaRepeatOptional = true;
         else {
             std::cout << "majorca-server [--bind IP] [--port PORT] [--humans 1..4] [--bot-ms MS] "
-                         "[--assets DIR] [--no-browser] [--manual-tenpai] [--reveal-no-ten] "
+                         "[--bot-after SECONDS] [--public-origin https://HOST[:PORT]] [--assets DIR] [--no-browser] [--manual-tenpai] [--reveal-no-ten] "
                          "[--optional-oya]\n";
             return Arg == "--help" ? 0 : 1;
         }
     }
     spdlog::set_level(spdlog::level::warn);
-    for (auto File : {"index.html", "app.js", "two-hand.js", "i18n.js", "menu.js", "style.css", "tiles.js", "riichi.svg"})
+    for (auto File : {"index.html", "app.js", "two-hand.js", "i18n.js", "scoresheet.js", "menu.js", "style.css", "tiles.js", "riichi.svg"})
         if (!std::filesystem::is_regular_file(Assets / File))
             throw std::runtime_error("Missing web asset: " + (Assets / File).string());
     Listener* Socket = nullptr;
     Lobby Match([&](Peer Id, std::string Text) { Socket->Send(Id, std::move(Text)); }, Humans,
-                Options, std::chrono::milliseconds(Delay));
-    Listener Server(Bind, static_cast<unsigned short>(Port), Assets, Match);
+                Options, std::chrono::milliseconds(Delay),
+                [&](Peer Id) { Socket->Close(Id); }, std::chrono::seconds(Takeover));
+    Listener Server(Bind, static_cast<unsigned short>(Port), Assets, Match, PublicOrigin);
     Socket = &Server;
     const auto Url = Server.LocalUrl();
     std::cout << "Majorca listening on " << Url << " (" << Humans
               << " human, " << 4 - Humans << " AI). Press Ctrl+C to stop." << std::endl;
-    if (LaunchBrowser)
+    if (!PublicOrigin.empty())
+        std::cout << "Browser address through the TLS proxy: " << PublicOrigin << "/\n" << std::flush;
+    if (LaunchBrowser && PublicOrigin.empty())
         OpenBrowser(Url);
     Server.Run();
 } catch (const std::exception& E) {

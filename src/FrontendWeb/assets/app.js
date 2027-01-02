@@ -1,5 +1,6 @@
 import { createTwoHandRack, selectedHand } from './two-hand.js';
-import { callZh, initLanguage, original, patternZh, setAttr, setText, tr, winZh, zh } from './i18n.js';
+import { callZh, initLanguage, patternZh, setAttr, setText, tr, winZh, zh } from './i18n.js';
+import { renderScoreSheet } from './scoresheet.js';
 import { showMenu } from './menu.js';
 import { installTiles, selectTileSet, selectedTileSet, suitIcon, tile, tileName, tileSets, tileZh } from './tiles.js';
 
@@ -20,12 +21,28 @@ function node(tag, className, text, cn) {
     return element;
 }
 
-function plaque(player, view) {
+let offline = [];
+function showPresence(panel, player, id) {
+    const away = offline.find(seat => seat.player === id);
+    const name = panel.querySelector('.name');
+    panel.classList.toggle('offline', !!away);
+    if (away) {
+        const status = away.bot ? 'Bot playing' : 'Offline';
+        setText(name, status);
+        setAttr(panel, 'title', player.name + ' · ' + status, zh(player.name) + ' · ' + zh(status));
+    } else {
+        setText(name, player.name);
+        setAttr(panel, 'title', player.name);
+    }
+}
+
+function plaque(player, view, id) {
     const panel = node('div', 'plaque');
     const wind = winds[player.seat];
     const badge = node('b', 'wind', wind[0], zh(wind));
     setAttr(badge, 'title', wind);
     panel.append(badge, node('span', 'name', player.name), node('b', 'score', score(player.score)));
+    showPresence(panel, player, id);
     if (player.excluded >= 0)
         panel.append(suitIcon(suitCodes[player.excluded]));
     if (player.disqualified)
@@ -289,7 +306,7 @@ ownRack.addEventListener('click', event => {
     }
 }, true);
 
-const callEntries = [];
+let previousCalls = [];
 let currentView;
 const twoHand = createTwoHandRack({
     node, order: tileOrder, exposure: exposureGroup, auto: autoArrange, act,
@@ -304,19 +321,7 @@ function showHand(win) {
     $('#handPopup').showModal();
 }
 
-function scoredHands(view) {
-    const panel = $('#scoredHands');
-    panel.replaceChildren();
-    for (const win of view.twoHand || []) {
-        const name = view.players[win.player].name;
-        const amount = (win.award > 0 ? '+' : '') + win.award;
-        const label = win.number ? 'Hand ' + win.number : 'Chonbo';
-        const cn = win.number ? '第' + win.number + '手' : '错和';
-        const button = node('button', '', name + ' · ' + label + ' ' + amount,
-            zh(name) + ' · ' + cn + ' ' + amount);
-        button.onclick = () => showHand(win);
-        panel.append(button);
-    }
+function showPenalty(view) {
     const attempt = view.twoHand?.findLast(win => !win.number);
     const penalty = $('#penalty');
     penalty.hidden = !attempt || !!view.result;
@@ -334,17 +339,7 @@ function sideOf(player, view) {
     return distance;
 }
 
-function logEntry(text, cn) {
-    const entry = node('li', '', text, cn);
-    $('#log').prepend(entry);
-    if ($('#log').childElementCount > 100) $('#log').lastChild.remove();
-    $('#history').disabled = false;
-    return entry;
-}
-
-function recordCalls(view) {
-    // A losing proposal stays in History, but leaves the table as soon
-    // as another claim wins. A confirmed call replaces its own proposal.
+function showCallsOnTable(view) {
     for (const seat of seats) {
         if (seat.pendingCall !== undefined && (view.result || !view.calls[seat.pendingCall]?.pending)) {
             seat.notice.replaceChildren();
@@ -352,29 +347,21 @@ function recordCalls(view) {
         }
     }
     // Indices stay stable when an announced claim becomes an accepted call.
-    // Keep both simultaneous Rons, even when they arrive with the result.
     for (const [i, call] of view.calls.entries()) {
-        const player = view.players[call.player];
-        const tiles = call.tiles?.map(tileName).join(', ');
-        const label = call.label + (call.proposed ? '?' : '');
-        const text = player.name + ' · ' + label + (tiles ? ' · ' + tiles : '');
-        const previous = callEntries[i];
-        if (original(previous) === text) continue;
-        const cn = zh(player.name) + ' · ' + callZh(call.label, view) + (call.proposed ? '?' : '') +
-            (tiles ? ' · ' + call.tiles.map(tileZh).join('、') : '');
-        if (previous) setText(previous, text, cn);
-        else callEntries.push(logEntry(text, cn));
-
+        const previous = previousCalls[i];
+        if (previous && previous.proposed === call.proposed) continue;
         if (view.result || (restoring && !call.pending)) continue;
-        const side = sideOf(player, view);
-        const seat = seats[side];
+        const seat = seats[sideOf(view.players[call.player], view)];
         clearTimeout(seat.noticeTimer);
         setText(seat.notice, call.short, callZh(call.label === 'Nuki' ? 'Nuki' : call.short, view));
+        if (call.proposed && call.tiles)
+            seat.notice.append(...call.tiles.map(code => tile(code)));
         seat.notice.classList.toggle('proposed', call.proposed);
         seat.pendingCall = call.pending ? i : undefined;
         if (!call.pending)
             seat.noticeTimer = setTimeout(() => seat.notice.replaceChildren(), 1800);
     }
+    previousCalls = view.calls;
     restoring = false;
 }
 
@@ -382,7 +369,7 @@ function drawTable(view, self, discards, actions = []) {
     currentView = view;
     $('#table').dataset.seats = view.players.length;
     $('#twoHandHelp').hidden = !view.twoHand;
-    scoredHands(view);
+    showPenalty(view);
     for (const seat of seats) {
         seat.section.hidden = true;
         if (seat.rack.classList.contains('dual') !== !!view.twoHand) seat.rack.replaceChildren();
@@ -396,7 +383,9 @@ function drawTable(view, self, discards, actions = []) {
     $('#mcrHelp').hidden = !view.mcr;
     $('#sichuanHelp').hidden = !view.sichuan;
     updateIndicators($('#dora'), view.dora);
-    updateIndicators($('#ura'), view.ura);
+    const ura = $('#ura');
+    ura.hidden = !view.result;
+    if (view.result) updateIndicators(ura, view.ura);
 
     view.players.forEach((player, id) => {
         const side = sideOf(player, view);
@@ -421,7 +410,7 @@ function drawTable(view, self, discards, actions = []) {
         } else updateRack(rack, player, side === 0 ? discards : null);
         updateRiver(river, player.river, last, view.players.length);
         section.querySelector('.plaque')?.remove();
-        section.append(plaque(player, view));
+        section.append(plaque(player, view, id));
     });
 }
 
@@ -485,13 +474,20 @@ function winningHand(win, players) {
         panel.append(node('p', '', payment + ' · Winner collects ' + (3 * win.points),
             paymentZh + ' · 和牌者获得 ' + (3 * win.points) + ' 分'));
     } else if (win.sichuan) {
-        const payment = win.from === -1 ? ' per active opponent' : '';
-        panel.append(node('p', '', method + ' · ' + win.points + (win.points === 1 ? ' point' : ' points') + payment,
-            winZh(method, win) + ' · ' + (payment ? '每位仍在行牌的对手支付 ' : '') + win.points + ' 分'));
+        panel.append(node('p', '', method + ' · ' + win.points + (win.points === 1 ? ' point' : ' points'),
+            winZh(method, win) + ' · ' + win.points + ' 分'));
     } else panel.append(bonuses);
     if (win.yaku) panel.append(yakuTable(win));
     return panel;
 }
+
+let completedDeals = [], startScores = [];
+const scoreSheet = $('#scoreSheet');
+function openScores() {
+    scoreSheet.showModal();
+    renderScoreSheet(scoreSheet, completedDeals, startScores, currentView, winningHand);
+}
+$('#scores').onclick = $('#reviewScores').onclick = openScores;
 
 function showResult(view) {
     const result = view.result;
@@ -547,7 +543,7 @@ function beginDeal({deal: index, mcr}) {
     stopDrag();
     discardedIndex = undefined;
     ownRack.replaceChildren();
-    callEntries.length = 0;
+    previousCalls = [];
     for (const seat of seats) {
         clearTimeout(seat.noticeTimer);
         seat.pendingCall = undefined;
@@ -873,16 +869,12 @@ function showActions(view, actions) {
     } else {
         showCalls();
     }
-    const text = view.status.replace(/\b[0-9][mpszf]\b/g, tileName);
-    if (text && original($('#log').firstChild) !== text)
-        logEntry(text, zh(view.status).replace(/ discarded (\d[mpszf])$/, (_, code) => ' 打出' + tileZh(code)));
 }
 
 $('#review').onclick = () => {
     $('#result').hidden = true;
     $('#detailsButton').hidden = false;
 };
-$('#history').disabled = true;
 for (const [set, label] of Object.entries(tileSets)) {
     const option = node('button', 'setOption');
     setAttr(option, 'aria-label', label);
@@ -900,7 +892,7 @@ for (const [set, label] of Object.entries(tileSets)) {
     };
     $('#tileSets').append(option);
 }
-const panels = ['tiles', 'history', 'help'];
+const panels = ['tiles', 'help'];
 for (const name of panels) {
     $('#' + name).onclick = () => {
         for (const panel of panels) $('#' + panel + 'Panel').hidden = name !== panel;
@@ -931,25 +923,62 @@ function remember(value) {
     } catch { /* Keep the in-memory token. */ }
 }
 
-let socket, self, turn, pending, retryTimer, discardTimer;
-let retries = 0, restoring = false;
+let socket, self, turn, pending, retryTimer, discardTimer, heartbeat;
+let retries = 0, restoring = false, joining, botAfter;
+function request(packet) {
+    if (packet.type === 'join') joining = packet;
+    socket.send(JSON.stringify(packet));
+}
+$('#takeover').onclick = () => {
+    $('#takeover').hidden = true;
+    request({...joining, takeover: true});
+};
+$('#seatInfo').onclick = () => {
+    setText($('#myTable'), (room || 'Default table') + ' · Player ' + (self + 1),
+        (room || '默认牌桌') + ' · 玩家 ' + (self + 1));
+    if (botAfter)
+        setText($('#myPolicy'), 'A bot steps in after ' + botAfter + ' seconds offline, until you return.',
+            '断线 ' + botAfter + ' 秒后由电脑代打，直到你回来。');
+    else
+        setText($('#myPolicy'), 'The table waits when you need to act.');
+    $('#mySecret').value = (room || 'default') + '.' + token;
+    setText($('#copySecret'), 'Copy code');
+    $('#seatDialog').showModal();
+};
+$('#seatDialog').onclose = () => { $('#mySecret').value = ''; };
+$('#copySecret').onclick = async () => {
+    const input = $('#mySecret');
+    input.select();
+    try {
+        await navigator.clipboard.writeText(input.value);
+        setText($('#copySecret'), 'Copied');
+    } catch {
+        input.focus();
+        input.select();
+        setText($('#copySecret'), 'Select and copy the code');
+    }
+};
 function goHome() {
     if (token && !finished && !$('#table').hidden &&
         !confirm(tr('Leave this match? You will lose access to your seat.'))) return;
-    if (socket.readyState === WebSocket.OPEN && room)
+    if (socket.readyState === WebSocket.OPEN && token && !joining)
         socket.send(JSON.stringify({type: 'leave'}));
     room = '';
     remember('');
     deal = undefined;
     finished = false;
-    $('#log').replaceChildren();
-    $('#scoredHands').replaceChildren();
     $('#penalty').hidden = true;
     history.replaceState(null, '', location.pathname);
     connect();
 }
 $('#back').onclick = $('#home').onclick = goHome;
 function connection(title, text, retry = false) {
+    scoreSheet.close();
+    $('#scores').hidden = true;
+    $('#seatDialog').close();
+    $('#seatInfo').hidden = $('#takeover').hidden = true;
+    $('#joinDialog').close();
+    $('#popup').close();
     patternDialog.close();
     declarationTurn = undefined;
     $('#handPopup').close();
@@ -968,24 +997,46 @@ function connection(title, text, retry = false) {
 
 function receive(message) {
     switch (message.type) {
+    case 'pong':
+        break;
+    case 'replaced':
+        socket.onclose = socket.onmessage = null;
+        socket.close();
+        remember('');
+        connection('Seat transferred', 'Another browser took over your seat.');
+        $('#back').hidden = false;
+        break;
+    case 'presence':
+        offline = message.offline;
+        if (!$('#table').hidden) {
+            currentView.players.forEach((player, id) => {
+                const { section } = seats[sideOf(player, currentView)];
+                showPresence(section.querySelector('.plaque'), player, id);
+            });
+        }
+        break;
     case 'handCheck':
         twoHand.checked(message);
         break;
     case 'menu':
         retries = 0;
         $('#menu').hidden = $('#joinTable').hidden = false;
-        $('#connection').hidden = $('#history').hidden = true;
+        $('#connection').hidden = true;
         $('#create').disabled = false;
         showMenu(message, packet => {
             $('#create').disabled = true;
-            socket.send(JSON.stringify(packet));
+            request(packet);
         });
         break;
     case 'welcome':
+        joining = undefined;
+        offline = [];
+        botAfter = message.botAfter;
+        completedDeals = [];
+        startScores = message.startScores;
         room = message.room || '';
         solo = !!room && message.humans === 1;
         $('#menu').hidden = $('#joinTable').hidden = true;
-        $('#history').hidden = false;
         restoring = message.token === token;
         if (!restoring) deal = undefined;
         remember(message.token);
@@ -993,10 +1044,10 @@ function receive(message) {
         retries = 0;
         break;
     case 'lobby':
-        connection(room ? 'Table ' + room.toUpperCase() : 'Waiting for players',
+        connection(room ? 'Table ' + room : 'Waiting for players',
             `${message.joined} of ${message.needed} players connected` +
             (room ? '. Share the table code to invite the others.' : ''));
-        $('#back').hidden = false;
+        $('#back').hidden = $('#seatInfo').hidden = false;
         break;
     case 'error':
         // A higher-priority call can supersede a choice in transit. Its
@@ -1008,18 +1059,17 @@ function receive(message) {
             reportPatternError(message);
             break;
         }
+        if (message.code === 'connected' && joining) {
+            connection('Seat already connected', 'Taking over will disconnect the other browser.');
+            $('#takeover').hidden = $('#back').hidden = false;
+            break;
+        }
         if (!$('#menu').hidden) {
             $('#create').disabled = false;
             setText($('#menuError'), message.message);
             break;
         }
-        if (message.code === 'token') {
-            remember('');
-            connect();
-        } else if (message.code === 'connected') {
-            // On a quick reload the old socket may still be closing.
-            socket.close();
-        } else if (pending) {
+        if (pending) {
             pending = false;
             discardedIndex = undefined;
             setText($('#status'), message.message);
@@ -1033,12 +1083,16 @@ function receive(message) {
         break;
     case 'state': {
         const { view, actions } = message;
+        if (message.deals) completedDeals.push(...message.deals);
+        $('#scores').hidden = $('#reviewScores').hidden = !completedDeals.length;
+        if (scoreSheet.open && (message.deals || view.finished))
+            renderScoreSheet(scoreSheet, completedDeals, startScores, view, winningHand);
         beginDeal(view);
         clearTimeout(discardTimer);
         turn = message.turn;
         pending = false;
         $('#connection').hidden = true;
-        // An unfinished multiplayer table needs the token to recover this seat.
+        $('#seatInfo').hidden = view.finished;
         $('#home').hidden = !solo && !view.finished;
         $('#table').hidden = $('footer').hidden = false;
         const discards = new Map();
@@ -1052,13 +1106,14 @@ function receive(message) {
             actions[0].discard === me.hand.length - 1;
         if (autoDiscard) discards.clear();
         drawTable(view, self, discards, actions);
-        recordCalls(view);
+        showCallsOnTable(view);
         showResult(view);
         showActions(view, actions);
         if (autoDiscard) discardTimer = setTimeout(() => act(0), 450);
         finished = view.finished;
         if (finished) {
             socket.onclose = null;
+            $('#seatDialog').close();
             remember('');
         }
         break;
@@ -1080,20 +1135,41 @@ document.addEventListener('click', event => {
     if (button) act(Number(button.dataset.action));
 });
 
+// A silent network drop may leave an apparently open socket in the browser.
+// Give the server time to answer before replacing a quiet connection.
+function watchConnection() {
+    clearTimeout(heartbeat);
+    heartbeat = setTimeout(() => {
+        if (socket.readyState !== WebSocket.OPEN) return;
+        request({type: 'ping'});
+        heartbeat = setTimeout(connect, 15000);
+    }, 15000);
+}
+
 function connect() {
+    clearTimeout(heartbeat);
     clearTimeout(retryTimer);
     if (socket) {
-        socket.onclose = socket.onmessage = null;
+        socket.onopen = socket.onclose = socket.onmessage = null;
         socket.close();
     }
+    joining = undefined;
     pending = false;
     connection('Connecting to table…', '');
     const protocol = location.protocol === 'https:' ? 'wss:' : 'ws:';
     socket = new WebSocket(protocol + '//' + location.host + '/play');
-    socket.onopen = () => socket.send(JSON.stringify(token || location.hash === '#join'
-        ? {type: 'join', version: 1, token, room} : {type: 'menu'}));
-    socket.onmessage = event => receive(JSON.parse(event.data));
+    heartbeat = setTimeout(connect, 15000);
+    socket.onopen = () => {
+        request(token || location.hash === '#join'
+            ? {type: 'join', version: 1, token, room} : {type: 'menu'});
+    };
+    socket.onmessage = event => {
+        clearTimeout(heartbeat);
+        receive(JSON.parse(event.data));
+        if (socket.onclose) watchConnection();
+    };
     socket.onclose = () => {
+        clearTimeout(heartbeat);
         const delay = Math.min(15, 2 ** retries++);
         connection('Connection lost', `Trying again in ${delay} s`, true);
         retryTimer = setTimeout(connect, delay * 1000);

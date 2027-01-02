@@ -1,7 +1,6 @@
 #include "FrontendWeb/Table.h"
 
-#include <boost/uuid/random_generator.hpp>
-#include <boost/uuid/uuid_io.hpp>
+#include "FrontendWeb/Credentials.h"
 #include "AI/MCRAI.h"
 #include "Core/Rules/TwoHandMCR.h"
 #include "AI/RiichiAI.h"
@@ -19,14 +18,22 @@ using MajorcaNet::Version;
 struct Table::Seat final : MahjongFrontend {
     Peer Id = 0;
     std::string Token;
+    std::string Device;
+    Clock::time_point OfflineSince;
+    bool Substitute = false;
     bool Native = false;
     bool Dirty = false;
     std::int64_t Turn = 0;
     std::vector<Choice> Actions;
     json::array Events;
+    json::array Deals;
+    std::size_t SentDeals = 0;
+    bool RecordDeal = false;
     Command Pending = Command::None;
 
     void ProcessEvent(const FTranscriptEvent& E) override {
+        if (E.Type == TranscriptEventType::GameEnd)
+            RecordDeal = true;
         if (Id)
             Events.emplace_back(Encode(E));
         Dirty = true;
@@ -48,9 +55,10 @@ struct Table::Router final : MahjongServer {
 };
 
 Table::Table(Sender Output, int32 NumHumans, Ruleset Options,
-             std::chrono::milliseconds Delay, std::string Code)
+             std::chrono::milliseconds Delay, std::string Code,
+             std::chrono::seconds TakeoverDelay, Retire RetirePeer)
     : Send(std::move(Output)), Humans(NumHumans), Rules(std::move(Options)), BotDelay(Delay),
-      Room(std::move(Code)) {
+      Room(std::move(Code)), TakeoverDelay(TakeoverDelay), RetirePeer(std::move(RetirePeer)) {
     const auto* Riichi = std::get_if<RiichiMahjongOptions>(&Rules);
     const auto* MCR = std::get_if<MCRMahjongOptions>(&Rules);
     const auto* Zung = std::get_if<ZungJungMahjongOptions>(&Rules);
@@ -125,19 +133,11 @@ static bool SelectHand(FTranscriptEvent& Call, const json::value& Selection) {
     return true;
 }
 
-void Table::Request(Peer Id, const json::object& Msg) {
+void Table::Request(Peer Id, const json::object& Msg, std::string_view Device) {
     const auto* Type = Msg.if_contains("type");
     const auto Player = Find(Id);
-    if (Type && *Type == "join" && Player == -1) {
-        const auto* V = Msg.if_contains("version");
-        const auto* Token = Msg.if_contains("token");
-        const auto* Native = Msg.if_contains("native");
-        if (!V || !V->is_int64() || V->as_int64() != Version)
-            return Error(Id, "Unsupported protocol version");
-        if (!Token || !Token->is_string() || (Native && !Native->is_bool()))
-            return Error(Id, "Invalid join");
-        return Join(Id, Token->as_string(), Native && Native->as_bool());
-    }
+    if (Type && *Type == "join" && Player == -1)
+        return Join(Id, Msg, Device);
     if (Type && *Type == "checkHand" && Player >= 0 && Started && IsTwoHand()) {
         const auto& S = Human(Player);
         const auto* Index = Msg.if_contains("index");
@@ -171,19 +171,66 @@ bool Table::IsTwoHand() const {
     return MCR && MCR->IsTwoHand();
 }
 
-void Table::Join(Peer Id, std::string_view Token, bool Native) {
+bool Table::Finished() const {
+    return Started && static_cast<const CommonMahjongPlayer&>(*Clients[0].Player).HasMatchEnded();
+}
+
+bool Table::HasReservations() {
+    for (int32 I = 0; I < Humans; ++I)
+        if (!Human(I).Token.empty())
+            return true;
+    return false;
+}
+
+void Table::ListSeats(std::string_view Device, json::array& Result) {
+    if (Device.empty() || Finished())
+        return;
+    for (int32 I = 0; I < Humans; ++I) {
+        auto& S = Human(I);
+        if (S.Device == Device)
+            Result.emplace_back(json::object{{"room", Room}, {"player", I}, {"online", S.Id != 0}});
+    }
+}
+
+void Table::Join(Peer Id, const json::object& Msg, std::string_view Device) {
+    const auto* V = Msg.if_contains("version");
+    const auto* Key = Msg.if_contains("token");
+    const auto* NativeFlag = Msg.if_contains("native");
+    const auto* Resume = Msg.if_contains("resume");
+    const auto* Takeover = Msg.if_contains("takeover");
+    if (!V || !V->is_int64() || V->as_int64() != Version)
+        return Error(Id, "Unsupported protocol version");
+    if (!Key || !Key->is_string() || (NativeFlag && !NativeFlag->is_bool()) ||
+        (Takeover && !Takeover->is_bool()) || (Resume && !Resume->is_int64()))
+        return Error(Id, "Invalid join");
+    const bool Native = NativeFlag && NativeFlag->as_bool();
+    const auto& Token = Key->as_string();
     if (Native && IsTwoHand())
         return Error(Id, "Custom tables require the browser client");
     for (int32 I = 0; I < Humans; ++I) {
         auto& S = Human(I);
-        if (S.Token != Token)
+        // Resume never falls back to claiming a vacant seat.
+        if (Resume) {
+            if (Device.empty() || Resume->as_int64() != I || S.Device != Device)
+                continue;
+        } else if (S.Token != Token) {
             continue;
-        if (S.Id)
-            return Error(Id, "Seat already connected", "connected");
+        }
         if (Started && Native)
             return Error(Id, "A native player requires the opening deal");
-        if (Token.empty())
-            S.Token = boost::uuids::to_string(boost::uuids::random_generator()());
+        if (S.Id && !(Takeover && Takeover->as_bool()))
+            return Error(Id, "Seat already connected", "connected");
+        if (S.Token.empty() || S.Id || Device != S.Device)
+            S.Token = NewSecret();
+        if (S.Id) {
+            Send(S.Id, R"({"type":"replaced"})");
+            if (RetirePeer)
+                RetirePeer(S.Id);
+        }
+        S.Device = Device;
+        S.Substitute = false;
+        S.Events.clear();
+        S.SentDeals = 0;
         S.Id = Id;
         S.Native = Native;
         const auto& C = static_cast<CommonMahjongMatch&>(*Server.Backend).GetOptions();
@@ -191,6 +238,8 @@ void Table::Join(Peer Id, std::string_view Token, bool Native) {
                                               {"version", Version},
                                               {"room", Room},
                                               {"humans", Humans},
+                                              {"botAfter", TakeoverDelay.count()},
+                                              {"startScores", json::value_from(C.StartScore)},
                                               {"player", I},
                                               {"token", S.Token},
                                               {"manualTenpai", !C.bAutoDetermineTenPai},
@@ -198,10 +247,11 @@ void Table::Join(Peer Id, std::string_view Token, bool Native) {
                                               {"optionalOya", C.bIsOyaRepeatOptional}}));
         if (!Started)
             return Lobby();
+        Presence();
         S.Dirty = true;
         return Flush();
     }
-    if (Token.empty())
+    if (!Resume && Token.empty())
         return Error(Id, "Table is full", "full");
     Error(Id, "Invalid token", "token");
 }
@@ -212,9 +262,35 @@ void Table::Disconnected(Peer Id) {
         return;
     auto& S = Human(Player);
     S.Id = 0;
-    if (!Started) {
-        S.Token.clear();
+    S.OfflineSince = Clock::now();
+    if (!Started)
         Lobby();
+    else if (!Finished())
+        Presence();
+}
+
+void Table::Leave(Peer Id) {
+    const auto I = Find(Id);
+    if (I >= 0 && (!Started || Humans == 1)) {
+        Human(I).Token.clear();
+        Human(I).Device.clear();
+    }
+    Disconnected(Id);
+}
+
+// Presence changes don't replay the current prompt or trigger browser automation.
+void Table::Presence() {
+    json::array Offline;
+    for (int32 I = 0; I < Humans; ++I) {
+        auto& S = Human(I);
+        if (!S.Id)
+            Offline.emplace_back(json::object{{"player", I}, {"bot", S.Substitute}});
+    }
+    const auto Packet = json::serialize(json::object{{"type", "presence"}, {"offline", Offline}});
+    for (int32 I = 0; I < Humans; ++I) {
+        auto& S = Human(I);
+        if (S.Id && !S.Native)
+            Send(S.Id, Packet);
     }
 }
 
@@ -297,16 +373,50 @@ void Table::Act(int32 Player, std::int64_t Turn, std::int64_t Index,
     Flush();
 }
 
+// Use the same seat-filtered settlement as the result dialog. Preserve the
+// winning tiles before the next deal clears the snapshots, without archiving
+// other hands, rivers, pending actions or the entire live board.
+static json::object ScoreSheetEntry(const json::object& Board) {
+    const auto& Result = Board.at("result").as_object();
+    const auto& Players = Board.at("players").as_array();
+    json::array Seats, Scores;
+    for (const auto& Player : Players) {
+        Seats.push_back(Player.at("seat"));
+        Scores.push_back(Player.at("score"));
+    }
+    auto Wins = Result.at("wins").as_array();
+    for (auto& Win : Wins) {
+        if (Win.as_object().contains("hand"))
+            continue; // Two-hand MCR records a separate hand for each award.
+        const auto& Winner = Players.at(Win.at("player").to_number<int32>());
+        for (auto Key : {"hand", "drawn", "exposures"})
+            Win.as_object()[Key] = Winner.at(Key);
+    }
+    return {{"deal", Board.at("deal")}, {"round", Board.at("round")}, {"honba", Board.at("honba")},
+            {"seats", std::move(Seats)}, {"scores", std::move(Scores)},
+            {"title", Result.at("title")}, {"lines", Result.at("lines")}, {"wins", std::move(Wins)}};
+}
+
 void Table::Flush() {
     for (int32 I = 0; I < Humans; ++I) {
         auto& S = Human(I);
-        if (!S.Id || !S.Dirty)
+        if (!S.Dirty || (!S.Id && !S.RecordDeal))
             continue;
         S.Dirty = false;
+        const auto& View = static_cast<CommonMahjongPlayer&>(*Clients[I].Player);
+        json::object Board;
+        if (!S.Native || S.RecordDeal) {
+            const auto* Riichi = std::get_if<RiichiMahjongOptions>(&Rules);
+            Board = WebView(View, I, Humans, Riichi ? &Riichi->WinOptions : nullptr);
+        }
+        // A substitute may finish several deals before the browser returns.
+        if (std::exchange(S.RecordDeal, false))
+            S.Deals.emplace_back(ScoreSheetEntry(Board));
+        if (!S.Id)
+            continue;
         // A silent pass or acknowledgement doesn't restart the visible delay.
         if (!S.Events.empty())
             Deadline = Clock::now() + BotDelay;
-        const auto& View = static_cast<CommonMahjongPlayer&>(*Clients[I].Player);
         S.Actions = Choices(View, I, S.Pending);
         json::array Actions;
         for (const auto& A : S.Actions) {
@@ -361,26 +471,51 @@ void Table::Flush() {
                            {"actions", std::move(Actions)},
                            {"events", std::exchange(S.Events, {})}};
         if (!S.Native) {
-            auto* Riichi = std::get_if<RiichiMahjongOptions>(&Rules);
-            State["view"] = WebView(View, I, Humans, Riichi ? &Riichi->WinOptions : nullptr);
+            State["view"] = std::move(Board);
+            if (S.SentDeals < S.Deals.size()) {
+                State["deals"] = json::array(S.Deals.begin() + S.SentDeals, S.Deals.end());
+                S.SentDeals = S.Deals.size();
+            }
         }
         Send(S.Id, json::serialize(State));
     }
 }
 
-void Table::Tick() {
-    if (!Started)
+void Table::Tick(Clock::time_point Now) {
+    bool Changed = false;
+    for (int32 I = 0; I < Humans; ++I) {
+        auto& S = Human(I);
+        if (S.Id || S.Token.empty())
+            continue;
+        const auto Away = Now - S.OfflineSince;
+        if (!Started && Away >= Reservation) {
+            S.Token.clear();
+            S.Device.clear();
+        } else if (Started && TakeoverDelay.count() && !S.Substitute && Away >= TakeoverDelay) {
+            S.Substitute = true;
+            Changed = true;
+        }
+    }
+    if (!Started || Finished())
         return;
-    for (int32 I = Humans; I < static_cast<int32>(Clients.size()); ++I) {
+    if (Changed)
+        Presence();
+    for (int32 I = 0; I < static_cast<int32>(Clients.size()); ++I) {
+        if (I < Humans && !Human(I).Substitute)
+            continue;
         std::optional<FTranscriptEvent> Input;
-        if (!std::holds_alternative<RiichiMahjongOptions>(Rules)) {
-            auto& Seat = static_cast<Table::Seat&>(*Clients[I].Frontend);
+        if (I < Humans || !std::holds_alternative<RiichiMahjongOptions>(Rules)) {
+            auto& S = Human(I);
             using Cmd = MahjongFrontend::Command;
-            if (Seat.Pending == Cmd::ReadyForDiscard && Clock::now() < Deadline)
+            const auto Pending = S.Pending;
+            if (Pending == Cmd::None || Pending == Cmd::CancelReady ||
+                (Pending == Cmd::ReadyForDiscard && Now < Deadline))
                 continue;
             auto& Player = static_cast<CommonMahjongPlayer&>(*Clients[I].Player);
-            const auto Pending = std::exchange(Seat.Pending, Cmd::None);
-            if (const auto* Sichuan = std::get_if<SichuanMahjongOptions>(&Rules))
+            S.ProcessCommand(Cmd::None);
+            if (const auto* Riichi = std::get_if<RiichiMahjongOptions>(&Rules))
+                Input = RiichiAI::Decide(Player, I, *Riichi, RiichiAI::Style::Balanced, Pending);
+            else if (const auto* Sichuan = std::get_if<SichuanMahjongOptions>(&Rules))
                 Input = SichuanAI::Choose(Player, I, Pending, *Sichuan);
             else if (const auto* MCR = std::get_if<MCRMahjongOptions>(&Rules))
                 Input = MCRAI::Choose(Player, I, Pending, *MCR);
@@ -389,7 +524,7 @@ void Table::Tick() {
         } else {
             auto& Bot = static_cast<RiichiAI::Frontend&>(*Clients[I].Frontend);
             Input = Bot.TakePass();
-            if (!Input && (Clock::now() >= Deadline ||
+            if (!Input && (Now >= Deadline ||
                            Bot.Pending() == MahjongFrontend::Command::ReadyForGameEnd))
                 Input = Bot.TakeAction();
         }

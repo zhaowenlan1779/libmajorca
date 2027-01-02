@@ -1,0 +1,5 @@
+# Match this address to --public-origin. For example, to serve on 8443,
+# use https://mahjong.example.com:8443 both here and in --public-origin.
+https://mahjong.example.com {
+    reverse_proxy 127.0.0.1:8080
+}

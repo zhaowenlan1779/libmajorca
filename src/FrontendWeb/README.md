@@ -1,6 +1,6 @@
 # Hosting a table
 
-One server hosts independent four-player Riichi, Sichuan and Zung Jung matches in memory. The host
+One server hosts independent Riichi, Sichuan, Zung Jung and MCR matches in memory. The host
 runs each match, the C++ player for each seat and any bots. The browser
 renders its own table and submits choices. The default table also accepts
 the terminal client, which can still run offline.
@@ -13,7 +13,7 @@ The terminal frontend links only the network library for online play.
 ## Build
 
 Use the project's C++20 toolchain and initialize the repository submodules.
-Install Boost 1.81+ with its CMake package, Beast, Asio, UUID and the static
+Install Boost 1.81+ with its CMake package, Beast, Asio and the static
 Boost.JSON library. Tested with Boost 1.87 on MinGW. Set `CMAKE_PREFIX_PATH`
 if Boost is outside the normal search path.
 
@@ -43,9 +43,14 @@ while you play.
 
 Pick a preset, adjust the rules, choose how many people will play and select
 **Create table**. A solo match starts immediately. For multiplayer, share
-the eight-character code with the other players. They open the same server
+the four-digit code (including any leading zeros). They open the same server
 and select **Join table**. After final standings choose **Main menu** to
 start a new match.
+
+One server can host up to 64 independent custom tables alongside its default
+table. Each custom table has its own rules and a unique active code from 0000
+to 9999. The listener also has a shared limit of 256 connections. The short
+code is for finding a table. Keep your private seat recovery code separate.
 
 For two people and two bots on a trusted LAN, substitute the host's actual
 LAN address for the example address below.
@@ -64,8 +69,7 @@ the browser because the native client runs its own standard rules.
 ```
 
 Seats are assigned on arrival. Winds are randomized by the match. Play starts
-when the requested number of people have joined. New connections cannot take
-an occupied seat. The remaining seats use the aggressive, balanced and
+when the requested number of people have joined. Reclaiming an occupied seat requires a credential and confirmation. The remaining seats use the aggressive, balanced and
 defensive profiles in that order.
 
 | Server option | Default | Effect |
@@ -75,24 +79,116 @@ defensive profiles in that order.
 | `--no-browser` | Off | Skip opening the default browser on Windows |
 | `--humans N` | `1` | Wait for 1 through 4 network players |
 | `--bot-ms MS` | `500` | Delay between visible bot plays, 0 through 60000 ms |
+| `--bot-after N` | `0` | Default table only. Wait indefinitely at 0, or substitute a bot after 1 to 3600 seconds offline |
+| `--public-origin URL` | Off | Require an HTTPS origin and matching host behind a reverse proxy. Suppress local browser launch |
 | `--manual-tenpai` | Off | Ask eligible players to declare at an exhaustive draw |
 | `--reveal-no-ten` | Off | Reveal hands declared no-ten |
 | `--optional-oya` | Off | Let the dealer decline an eligible repeat |
 | `--assets DIR` | `web` beside executable | Directory containing the browser files |
 
-**Use a trusted host and network.** Traffic is plain HTTP and WebSocket.
-Anyone who can reach the server can claim a vacant seat. There are no user
-accounts, TLS, public matchmaking or persistent saves. Native clients trust
-the host to send semantically valid game events. Do not expose the port to
-the public Internet.
+## Returning to a match
 
-The browser keeps a private seat token in session storage and reconnects
-on refresh or a temporary outage. Keep that tab open. If the terminal
-client detects a disconnect during play, it prints a private browser link
-to recover the same seat while the host is still running. Anyone with the
-token can resume the disconnected seat. A disconnected seat waits for
-its owner. An empty custom match expires after 30 minutes. Losing the token
-permanently can require starting a new table.
+The server keeps each seat's C++ player running. Upon reconnecting, the
+browser gets its current private view and outstanding choices. It never
+resubmits an uncertain action. If the browser has no traffic for 15 seconds
+it pings the server and reconnects after another 15 seconds without a reply.
+
+- Refresh the tab to resume automatically. After closing the tab or restarting
+  the browser, choose **Resume a table** on the same site. Use the same
+  browser profile. The server sets a 30-day anonymous, HttpOnly, SameSite=Lax
+  cookie and refreshes it when the menu page loads. The tab also keeps its seat
+  token in session storage. No account or password is needed.
+- For another device, save the private code from **My seat**. On that device
+  select **Join table → Use a private recovery code**. Share only the short
+  table code with opponents. Anyone with the private code can play as you.
+  The browser asks for confirmation before taking over a live connection.
+  Transferring to another browser profile or replacing a live connection
+  rotates the code. Use **My seat** again to save the new one.
+- A disconnected terminal client prints a private browser recovery link.
+  The native client still needs the opening deal to play.
+- Before play starts a connection loss reserves the seat for 60 seconds.
+  Choosing **Main menu** in the waiting room releases it immediately.
+- During play, by default the table waits indefinitely when the missing
+  player needs to act. Other players can finish earlier actions. The creator
+  can instead select a delay under **When a player disconnects**. It runs
+  from when the server detects a disconnection. The seat indicator shows
+  **Offline**, then **Bot playing** when a substitute starts. Rejoining
+  immediately restores control. Actions the bot already took stand.
+- When everyone disconnects, play stops even with bot substitution enabled.
+  An empty match expires after 30 minutes. Empty waiting rooms expire after
+  one minute. Completed tables are released when empty or after five minutes
+  with the standings open. The default table is then available for a new
+  match. Closing a solo match via **Menu** releases it immediately.
+- Only live tables keep seat associations. Restarting the server loses
+  all matches. Losing both credentials in an indefinite-wait game can
+  require starting a new table.
+
+## HTTPS and secure WebSockets
+
+For local play, plain HTTP and WebSocket are intended for trusted networks.
+For remote browser play, use the supplied [Caddyfile](Caddyfile) on the
+same machine as the server. Change `mahjong.example.com` to your own domain
+in the file and the following command. Point DNS to the proxy and allow
+public access to ports 80 and 443. Keep the backend on loopback. From
+the repository root run these in separate terminals.
+
+```sh
+./build/bin/majorca-server --public-origin https://mahjong.example.com
+caddy run --config src/FrontendWeb/Caddyfile
+```
+
+Open `https://mahjong.example.com/`. Caddy handles [automatic HTTPS](https://caddyserver.com/docs/automatic-https)
+and [WebSocket upgrades](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy).
+The backend checks the configured host on HTTP and the exact HTTPS origin on
+WebSocket upgrades. Include any non-default port and omit the trailing slash.
+It ignores forwarded scheme headers. The cookie uses the Secure flag and
+`__Host-` prefix. Originless native connections are unavailable in this mode.
+
+### Using another HTTPS port
+
+For example, to serve the browser on port 8443, allow incoming traffic on
+8443 and use this [site address](https://caddyserver.com/docs/caddyfile/concepts#addresses)
+in the Caddyfile.
+
+```caddyfile
+https://mahjong.example.com:8443 {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+```sh
+./build/bin/majorca-server --public-origin https://mahjong.example.com:8443
+```
+
+Open `https://mahjong.example.com:8443/`. The browser connects to
+`wss://mahjong.example.com:8443/play` automatically. The backend port is
+independent. To change it, set `--port` and update the `reverse_proxy` target.
+
+For public certificates Caddy can still use port 80 for HTTP validation.
+If neither 80 nor 443 is reachable, configure a
+[DNS challenge](https://caddyserver.com/docs/automatic-https#dns-challenge)
+or supply a certificate and key.
+
+Anyone with access can still create tables and join vacant seats with the
+room code. To restrict access, put additional authentication at the proxy
+or limit access to a private network. Avoid logging cookies or WebSocket
+payloads. See the OWASP guidance on [WebSocket security](https://cheatsheetseries.owasp.org/cheatsheets/WebSocket_Security_Cheat_Sheet.html)
+and [session management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
+
+## Match score sheet
+
+After the first deal, open **Scores** in the table controls or **Score sheet**
+on the results screen. Hover, focus or tap a deal to inspect its winning tiles,
+exposures, scoring patterns, indicators and settlement notes. Use the up and
+down arrow keys to move between deals. The latest completed deal is selected
+when the sheet opens.
+
+The layout follows [MCR Appendix 5, Score Sheet for a Game Session](https://tool.xdean.cn/tool/guobiao/2014%E7%89%88%E9%BA%BB%E5%B0%86%E7%AB%9E%E8%B5%9B%E8%A7%84%E5%88%99%28%E8%8B%B1%E6%96%87%E7%89%88%29.pdf#page=72).
+Columns stay in opening wind order and show each net change above the running
+balance. The preview uses the actual winds for the selected deal. Partners
+share one column in Sichuan 2v2. Repeats get separate rows, and a final
+Riichi deposit award appears separately. Only completed deals are recorded.
+The sheet survives browser reconnects for the lifetime of the match.
 
 ## Presets and scoring
 
@@ -194,11 +290,10 @@ Zung Jung and both Sichuan presets offer **Calls**. Riichi has the same switches
 
 - **Show pending calls immediately** announces a claim while a higher-priority
   response can still displace it. The dotted bubble stays visible until the
-  claim is resolved. An accepted call turns solid, and displaced calls leave
-  the table but stay in History.
+  claim is resolved. An accepted call turns solid, and displaced calls disappear.
 - **Announce preempted calls** shows displaced claims after the winning call
   is accepted. Immediate announcements take precedence so each claim appears once.
-- **Include proposed tiles** adds the tiles to disclosed claims in History.
+- **Include proposed tiles** shows the disclosed tiles in the proposed call bubble.
   This switch alone never announces a claim.
 
 For example, if someone requests Pung and another player declares Ron, the
@@ -257,9 +352,10 @@ client and the browser a shared transport. A WebAssembly port would still
 need a [browser-compatible networking API](https://emscripten.org/docs/porting/networking.html).
 The hosted C++ player also keeps hand analysis and rule checks out of JavaScript.
 
-The HTTP listener serves only `/`, `/style.css`, `/app.js`, `/menu.js`, `/tiles.js` and `/riichi.svg`.
-Upgrade `/play` to a WebSocket. Browser origins must match the HTTP host.
-Native clients omit Origin. Each message is one UTF-8 JSON text frame.
+The HTTP listener serves a fixed set of bundled assets.
+Upgrade `/play` to a WebSocket. Locally, browser origins must match the HTTP
+host and native clients may omit Origin. Only same-origin browser connections
+can use the device cookie. Each message is one UTF-8 JSON text frame.
 Incoming messages are limited to 64 KiB. Connections have timeouts and bounded
 write queues. The table processes actions serially and sends state after
 each synchronous backend operation has finished.
@@ -270,13 +366,24 @@ each synchronous backend operation has finished.
    with e.g. `{"type":"create","version":1,"humans":2,"preset":"soul","rules":{"nuki":["4z"],"halfHan":1}}`.
    Alternatively send `{"type":"join","version":1,"token":""}`, adding
    `room` for a named table. A fresh native client adds
-   `"native":true`. A browser resuming a seat supplies its previous token.
+   `"native":true`. An optional integer `botAfter` on create sets the delay
+   in seconds. The default 0 disables substitution. A browser resuming a seat
+   supplies its previous token or sends an empty token with the zero-based
+   `resume` player index from its authenticated menu. A `connected` error
+   asks the user to confirm before repeating the join with `takeover:true`.
+   The displaced socket receives `replaced` and closes.
 2. The server sends `welcome` with `player` (0 to 3), `room`, `version`, `token` and
-   the three rule switches. A `lobby` message reports `joined` and `needed`.
+   `botAfter` alongside `startScores` and the three rule switches. A `lobby` message reports
+   `joined` and `needed`. Browser-only `presence` messages list `offline`
+   entries with `player` and `bot`. A `ping` gets a `pong`. Neither changes
+   the action prompt.
 3. A `state` message holds the seat's `turn`, `events` since the previous
    update and `actions`. For browsers it also contains a fresh `view` with
    scores, hands, exposures, rivers, indicators and the hand result. A
    reconnect gets the current view and choices, without event replay.
+   The optional top-level `deals` array contains newly settled score sheet
+   entries. Reset the sheet at `welcome`. On reconnect the first browser
+   state includes all completed deals, including those played by a substitute.
    In doubles each player has a `partner` index. Both partners carry the same
    team score and changes, so display each pair once in the standings.
    Browser actions have a label, tiles, a `kind` (`win`, `exposure`, `pass`,

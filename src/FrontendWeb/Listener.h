@@ -12,7 +12,7 @@ using Peer = std::uint64_t;
 
 struct Handler {
     virtual ~Handler() = default;
-    virtual void Connected(Peer) = 0;
+    virtual void Connected(Peer, std::string_view /* Device */) {}
     // The text is valid until this callback returns.
     virtual void Message(Peer, std::string_view) = 0;
     virtual void Disconnected(Peer) = 0;
@@ -24,7 +24,7 @@ struct Handler {
 class Listener {
 public:
     Listener(std::string Address, unsigned short Port, std::filesystem::path Assets,
-             Handler& Events);
+             Handler& Events, std::string PublicOrigin = {});
     ~Listener();
     void Run();
     // Port zero requests an ephemeral port. Read the bound port before Run.

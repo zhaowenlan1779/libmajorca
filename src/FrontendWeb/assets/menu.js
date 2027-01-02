@@ -91,6 +91,23 @@ export function showMenu(menu, send) {
     const editor = $('#rules');
     const humans = $('#humans');
     humans.value = menu.humans;
+    $('#botAfter').value = '0';
+    function policy() {
+        $('#disconnectPolicy').hidden = Number(humans.value) < 2;
+    }
+    humans.onchange = policy;
+    const resume = $('#resume div');
+    resume.replaceChildren();
+    $('#resume').hidden = !menu.resume?.length;
+    for (const seat of menu.resume || []) {
+        const item = button('');
+        const code = seat.room;
+        const n = seat.player + 1;
+        setText(item, (code || 'Default table') + ' · Player ' + n + (seat.online ? ' · Online' : ''),
+            (code || '默认牌桌') + ' · 玩家 ' + n + (seat.online ? ' · 在线' : ''));
+        item.onclick = () => send({type: 'join', version: 1, room: seat.room, resume: seat.player, token: ''});
+        resume.append(item);
+    }
     $('#menuError').textContent = '';
     $('#sample').replaceChildren(...['1s','5m','6z'].map(code => tile(code)));
     let preset, values;
@@ -111,6 +128,7 @@ export function showMenu(menu, send) {
     }
     function changed() {
         playerCounts(values.seats === undefined ? 4 : values.seats === 2 ? 2 : 3);
+        policy();
         const count = Object.keys(values).filter(key =>
             JSON.stringify(values[key]) !== JSON.stringify(preset.values[key])).length;
         $('#resetRules').disabled = count === 0;
@@ -171,19 +189,28 @@ export function showMenu(menu, send) {
     form.onsubmit = event => {
         event.preventDefault();
         send({type: 'create', version: 1, humans: Number(humans.value),
+              botAfter: humans.value === '1' ? 0 : Number($('#botAfter').value),
               preset: preset.id, rules: values});
     };
-    const join = room => {
+    const join = (room, token = '') => {
         $('#joinDialog').close();
-        send({type: 'join', version: 1, room, token: ''});
+        send({type: 'join', version: 1, room, token});
     };
     $('#joinTable').onclick = () => {
         $('#room').value = '';
+        $('#recover').open = false;
+        $('#secret').value = '';
         $('#joinDialog').showModal();
     };
     $('#joinForm').onsubmit = event => {
         event.preventDefault();
-        join($('#room').value.trim().toLowerCase());
+        join($('#room').value.trim());
+    };
+    $('#recoverForm').onsubmit = event => {
+        event.preventDefault();
+        const [code, token] = $('#secret').value.toLowerCase().split('.');
+        $('#secret').value = '';
+        join(code === 'default' ? '' : code, token);
     };
     $('#defaultTable').onclick = () => join('');
     $('#cancelJoin').onclick = () => $('#joinDialog').close();

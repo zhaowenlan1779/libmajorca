@@ -26,6 +26,13 @@
         </div>
         <nav aria-label="Table controls">
             <button id="joinTable" hidden>Join table</button>
+            <button id="seatInfo" hidden title="My seat" aria-label="My seat">
+                <svg viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="8" cy="15" r="5"/>
+                    <path d="M11.6 11.4 21 2m-4 4 3 3m-6 0 2 2"/>
+                </svg>
+                <span>My seat</span>
+            </button>
             <button id="home" hidden>Menu</button>
             <button id="tiles" aria-label="Tile set" title="Tile set">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -36,11 +43,12 @@
                 <span>Tiles</span>
             </button>
             <button id="penalty" hidden></button>
-            <button id="history" aria-label="Table history" title="Table history">
+            <button id="scores" hidden title="Score sheet" aria-label="Score sheet">
                 <svg viewBox="0 0 24 24" aria-hidden="true">
-                    <path d="M3 11a9 9 0 1 1 2.5 7.25M3 5v6h6M12 7v5l3.5 2"/>
+                    <rect x="3" y="3" width="18" height="18" rx="2"/>
+                    <path d="M3 9h18M3 15h18M10 9v12"/>
                 </svg>
-                <span>History</span>
+                <span>Scores</span>
             </button>
             <button id="language" type="button">中文</button>
             <button id="help" aria-label="How to play" title="How to play">
@@ -56,6 +64,10 @@
         <form id="setup">
             <section id="newGame">
                 <div id="sample" class="row" aria-hidden="true"></div>
+                <div id="resume" hidden>
+                    <h2>Resume a table</h2>
+                    <div></div>
+                </div>
                 <h1>Create a table</h1>
                 <div id="presets" role="group" aria-label="Rule preset"></div>
                 <p id="description"></p>
@@ -67,6 +79,15 @@
                         <option value="4">4 players</option>
                     </select></label>
                 </div>
+                <label id="disconnectPolicy" hidden>When a player disconnects
+                    <select id="botAfter">
+                        <option value="0">Wait for them to return</option>
+                        <option value="15">Bot after 15 seconds</option>
+                        <option value="60">Bot after 1 minute</option>
+                        <option value="180">Bot after 3 minutes</option>
+                        <option value="300">Bot after 5 minutes</option>
+                    </select>
+                </label>
                 <button class="primary" id="create">Create table</button>
                 <p role="alert" id="menuError"></p>
             </section>
@@ -79,11 +100,29 @@
     <dialog id="joinDialog" class="panel">
         <form id="joinForm">
             <h1>Join a table</h1>
-            <label>Table code<input id="room" required maxlength="8" pattern="[a-fA-F0-9]{8}" placeholder="8 characters"></label>
+            <label>Table code<input id="room" required inputmode="numeric" maxlength="4" pattern="[0-9]{4}" placeholder="4 digits"></label>
             <button class="primary">Join table</button>
             <button type="button" id="defaultTable">Join server’s default table</button>
-            <button type="button" id="cancelJoin">Cancel</button>
         </form>
+        <details id="recover">
+            <summary>Use a private recovery code</summary>
+            <form id="recoverForm" autocomplete="off">
+                <label>Recovery code<input id="secret" required type="password" autocomplete="off"
+                    maxlength="72" pattern="(default|[0-9]{4})[.][a-fA-F0-9]{64}"></label>
+                <button class="primary">Recover my seat</button>
+            </form>
+        </details>
+        <button type="button" id="cancelJoin">Cancel</button>
+    </dialog>
+    <dialog id="seatDialog" class="panel">
+        <form method="dialog"><button aria-label="Close" autofocus>×</button></form>
+        <h1>My seat</h1>
+        <p id="myTable"></p>
+        <p id="myPolicy"></p>
+        <p>Return from the main menu in this browser. On another device, choose Join table and enter this private code.</p>
+        <p>Keep this code private. Anyone with it can take your seat.</p>
+        <input id="mySecret" readonly aria-label="Recovery code">
+        <button class="primary" id="copySecret">Copy code</button>
     </dialog>
     <main id="table" hidden>
         <aside id="indicators">
@@ -117,6 +156,7 @@
     <section id="connection" class="panel" role="status">
         <h1>Connecting to table…</h1>
         <p></p>
+        <button class="primary" id="takeover" hidden>Take over this seat</button>
         <button class="primary" id="retry" hidden>Reconnect</button>
         <button id="back" hidden>Main menu</button>
     </section>
@@ -126,9 +166,22 @@
         <div id="changes"></div>
         <div id="resultControls">
             <button id="review">View table</button>
+            <button id="reviewScores">Score sheet</button>
             <div id="resultChoices"></div>
         </div>
     </section>
+    <dialog id="scoreSheet" class="panel" aria-labelledby="sheetTitle">
+        <form method="dialog" class="sheetHeading">
+            <h1 id="sheetTitle">Score sheet</h1>
+            <button aria-label="Close" autofocus>×</button>
+        </form>
+        <div class="sheetBody">
+            <div class="sheetScroll">
+                <table id="scoreTable" aria-label="Score sheet"></table>
+            </div>
+            <section id="dealPreview" aria-live="polite"></section>
+        </div>
+    </dialog>
     <dialog id="handPopup" class="panel">
         <form method="dialog"><button aria-label="Close" autofocus>×</button></form>
         <div id="handDetails"></div>
@@ -159,11 +212,6 @@
             <h1>Tile set</h1>
             <div id="tileSets"></div>
             <p>Classic and Black artwork by <a href="https://github.com/FluffyStuff/riichi-mahjong-tiles" target="_blank" rel="noopener noreferrer">FluffyStuff</a> · CC0</p>
-        </section>
-        <section id="historyPanel" hidden>
-            <h1>Table history</h1>
-            <div id="scoredHands"></div>
-            <ol id="log"></ol>
         </section>
         <section id="helpPanel" hidden>
             <h1>How to play</h1>

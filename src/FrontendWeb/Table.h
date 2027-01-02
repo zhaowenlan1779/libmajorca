@@ -17,24 +17,32 @@ public:
     using Sender = std::function<void(Peer, std::string)>;
     using Ruleset = std::variant<RiichiMahjongOptions, SichuanMahjongOptions,
                                  ZungJungMahjongOptions, MCRMahjongOptions>;
+    using Clock = std::chrono::steady_clock;
+    using Retire = std::function<void(Peer)>;
+    static constexpr auto Reservation = std::chrono::seconds(60);
     Table(Sender Send, int32 Humans, Ruleset Options,
-          std::chrono::milliseconds Delay, std::string Code = {});
+          std::chrono::milliseconds Delay, std::string Code = {},
+          std::chrono::seconds TakeoverDelay = {}, Retire RetirePeer = {});
     bool HasSeat(Peer Id) { return Find(Id) >= 0; }
     bool InPlay() const { return Started; }
-    void Connected(Peer) override {}
+    bool Finished() const;
+    bool HasReservations();
+    void ListSeats(std::string_view Device, boost::json::array& Result);
     void Message(Peer Id, std::string_view Text) override;
-    void Request(Peer Id, const boost::json::object& Msg);
+    void Request(Peer Id, const boost::json::object& Msg, std::string_view Device = {});
     void Disconnected(Peer Id) override;
-    void Tick() override;
+    void Leave(Peer Id);
+    void Tick() override { Tick(Clock::now()); }
+    void Tick(Clock::time_point Now);
 
 private:
-    using Clock = std::chrono::steady_clock;
     struct Seat;
     struct Router;
     Seat& Human(int32 Player);
     int32 Find(Peer Id);
     bool IsTwoHand() const;
-    void Join(Peer Id, std::string_view Token, bool Native);
+    void Join(Peer Id, const boost::json::object& Msg, std::string_view Device);
+    void Presence();
     void Lobby();
     void Flush();
     void Error(Peer Id, std::string_view Reason, std::string_view Code = "invalid");
@@ -46,6 +54,8 @@ private:
     const Ruleset Rules;
     const std::chrono::milliseconds BotDelay;
     const std::string Room;
+    const std::chrono::seconds TakeoverDelay;
+    Retire RetirePeer;
     Clock::time_point Deadline;
     bool Started = false;
     std::vector<MahjongClientSystem> Clients;
