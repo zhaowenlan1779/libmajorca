@@ -409,7 +409,7 @@ const labels = {
     "Flower and season artwork by": "花牌图案绘制者",
     "FluffyStuff": "FluffyStuff",
     "· CC0": "· CC0",
-    "Your hand is at the bottom. On your turn, select a tile to discard it. The last tile, set apart, is your draw.": "你的手牌在下方。轮到你时，点击一张牌即可打出。最右侧单独放置的是刚摸到的牌。",
+    "Your hand is at the bottom. On a touchscreen, tap a tile to raise it, then tap it again to discard. Tap another tile to change your selection. With a mouse, click once to discard. The last tile, set apart, is your draw.": "你的手牌在下方。使用触屏时，轻点一张牌使其抬起，再点一次即可打出。点另一张牌可改选。使用鼠标时，单击即可打出。最右侧单独放置的是刚摸到的牌。",
     "Uncheck": "取消勾选",
     "to drag tiles into your preferred order, even between turns. Your draw stays on the right until you discard. Check the box again to sort your hand.": "后，随时可以拖动手牌调整顺序。刚摸到的牌在出牌前固定在右侧。重新勾选即可自动理牌。",
     "A common winning hand has four sets and a pair. A set can be three consecutive numbers in one suit, three identical tiles, or four identical tiles declared as a kong.": "常见的和牌牌型由四组面子和一对将牌组成。面子包括同花色三张连续的顺子、三张相同的刻子和开杠的四张相同的牌。",

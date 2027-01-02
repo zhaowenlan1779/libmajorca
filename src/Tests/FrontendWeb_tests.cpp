@@ -1101,8 +1101,8 @@ TEST_CASE("A gauntlet keeps the seat and all four cycles across reconnection", "
         CHECK(Families.emplace(Family.as_string().c_str()).second);
         auto Seats = MCRMahjongMatch::CycleSeats(Opening, Wind);
         for (int Turn = 1; Turn <= 4; ++Turn) {
-            const json::value Name(std::array{"East ", "South ", "West ", "North "}[Wind - 1]
-                                     + std::to_string(Turn));
+            static constexpr std::array Winds{"East ", "South ", "West ", "North "};
+            const json::value Name(Winds[Wind - 1] + std::to_string(Turn));
             do {
                 const auto& Row = Sheet.at(Deal++);
                 CHECK(Row.at("deal") == Deal);

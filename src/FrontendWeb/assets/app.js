@@ -207,6 +207,29 @@ const ownRack = seats[0].rack;
 const heldTiles = () => [...ownRack.querySelectorAll(':scope > button.tile:not(.drawn)')];
 let discardedIndex, drag, suppressClick = false;
 
+// Track the physical button so tapping a different copy of the same tile
+// selects that copy. A touch selection lasts until confirmed or cancelled.
+let raisedTile;
+function clearDiscard() {
+    raisedTile?.removeAttribute('aria-pressed');
+    raisedTile = undefined;
+}
+
+document.addEventListener('pointerdown', event => {
+    const touch = event.pointerType === 'touch';
+    ownRack.classList.toggle('touch-input', touch);
+    if (!touch || event.target !== raisedTile) clearDiscard();
+}, true);
+ownRack.addEventListener('pointerover', event => {
+    if (event.pointerType === 'mouse') ownRack.classList.remove('touch-input');
+});
+ownRack.addEventListener('pointercancel', clearDiscard);
+ownRack.addEventListener('gotpointercapture', event => {
+    // Both hand layouts transfer capture to the rack when a drag starts.
+    if (event.target === ownRack) clearDiscard();
+});
+window.addEventListener('blur', clearDiscard);
+
 function arrangeHand(hand) {
     const discarded = discardedIndex;
     discardedIndex = undefined;
@@ -991,6 +1014,7 @@ function goHome() {
 }
 $('#back').onclick = $('#home').onclick = goHome;
 function connection(title, text, retry = false) {
+    clearDiscard();
     scoreSheet.close();
     $('#gauntletHelp').hidden = true;
     $('#scores').hidden = true;
@@ -1107,6 +1131,7 @@ function receive(message) {
         $('#scores').hidden = $('#reviewScores').hidden = !completedDeals.length;
         if (scoreSheet.open && (message.deals || view.finished))
             renderScoreSheet(scoreSheet, completedDeals, startScores, view, winningHand);
+        clearDiscard();
         beginDeal(view);
         clearTimeout(discardTimer);
         turn = message.turn;
@@ -1142,6 +1167,7 @@ function receive(message) {
 }
 
 function act(index, indices, patterns) {
+    clearDiscard();
     clearTimeout(discardTimer);
     if (pending || socket.readyState !== WebSocket.OPEN) return;
     pending = true;
@@ -1152,7 +1178,19 @@ function act(index, indices, patterns) {
 
 document.addEventListener('click', event => {
     const button = event.target.closest('[data-action]');
-    if (button) act(Number(button.dataset.action));
+    if (!button || button.disabled || pending) return;
+    const index = Number(button.dataset.action);
+    // Some touch browsers send a MouseEvent for click. Keyboard activation
+    // has no pointer type and a click count of zero.
+    const touch = event.pointerType === 'touch' ||
+        (!event.pointerType && event.detail && ownRack.classList.contains('touch-input'));
+    if (touch && offered[index]?.kind === 'discard' && button !== raisedTile) {
+        clearDiscard();
+        raisedTile = button;
+        button.setAttribute('aria-pressed', 'true');
+        return;
+    }
+    act(index);
 });
 
 // A silent network drop may leave an apparently open socket in the browser.

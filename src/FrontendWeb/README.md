@@ -336,6 +336,13 @@ everyone sees who won, and scores exclude win payments until the winning
 hands are revealed. Kong payments and riichi deposits remain visible when
 made. The setting leaves scoring and winner priority unchanged.
 
+## Discarding
+
+On a touchscreen, tap a tile to raise it, then tap the same tile again to
+discard it. There is no time limit between taps. Tap another tile to change
+the selection or tap the table to cancel. Mouse clicks and keyboard activation
+still discard immediately. This also applies to both rows of two-hand MCR.
+
 ## Automatic play
 
 In MCR, **Auto flower** carries over between deals at the same table,
