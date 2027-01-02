@@ -369,6 +369,16 @@ function drawTable(view, self, discards, actions = []) {
     currentView = view;
     $('#table').dataset.seats = view.players.length;
     $('#twoHandHelp').hidden = !view.twoHand;
+    $('#family').hidden = !view.family;
+    $('#gauntletHelp').hidden = !view.family;
+    if (view.family) {
+        setText($('#family'), view.family);
+        const riichi = view.family === 'Riichi';
+        const unit = riichi ? '100 Riichi points' : '1 ' + view.family + ' point';
+        setText($('#cycleRate'), unit + ' = ' + view.rate + ' global ' + (view.rate === 1 ? 'point' : 'points'),
+            zh(view.family) + (riichi ? ' 100 点' : ' 1 分') + ' = ' + view.rate + ' 总积分');
+        $('#stickReturn').hidden = !riichi;
+    }
     showPenalty(view);
     for (const seat of seats) {
         seat.section.hidden = true;
@@ -457,7 +467,15 @@ function winningHand(win, players) {
         bonuses.append(group);
     }
     const method = win.from === -1 ? 'Tsumo' : 'Ron';
-    if (win.award !== undefined) {
+    if (win.each !== undefined) {
+        const amount = score(win.each);
+        panel.append(node('p', '', method + ' · ' + amount + (win.each === 1 ? ' point each' : ' points each'),
+            winZh(method, win) + ' · 每家 ' + amount + ' 分'));
+    } else if (win.global !== undefined) {
+        panel.append(node('p', '', method + ' · Collected ' + score(win.global),
+            winZh(method, win) + ' · 收入 ' + score(win.global)));
+        if (!win.mcr && !win.zungjung && !win.sichuan) panel.append(bonuses);
+    } else if (win.award !== undefined) {
         const label = win.number ? 'Hand ' + win.number + ' · ' + method : 'Chonbo';
         const cn = win.number ? '第' + win.number + '手 · ' + winZh(method, win) : '错和';
         const amount = (win.award > 0 ? '+' : '') + win.award;
@@ -880,7 +898,7 @@ for (const [set, label] of Object.entries(tileSets)) {
     setAttr(option, 'aria-label', label);
     const preview = node('span', 'row');
     preview.setAttribute('aria-hidden', 'true');
-    for (const code of ['1s', '3m', '0p', '1z'])
+    for (const code of ['1s', '3m', '0p', '1z', '1f'])
         preview.append(tile(code, false, false, set));
     option.append(preview, node('span', '', label));
     option.setAttribute('aria-pressed', set === selectedTileSet());
@@ -974,6 +992,7 @@ function goHome() {
 $('#back').onclick = $('#home').onclick = goHome;
 function connection(title, text, retry = false) {
     scoreSheet.close();
+    $('#gauntletHelp').hidden = true;
     $('#scores').hidden = true;
     $('#seatDialog').close();
     $('#seatInfo').hidden = $('#takeover').hidden = true;
@@ -1083,7 +1102,8 @@ function receive(message) {
         break;
     case 'state': {
         const { view, actions } = message;
-        if (message.deals) completedDeals.push(...message.deals);
+        // A final Riichi refund revises the last row after acknowledgements.
+        for (const entry of message.deals || []) completedDeals[entry.deal - 1] = entry;
         $('#scores').hidden = $('#reviewScores').hidden = !completedDeals.length;
         if (scoreSheet.open && (message.deals || view.finished))
             renderScoreSheet(scoreSheet, completedDeals, startScores, view, winningHand);

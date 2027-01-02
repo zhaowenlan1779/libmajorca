@@ -177,6 +177,12 @@ button.tile:enabled:is(:hover,:focus-visible)::before {
         0 .18em .17em #000a, 0 -.04em .23em #ffdd7c9e;
 }
 .tile[data-set="classic"].back::after { background: none; }
+.tile[data-set="black"] {
+    --flower-blue: #fff;
+    --flower-green: #63d8a4;
+    --flower-gold: #ffb839;
+    --flower-red: #ff6455;
+}
 .tile[data-set="black"]::before {
     background: linear-gradient(135deg, #31343a, #171a1e 45%, #0b0c0f);
     box-shadow: inset .025em .025em .02em #65666a, inset -.025em -.035em .03em #0009,
@@ -292,6 +298,8 @@ button.tile[data-set="black"]:enabled:is(:hover,:focus-visible)::before {
     mask-image: radial-gradient(closest-side, transparent 96%, black 96%, black 99%, transparent 99%);
     opacity: .65;
 }
+#family { font-size: 1.65em; font-weight: 600; color: #cbe9db; }
+#family:not([hidden]) + #round { font-size: 2.8em; }
 #round { font: bold 3.25em/1.15 var(--serif); color: var(--gold); }
 :lang(zh) #wall::before { content: "余 "; }
 #wall { font-size: 1.65em; color: #d6e3d8; }
@@ -704,7 +712,7 @@ footer {
     padding: .85em 1em 1.05em;
     font-weight: 600;
 }
-.setOption .row { font-size: min(2.65em, 8vw); gap: .055em; }
+.setOption .row { font-size: min(2.65em, 7.5vw); gap: .055em; }
 .setOption[aria-pressed="true"] { border-color: var(--gold); color: var(--gold); }
 .setOption[aria-pressed="true"]::after { content: "✓"; margin-left: auto; }
 #tilesPanel p { font-size: .85em; color: var(--muted); }
@@ -788,12 +796,20 @@ footer {
 #setup h2 { font-size: .77em; text-align: left; }
 #presets section, #quick { display: grid; grid-template-columns: 1fr 1fr; gap: .6em; }
 #presets button:only-of-type, #presets h2 { grid-column: 1 / -1; }
-#presets section + section { margin-top: 1.15em; }
-@media (min-width: 761px) and (max-height: 810px) {
+#presets { display: grid; grid-template-columns: 1fr 1fr; gap: 1em .6em; }
+#presets section:has(button + button), #quick label:only-child { grid-column: 1 / -1; }
+@media (min-width: 721px) and (max-height: 1080px) {
     #newGame { padding-block: 1em; }
-    #sample { display: none; }
+    #sample { font-size: 2.6em; }
     #newGame h1 { font-size: 2em; margin-bottom: .45em; }
-    #presets section + section { margin-top: .8em; }
+    #presets { row-gap: .7em; }
+    #presets section { row-gap: .4em; }
+    #presets section button { padding-block: .52em; }
+    #menu { padding-block: max(70px, 8dvh) 2dvh; }
+    #quick { margin-bottom: .9em; }
+}
+@media (min-width: 721px) and (max-height: 920px) {
+    #sample { display: none; }
 }
 .seat-state { color: var(--gold); font-size: 1.42em; }
 .suit-icon {

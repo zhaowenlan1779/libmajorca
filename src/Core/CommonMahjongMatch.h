@@ -166,8 +166,12 @@ public:
 
     virtual void OnGameEnd(FTranscriptEvent Event);
 
+    // Play just one wind of a larger competition, with assigned starting seats.
+    void StartCycle(int32 Wind, std::vector<int32> Seats);
+
 protected:
     virtual void StartMatch() override;
+    void BeginMatch(int32 Wind, std::vector<int32> Seats);
     virtual bool ProcessInput(int32 Player, FTranscriptEvent Event) override;
 
     virtual bool HandleGameEndOk(const FTranscriptEvent& Event);

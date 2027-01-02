@@ -3,6 +3,7 @@ import { tile, tileName, tileZh } from './tiles.js';
 
 const $ = selector => document.querySelector(selector);
 const summaries = {
+    gauntlet: 'Play all four rulesets in random order. Each wind has four dealer turns, plus Riichi repeats. Seats change between winds and global points carry over.',
     twohand: 'Two or three players, based on 1998 + MIL 2025. Make two hands from one pool. Only the winner scores, with double points for the second win.',
     mcr98: 'Original Chinese competition rules. Strict Seven Pairs combinations and separate points for a mixed pair of kongs.',
     mil: 'The 1998 rules with MIL trial clarifications. Mixed kongs score 5 points.',
@@ -156,9 +157,9 @@ export function showMenu(menu, send) {
                 const section = document.createElement('details');
                 const title = document.createElement('summary');
                 setText(title, field.group);
-                section.open = active === field.group;
+                section.open = next.id === 'gauntlet' || active === field.group;
                 section.ontoggle = () => {
-                    if (section.open) section.scrollIntoView({block: 'start'});
+                    if (section.open && next.id !== 'gauntlet') section.scrollIntoView({block: 'start'});
                 };
                 section.append(title);
                 groups.set(field.group, section);

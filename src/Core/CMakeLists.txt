@@ -41,6 +41,8 @@ add_library(majorca STATIC
     MahjongRule.h
     Network/DummyNetwork.cpp
     Network/DummyNetwork.h
+    Rules/Gauntlet.cpp
+    Rules/Gauntlet.h
     Rules/NoGameRules.h
     Rules/RiichiNoGame.cpp
     Rules/RiichiNoGame.h

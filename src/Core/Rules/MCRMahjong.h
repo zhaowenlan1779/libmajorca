@@ -54,6 +54,7 @@ class MCRMahjongMatch : public CommonMahjongMatch {
 public:
     MCRMahjongMatch(MCRMahjongOptions, MahjongServerSystem&);
     void OnGameEnd(FTranscriptEvent Event) override;
+    static std::vector<int32> CycleSeats(std::vector<int32> OpeningSeats, int32 Wind);
 
 private:
     void RotatePlayerSeats(std::vector<int32>&) const override;

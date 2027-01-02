@@ -188,9 +188,33 @@ TEST_CASE("Native and web clients play through a hand over real WebSockets") {
 TEST_CASE("Web settings round-trip preset rules and reject invalid overrides") {
     const auto House = StandardRiichiOptions();
     const auto Menu = RuleMenu(House, 2);
-    REQUIRE(Menu.at("presets").as_array().size() == 11);
+    REQUIRE(Menu.at("presets").as_array().size() == 12);
     for (const auto& Item : Menu.at("presets").as_array()) {
         const auto Id = Item.at("id").as_string();
+        if (Id == "gauntlet") {
+            const auto R = ConfigureGauntlet(House, Item.at("values").as_object());
+            CHECK(R.PerHundredRiichi == 1);
+            CHECK(R.PerMCR == 1);
+            CHECK(R.PerZungJung == 1);
+            CHECK(R.PerSichuan == 10);
+            CHECK(R.ZungJung.bAllowChickenHand);
+            CHECK(R.Sichuan.bExchangeThree);
+            CHECK(R.MCR.Patterns.MixedKongPoints == 5);
+            CHECK(R.MCR.ChonboChanges == MCRMahjongOptions::MIL2025().ChonboChanges);
+            CHECK(GauntletOptions{}.MCR.Patterns.MixedKongPoints == 5);
+            const auto Alt = ConfigureGauntlet(House, {{"zungPreset", 1}, {"sichuanPreset", 1}});
+            CHECK_FALSE(Alt.ZungJung.bAllowChickenHand);
+            CHECK_FALSE(Alt.Sichuan.bExchangeThree);
+            CHECK(Alt.Sichuan.bDeclareSuit);
+            CHECK(Alt.MCR.Patterns.MixedKongPoints == 5);
+            CHECK(ConfigureGauntlet(House, {{"mcrPreset", 2}}).MCR.Patterns.MixedKongPoints == 6);
+            CHECK_THROWS_AS(ConfigureGauntlet(House, {{"mcrPreset", 3}}), std::invalid_argument);
+            CHECK_THROWS_AS(ConfigureGauntlet(House, {{"zungPreset", 2}}), std::invalid_argument);
+            CHECK_THROWS_AS(ConfigureGauntlet(House, {{"sichuanPreset", 2}}), std::invalid_argument);
+            CHECK_THROWS_AS(ConfigureGauntlet(House, {{"riichiRate", 0}}), std::invalid_argument);
+            CHECK_THROWS_AS(ConfigureGauntlet(House, {{"length", 4}}), std::invalid_argument);
+            continue;
+        }
         CHECK(Item.at("values").at("revealAllHands") == (Id == "sichuan2v2"));
         if (Id == "twohand") {
             auto R = ConfigureMCR(Item.at("values").as_object(), Id);
@@ -430,6 +454,10 @@ TEST_CASE("Sichuan web tables play through private choices to the final standing
                 CHECK(Win.at("sichuan") == true);
                 CHECK(Win.at("dora").as_array().empty());
                 CHECK(Win.at("points").as_int64() > 0);
+                if (Win.at("from") == -1)
+                    CHECK(Win.at("each").to_number<int>() == Win.at("points").as_int64());
+                else
+                    CHECK_FALSE(Win.as_object().contains("each"));
             }
         }
         if (!State.at("actions").as_array().empty())
@@ -990,6 +1018,128 @@ TEST_CASE("Rejoining includes a score sheet entry for a deal completed while off
     CHECK(Entry.at("scores") == Settled.at("scores"));
     CHECK(Entry.at("wins") == Settled.at("wins"));
     CHECK(State[3].at("events").as_array().empty());
+}
+
+TEST_CASE("Gauntlet converts net changes and returns only outstanding sticks", "[Gauntlet]") {
+    GauntletOptions Options;
+    Options.Seed = 17;
+    Options.PerHundredRiichi = 3;
+    Gauntlet Series(Options);
+    std::set<Gauntlet::Family> Played;
+    std::int64_t Balance = 0;
+    FGameInfo Info;
+    Info.PlayerPersistentStates.resize(4);
+    for (int Cycle = 1; Cycle <= 4; ++Cycle) {
+        REQUIRE(Played.insert(Series.Current()).second);
+        REQUIRE(Series.Cycle() == Cycle);
+        const auto Rules = Series.Rules();
+        const auto* R = std::get_if<RiichiMahjongOptions>(&Rules);
+        for (int P = 0; P < 4; ++P)
+            Info.PlayerPersistentStates[P].Score = R ? R->CommonOptions.StartScore[P] : 0;
+        CHECK(Series.Score(Info, 0, false) == Balance);
+        if (R) {
+            REQUIRE(R->CommonOptions.PlacementBonus.empty());
+            auto Pay = [&](int P, int Pool) {
+                FTranscriptEvent E{.Type = TranscriptEventType::Call, .Player = P,
+                                   .Data = {static_cast<int32>(CallType::Riichi)},
+                                   .ScoreChanges = {0, 0, 0, 0}};
+                E.ScoreChanges[P] = -1000;
+                Info.PlayerPersistentStates[P].Score -= 1000;
+                Series.Observe(E, Pool);
+            };
+            Pay(0, 1000);
+            Series.Observe({.Type = TranscriptEventType::Win, .ScoreChanges = {0, 1000, 0, 0}}, 0);
+            Pay(0, 1000);
+            Pay(2, 2000);
+            CHECK(Series.Score(Info, 0, false) == Balance - 6000);
+            CHECK(Series.Score(Info, 2, true) == 0);
+            Balance -= 3000;
+        } else {
+            const int Rate = Series.Current() == Gauntlet::Family::Sichuan ? 10 : 1;
+            Info.PlayerPersistentStates[0].Score = 13;
+            Balance += 1300 * Rate;
+        }
+        CHECK(Series.Score(Info, 0, true) == Balance);
+        if (!Series.Last())
+            Series.Advance(Info);
+    }
+}
+
+TEST_CASE("A gauntlet keeps the seat and all four cycles across reconnection", "[Gauntlet]") {
+    const auto Variant = GENERATE(0, 1);
+    auto Options = ConfigureGauntlet(StandardRiichiOptions(),
+                                     {{"zungPreset", Variant}, {"sichuanPreset", Variant}});
+    Options.Seed = Variant ? 104u : 22u;
+    Options.Riichi.CommonOptions.Seed = 113;
+    Options.Sichuan.Seed = Options.MCR.Seed = Options.ZungJung.Seed = 91;
+    json::value State, Token;
+    Table Game([&](Peer, std::string Text) {
+        auto Msg = json::parse(Text);
+        REQUIRE(Msg.at("type") != "error");
+        if (Msg.at("type") == "welcome") {
+            Token = Msg.at("token");
+            CHECK(Msg.at("startScores") == json::array{0, 0, 0, 0});
+        }
+        if (Msg.at("type") == "state")
+            State = std::move(Msg);
+    }, 1, Options, 0ms, "1234", 1s);
+    Game.Message(1, Join);
+    const auto FirstTurn = State.at("turn").as_int64();
+    Game.Disconnected(1);
+    for (int Step = 0; Step < 6000 && !Game.Finished(); ++Step)
+        Game.Tick(Table::Clock::now() + 5s);
+    REQUIRE(Game.Finished());
+    Game.Message(2, json::serialize(json::object{{"type","join"},{"version",1},{"token",Token}}));
+    CHECK(State.at("turn").as_int64() > FirstTurn);
+    const auto& Sheet = State.at("deals").as_array();
+    REQUIRE(Sheet.size() >= 16);
+    std::set<std::string> Families;
+    const auto Opening = json::value_to<std::vector<int32>>(Sheet[0].at("seats"));
+    int Deal = 0;
+    for (int Wind = 1; Wind <= 4; ++Wind) {
+        const auto Family = Sheet.at(Deal).at("family");
+        CHECK(Families.emplace(Family.as_string().c_str()).second);
+        auto Seats = MCRMahjongMatch::CycleSeats(Opening, Wind);
+        for (int Turn = 1; Turn <= 4; ++Turn) {
+            const json::value Name(std::array{"East ", "South ", "West ", "North "}[Wind - 1]
+                                     + std::to_string(Turn));
+            do {
+                const auto& Row = Sheet.at(Deal++);
+                CHECK(Row.at("deal") == Deal);
+                CHECK(Row.at("family") == Family);
+                CHECK(Row.at("round") == Name);
+                CHECK(Row.at("seats") == json::value_from(Seats));
+                for (const auto& Win : Row.at("wins").as_array()) {
+                    if (Variant && Family == "Zung Jung")
+                        CHECK(Win.at("total").as_int64() >= 5);
+                    if (Family == "Sichuan" && Win.at("from") == -1)
+                        CHECK(Win.at("each").to_number<int>() ==
+                              Options.PerSichuan * Win.at("points").as_int64());
+                    else
+                        CHECK_FALSE(Win.as_object().contains("each"));
+                }
+                double Sum = 0;
+                for (const auto& Score : Row.at("scores").as_array())
+                    Sum += Score.to_number<double>();
+                if (Family != "Riichi")
+                    CHECK(Sum == 0);
+            } while (Family == "Riichi" && Deal < static_cast<int>(Sheet.size()) &&
+                     Sheet[Deal].at("round") == Name);
+            for (auto& Seat : Seats)
+                Seat = (Seat + 3) % 4;
+        }
+    }
+    REQUIRE(Deal == static_cast<int>(Sheet.size()));
+    const auto& View = State.at("view");
+    CHECK(View.at("finished") == true);
+    CHECK(View.at("result").at("lines").as_array().size() == 4);
+    double Sum = 0;
+    for (int P = 0; P < 4; ++P) {
+        const auto& Score = View.at("players").at(P).at("score");
+        CHECK(Score == Sheet.back().at("scores").at(P));
+        Sum += Score.to_number<double>();
+    }
+    CHECK(Sum == 0);
 }
 
 TEST_CASE("Substitute bots use the pending choice for each web ruleset") {

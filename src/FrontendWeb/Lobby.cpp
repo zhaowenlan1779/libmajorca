@@ -86,7 +86,9 @@ void Lobby::Message(Peer Id, std::string_view Text) {
             Table::Ruleset Options;
             const auto& Changes = Request["rules"].as_object();
             const auto& Preset = Request["preset"].as_string();
-            if (Preset == "sichuan" || Preset == "sichuan2v2")
+            if (Preset == "gauntlet")
+                Options = ConfigureGauntlet(House, Changes);
+            else if (Preset == "sichuan" || Preset == "sichuan2v2")
                 Options = ConfigureSichuan(Changes, Preset);
             else if (Preset == "mcr" || Preset == "mcr98" || Preset == "mil" || Preset == "twohand")
                 Options = ConfigureMCR(Changes, Preset);

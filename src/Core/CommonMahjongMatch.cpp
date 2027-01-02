@@ -249,12 +249,27 @@ void CommonMahjongMatch::StartMatch() {
     std::vector<int32> PlayerSeats(Options.NumPlayers);
     std::iota(PlayerSeats.begin(), PlayerSeats.end(), 0);
 
+    Gen.seed(Options.Seed ? *Options.Seed : std::random_device{}());
+    std::shuffle(PlayerSeats.begin(), PlayerSeats.end(), Gen);
+    BeginMatch(1, std::move(PlayerSeats));
+}
+
+void CommonMahjongMatch::StartCycle(int32 Wind, std::vector<int32> Seats) {
+    auto Sorted = Seats;
+    std::sort(Sorted.begin(), Sorted.end());
+    if (Options.NumPlayers != 4 || Sorted != std::vector<int32>{0, 1, 2, 3} ||
+        Wind < 1 || Wind > 4 || Options.OyaRepeat.size() < static_cast<std::size_t>(Wind))
+        throw std::invalid_argument("Invalid cycle wind or seats");
+    Options.RegularNumSets = Options.MaxNumSets = Wind;
+    Gen.seed(Options.Seed ? *Options.Seed : std::random_device{}());
+    BeginMatch(Wind, std::move(Seats));
+}
+
+void CommonMahjongMatch::BeginMatch(int32 Wind, std::vector<int32> PlayerSeats) {
     bMatchEnded = false;
     bWaitingForGameEndOk = false;
     GameEndOkPlayers.clear();
     MatchTranscript.clear();
-    Gen.seed(Options.Seed ? *Options.Seed : std::random_device{}());
-    std::shuffle(PlayerSeats.begin(), PlayerSeats.end(), Gen);
     StartingSeats = PlayerSeats;
 
     SPDLOG_INFO("Starting match, player seats={}", fmt::join(PlayerSeats, ", "));
@@ -262,6 +277,7 @@ void CommonMahjongMatch::StartMatch() {
     FGameInfo GameInfo{
         .CommonData =
             {
+                .SetIndex = Wind,
                 .PlayerSeats = std::move(PlayerSeats),
             },
         .TotalNumTiles = static_cast<int32>(Options.WallTiles.size()),

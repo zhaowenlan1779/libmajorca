@@ -89,6 +89,31 @@ struct Form {
             Flag("proposed", "Include proposed tiles", C.bDiscloseProposedTiles);
     }
 
+    GauntletOptions GauntletRules(const RiichiMahjongOptions& House) {
+        Group = "Cycle presets";
+        json::array Names;
+        for (const auto& P : Presets)
+            Names.emplace_back(P.Name);
+        const auto Riichi = Select("riichiPreset", "Riichi", 3, std::move(Names));
+        GauntletOptions R;
+        R.Riichi = Presets[Riichi].Rules ? PresetRiichiOptions(*Presets[Riichi].Rules) : House;
+        R.ZungJung.bAllowChickenHand =
+            Select("zungPreset", "Zung Jung", 0, {"Standard v3.3", "No Chicken Hand"}) == 0;
+        R.Sichuan.bExchangeThree =
+            Select("sichuanPreset", "Sichuan", 0, {"Blood Battle", "No exchange"}) == 0;
+        const auto MCR = Select("mcrPreset", "MCR", 1, {"China 1998", "1998 + MIL 2025", "WMO"});
+        R.MCR = MCRPreset(std::array{"mcr98", "mil", "mcr"}[MCR]);
+        Group = "Global points";
+        R.PerHundredRiichi = Number("riichiRate", "Per 100 Riichi points", R.PerHundredRiichi, 1, 1000);
+        R.PerZungJung = Number("zungRate", "Per Zung Jung point", R.PerZungJung, 1, 1000);
+        R.PerSichuan = Number("sichuanRate", "Per Sichuan point", R.PerSichuan, 1, 1000);
+        R.PerMCR = Number("mcrRate", "Per MCR point", R.PerMCR, 1, 1000);
+        for (const auto& Item : Changes)
+            if (!Values.contains(Item.key()))
+                throw std::invalid_argument("Unknown setting");
+        return R;
+    }
+
     void Apply(MCRMahjongOptions& R) {
         if (R.IsTwoHand())
             R.Seats = Number("seats", "Seats", R.Seats, 2, 3);
@@ -452,12 +477,6 @@ json::object RuleMenu(const RiichiMahjongOptions& House, int Humans) {
             {"id", Id}, {"group", "Sichuan"}, {"name", R.bTeams ? "Competitive 2v2" : "Blood Battle"},
             {"fields", std::move(F.Fields)}, {"values", std::move(F.Values)}});
     }
-    ZungJungMahjongOptions Zung;
-    Form F{Empty};
-    F.Apply(Zung);
-    Options.emplace_back(json::object{
-        {"id", "zungjung"}, {"group", "Zung Jung"}, {"name", "Standard v3.3"},
-        {"fields", std::move(F.Fields)}, {"values", std::move(F.Values)}});
     for (auto Id : {"mcr98", "mil", "mcr", "twohand"}) {
         auto R = MCRPreset(Id);
         Form Editor{Empty};
@@ -472,10 +491,24 @@ json::object RuleMenu(const RiichiMahjongOptions& House, int Humans) {
                                           {"fields", std::move(Editor.Fields)},
                                           {"values", std::move(Editor.Values)}});
     }
+    ZungJungMahjongOptions Zung;
+    Form F{Empty};
+    F.Apply(Zung);
+    Options.emplace_back(json::object{
+        {"id", "zungjung"}, {"group", "Zung Jung"}, {"name", "Standard v3.3"},
+        {"fields", std::move(F.Fields)}, {"values", std::move(F.Values)}});
+    Form Series{Empty};
+    Series.GauntletRules(House);
+    Options.emplace_back(json::object{{"id", "gauntlet"}, {"group", "Mixed rules"}, {"name", "Gauntlet"},
+                                      {"fields", std::move(Series.Fields)}, {"values", std::move(Series.Values)}});
     return {{"type", "menu"},
             {"humans", Humans},
             {"presets", std::move(Options)},
             {"fields", std::move(Fields)}};
+}
+
+GauntletOptions ConfigureGauntlet(const RiichiMahjongOptions& House, const json::object& Changes) {
+    return Form{Changes}.GauntletRules(House);
 }
 
 MCRMahjongOptions ConfigureMCR(const json::object& Changes, std::string_view Preset) {

@@ -192,6 +192,33 @@ The sheet survives browser reconnects for the lifetime of the match.
 
 ## Presets and scoring
 
+**Mixed rules · Gauntlet** shuffles Riichi, Zung Jung, Sichuan Blood Battle
+and four-player MCR across East, South, West and North. Select one individual
+preset per family. The defaults are House, Standard v3.3, Blood Battle and
+1998 + MIL 2025. **No Chicken Hand** requires at least 5 points to win in
+Zung Jung. **No exchange** skips the Sichuan three-tile exchange and keeps
+the missing-suit declaration.
+
+Each player deals once per wind, with Riichi repeats. Players change seats
+according to the MCR schedule between winds. Bots and substitutes use the
+active family's AI.
+
+Everyone starts at zero. Only payments count, with no placement bonuses,
+bankruptcy stop or extra wind. Players may declare Riichi at any balance.
+Any unclaimed Riichi sticks return to their owners when that cycle ends.
+The center shows the active ruleset. Help shows its conversion rate.
+The score sheet covers the whole gauntlet, with global balances and changes.
+Winning hands retain their pattern values in the original units.
+
+| Payment | Default global points |
+| --- | ---: |
+| 100 Riichi points | 1 |
+| 1 Zung Jung point | 1 |
+| 1 Sichuan point | 10 |
+| 1 MCR point | 1 |
+
+Set each rate independently to a whole number from 1 through 1,000.
+
 **Sichuan · Blood Battle** plays a fixed number of deals with a 108-tile
 wall. Select three tiles of one suit, confirm the exchange, then declare
 a missing suit. The buttons follow rack order (characters, dots, bamboos)
@@ -343,6 +370,21 @@ released under [CC0 1.0](https://github.com/FluffyStuff/riichi-mahjong-tiles/blo
 The sprite groups the faces by tile code, namespaces internal references
 and omits editor metadata. The table draws the tile bodies and backs in CSS.
 
+All three sets use illustrations by [Cangjie6](https://commons.wikimedia.org/wiki/User:Cangjie6)
+from Wikimedia Commons for the seasons
+([春](https://commons.wikimedia.org/wiki/File:MJh1-.svg),
+[夏](https://commons.wikimedia.org/wiki/File:MJh2-.svg),
+[秋](https://commons.wikimedia.org/wiki/File:MJh3-.svg),
+[冬](https://commons.wikimedia.org/wiki/File:MJh4-.svg))
+and flowers
+([梅](https://commons.wikimedia.org/wiki/File:MJh5-.svg),
+[蘭](https://commons.wikimedia.org/wiki/File:MJh6-.svg),
+[菊](https://commons.wikimedia.org/wiki/File:MJh7-.svg),
+[竹](https://commons.wikimedia.org/wiki/File:MJh8-.svg)).
+These eight symbols retain their [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
+license. We extracted the face artwork without the tile bodies and use lighter
+inks on Black tiles.
+
 ## Transport and protocol v1
 
 [Boost.Beast](https://www.boost.org/doc/libs/latest/libs/beast/doc/html/beast/introduction.html)
@@ -384,6 +426,10 @@ each synchronous backend operation has finished.
    The optional top-level `deals` array contains newly settled score sheet
    entries. Reset the sheet at `welcome`. On reconnect the first browser
    state includes all completed deals, including those played by a substitute.
+   For `gauntlet`, use the browser view. The raw per-cycle `events` array
+   stays empty. The view includes `family` and `rate`. Each sheet entry
+   includes its own `family`. Index entries by the match-wide `deal` number
+   and replace an existing row if a final stick refund revises it.
    In doubles each player has a `partner` index. Both partners carry the same
    team score and changes, so display each pair once in the standings.
    Browser actions have a label, tiles, a `kind` (`win`, `exposure`, `pass`,

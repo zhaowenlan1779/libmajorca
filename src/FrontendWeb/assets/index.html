@@ -132,6 +132,7 @@
         </aside>
         <div id="compass" aria-hidden="true"></div>
         <section id="hub" aria-label="Round information">
+            <div id="family" hidden></div>
             <h1 id="round"></h1>
             <div id="wall"><strong id="remaining"></strong> left</div>
             <div class="counters">
@@ -212,9 +213,16 @@
             <h1>Tile set</h1>
             <div id="tileSets"></div>
             <p>Classic and Black artwork by <a href="https://github.com/FluffyStuff/riichi-mahjong-tiles" target="_blank" rel="noopener noreferrer">FluffyStuff</a> · CC0</p>
+            <p>Flower and season artwork by <a href="https://commons.wikimedia.org/wiki/User:Cangjie6" target="_blank" rel="noopener noreferrer">Cangjie6</a> · <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-SA 4.0</a></p>
         </section>
         <section id="helpPanel" hidden>
             <h1>How to play</h1>
+            <section id="gauntletHelp" hidden>
+                <h3>Gauntlet</h3>
+                <p>Each wind uses a different ruleset. Everyone deals once per wind, with repeats in Riichi. Seats change between winds. Only payments count toward global points.</p>
+                <p id="cycleRate"></p>
+                <p id="stickReturn">You can declare Riichi at any score. Unclaimed sticks return to their owners at the end of this wind.</p>
+            </section>
             <p>Your hand is at the bottom. On your turn, select a tile to discard it. The last tile, set apart, is your draw.</p>
             <p>Uncheck <b>Auto Arrange</b> to drag tiles into your preferred order, even between turns. Your draw stays on the right until you discard. Check the box again to sort your hand.</p>
             <p>A common winning hand has four sets and a pair. A set can be three consecutive numbers in one suit, three identical tiles, or four identical tiles declared as a kong.</p>

@@ -180,7 +180,8 @@ export async function installTiles() {
 function applySet(element, code, set) {
     element.dataset.set = set;
     const use = element.querySelector('use');
-    if (use) use.setAttribute('href', `#${set === 'labeled' ? 'tile' : set}-${code}`);
+    const prefix = code[1] === 'f' ? 'flower' : set === 'labeled' ? 'tile' : set;
+    if (use) use.setAttribute('href', `#${prefix}-${code}`);
 }
 
 export function selectedTileSet() {
@@ -203,15 +204,16 @@ export function tile(code, sideways = false, playable = false, previewSet) {
     setAttr(element, 'aria-label', (playable ? 'Discard ' : '') + tileName(code),
         (playable ? '打出' : '') + tileZh(code));
     if (!playable) element.setAttribute('role', 'img');
-    if (/^[0-9][mps]$|^[1-7]z$/.test(code)) {
-        element.innerHTML = '<svg aria-hidden="true"><use/></svg>';
-    }
-    if (/^[1-8]f$/.test(code)) {
+    const flower = /^[1-8]f$/.test(code);
+    if (flower && !document.getElementById('flower-' + code)) {
+        // Retain a text face if the bundled artwork failed to load.
         const color = code[0] <= 4 ? red : green;
-        const symbol = '\u6625\u590f\u79cb\u51ac\u6885\u5170\u83ca\u7af9'[code[0] - 1];
+        const symbol = tileZh(code);
         element.innerHTML = '<svg aria-hidden="true" viewBox="0 0 64 84"><g fill="' + color +
             '"><text x="8" y="19" font-size="16">' + ((code[0] - 1) % 4 + 1) +
             '</text><text x="32" y="61" font-size="42" text-anchor="middle">' + symbol + '</text></g></svg>';
+    } else if (flower || /^[0-9][mps]$|^[1-7]z$/.test(code)) {
+        element.innerHTML = '<svg aria-hidden="true"><use/></svg>';
     }
     if (!previewSet) element.dataset.code = code;
     applySet(element, code, previewSet || selected);

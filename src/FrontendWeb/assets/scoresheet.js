@@ -11,8 +11,8 @@ function element(tag, text, style = '') {
     return item;
 }
 
-function roundName(entry) {
-    const label = tr(entry.round);
+function roundName(entry, includeFamily = true) {
+    const label = (includeFamily && entry.family ? tr(entry.family) + ' · ' : '') + tr(entry.round);
     return entry.honba ? label + ' · ' + tr(entry.honba + ' honba', entry.honba + ' 本场') : label;
 }
 
@@ -33,9 +33,15 @@ function columns(players, seats) {
     return result;
 }
 
+function outcomeLabel(entry, view) {
+    const rules = entry.family ? {mcr: entry.family === 'MCR', zungjung: entry.family === 'Zung Jung',
+        sichuan: entry.family === 'Sichuan'} : view;
+    return tr(entry.title, winZh(entry.title, rules));
+}
+
 function preview(panel, entry, view, winningHand) {
     const players = view.players.map((p, i) => ({name: p.name, seat: entry.seats[i]}));
-    panel.replaceChildren(element('h3', roundName(entry) + ' · ' + tr(entry.title, winZh(entry.title, view))));
+    panel.replaceChildren(element('h3', roundName(entry) + ' · ' + outcomeLabel(entry, view)));
     for (const win of entry.wins)
         panel.append(winningHand(win, players));
     for (const line of entry.lines)
@@ -53,6 +59,8 @@ export function renderScoreSheet(dialog, deals, opening, view, winningHand) {
     const table = dialog.querySelector('table');
     const panel = dialog.querySelector('#dealPreview');
     const groups = columns(view.players, deals[0].seats);
+    dialog.querySelector('#sheetTitle').textContent = view.family ?
+        tr('Gauntlet') + ' · ' + tr('Global points') : tr('Score sheet');
     table.replaceChildren();
     const head = table.createTHead().insertRow();
     head.append(element('th', tr('Deal')));
@@ -70,7 +78,8 @@ export function renderScoreSheet(dialog, deals, opening, view, winningHand) {
     let previous = opening;
     for (const entry of deals) {
         const row = body.insertRow();
-        const button = element('button', roundName(entry));
+        const button = element('button', roundName(entry, false));
+        if (entry.family) button.append(element('small', tr(entry.family)));
         button.type = 'button';
         button.setAttribute('aria-controls', panel.id);
         row.insertCell().append(button);
@@ -83,7 +92,7 @@ export function renderScoreSheet(dialog, deals, opening, view, winningHand) {
         }
         previous = entry.scores;
         const outcome = row.insertCell();
-        outcome.textContent = tr(entry.title, winZh(entry.title, view));
+        outcome.textContent = outcomeLabel(entry, view);
         const winners = new Set(entry.wins.filter(win => win.number !== 0).map(win => win.player));
         if (winners.size)
             outcome.append(element('small', [...winners].map(id => tr(view.players[id].name)).join(', ')));

@@ -4,10 +4,7 @@
 #include <chrono>
 #include <functional>
 #include <boost/json/fwd.hpp>
-#include "Core/Rules/MCRMahjong.h"
-#include "Core/Rules/RiichiMahjong.h"
-#include "Core/Rules/SichuanMahjong.h"
-#include "Core/Rules/ZungJungMahjong.h"
+#include "Core/Rules/Gauntlet.h"
 #include "FrontendWeb/Listener.h"
 
 namespace MajorcaWeb {
@@ -15,8 +12,7 @@ namespace MajorcaWeb {
 class Table final : public Handler {
 public:
     using Sender = std::function<void(Peer, std::string)>;
-    using Ruleset = std::variant<RiichiMahjongOptions, SichuanMahjongOptions,
-                                 ZungJungMahjongOptions, MCRMahjongOptions>;
+    using Ruleset = MatchRules;
     using Clock = std::chrono::steady_clock;
     using Retire = std::function<void(Peer)>;
     static constexpr auto Reservation = std::chrono::seconds(60);
@@ -44,6 +40,9 @@ private:
     void Join(Peer Id, const boost::json::object& Msg, std::string_view Device);
     void Presence();
     void Lobby();
+    void PrepareCycle();
+    void StartCycle();
+    void FinishCycle();
     void Flush();
     void Error(Peer Id, std::string_view Reason, std::string_view Code = "invalid");
     void Act(int32 Player, std::int64_t Turn, std::int64_t Index,
@@ -51,7 +50,8 @@ private:
 
     Sender Send;
     const int32 Humans;
-    const Ruleset Rules;
+    Ruleset Rules;
+    std::optional<Gauntlet> Series;
     const std::chrono::milliseconds BotDelay;
     const std::string Room;
     const std::chrono::seconds TakeoverDelay;

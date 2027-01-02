@@ -49,7 +49,10 @@ struct Table::Router final : MahjongServer {
     explicit Router(Table& Owner) : Owner(Owner) {}
     void SendEvent(int32 Player, const FTranscriptEvent& E) override {
         // The backend has already filtered this event for exactly one seat.
-        Owner.Clients[Player].Player->ProcessEvent(E);
+        auto& Client = *Owner.Clients[Player].Player;
+        Client.ProcessEvent(E);
+        if (Player == 0 && Owner.Series)
+            Owner.Series->Observe(E, static_cast<CommonMahjongPlayer&>(Client).GameInfo.CommonData.RiichiAmount);
     }
     Table& Owner;
 };
@@ -59,14 +62,23 @@ Table::Table(Sender Output, int32 NumHumans, Ruleset Options,
              std::chrono::seconds TakeoverDelay, Retire RetirePeer)
     : Send(std::move(Output)), Humans(NumHumans), Rules(std::move(Options)), BotDelay(Delay),
       Room(std::move(Code)), TakeoverDelay(TakeoverDelay), RetirePeer(std::move(RetirePeer)) {
+    if (auto* Options = std::get_if<GauntletOptions>(&Rules))
+        Series.emplace(std::move(*Options));
+    Server.Server = std::make_unique<Router>(*this);
+    PrepareCycle();
+}
+
+void Table::PrepareCycle() {
+    if (Series)
+        Rules = Series->Rules();
     const auto* Riichi = std::get_if<RiichiMahjongOptions>(&Rules);
     const auto* MCR = std::get_if<MCRMahjongOptions>(&Rules);
     const auto* Zung = std::get_if<ZungJungMahjongOptions>(&Rules);
     const auto Seats = MCR ? MCR->Seats : 4;
-    Clients = std::vector<MahjongClientSystem>(Seats);
+    if (Clients.empty())
+        Clients.resize(Seats);
     if (Humans < 1 || Humans > Seats || (Riichi && Riichi->CommonOptions.NumPlayers != 4))
         throw std::invalid_argument("Expected one to four human players");
-    Server.Server = std::make_unique<Router>(*this);
     if (Riichi)
         Server.Backend = std::make_unique<RiichiMahjongMatch>(*Riichi, Server);
     else if (MCR)
@@ -79,6 +91,9 @@ Table::Table(Sender Output, int32 NumHumans, Ruleset Options,
     constexpr std::array Profiles{P::Aggressive, P::Balanced, P::Defensive};
     for (int32 I = 0; I < Seats; ++I) {
         auto& Client = Clients[I];
+        // Retain human credentials, turn numbers and score sheets across cycles.
+        if (I >= Humans)
+            Client.Frontend.reset();
         Client.SelfPlayerIdx = I;
         if (Riichi)
             Client.Player = std::make_unique<RiichiMahjongPlayer>(*Riichi, Client);
@@ -88,12 +103,12 @@ Table::Table(Sender Output, int32 NumHumans, Ruleset Options,
             Client.Player = std::make_unique<ZungJungMahjongPlayer>(*Zung, Client);
         else
             Client.Player = std::make_unique<SichuanMahjongPlayer>(std::get<SichuanMahjongOptions>(Rules), Client);
-        if (I < Humans || !Riichi)
-            Client.Frontend = std::make_unique<Seat>();
-        else
+        if (I >= Humans && Riichi)
             Client.Frontend = std::make_unique<RiichiAI::Frontend>(
                 static_cast<CommonMahjongPlayer&>(*Client.Player), I, *Riichi,
                 RiichiAI::Style::Balanced, Profiles[I - Humans]);
+        else if (!Client.Frontend)
+            Client.Frontend = std::make_unique<Seat>();
     }
 }
 
@@ -205,7 +220,7 @@ void Table::Join(Peer Id, const json::object& Msg, std::string_view Device) {
         return Error(Id, "Invalid join");
     const bool Native = NativeFlag && NativeFlag->as_bool();
     const auto& Token = Key->as_string();
-    if (Native && IsTwoHand())
+    if (Native && (Series || IsTwoHand()))
         return Error(Id, "Custom tables require the browser client");
     for (int32 I = 0; I < Humans; ++I) {
         auto& S = Human(I);
@@ -239,7 +254,7 @@ void Table::Join(Peer Id, const json::object& Msg, std::string_view Device) {
                                               {"room", Room},
                                               {"humans", Humans},
                                               {"botAfter", TakeoverDelay.count()},
-                                              {"startScores", json::value_from(C.StartScore)},
+                                              {"startScores", Series ? json::value(json::array{0, 0, 0, 0}) : json::value_from(C.StartScore)},
                                               {"player", I},
                                               {"token", S.Token},
                                               {"manualTenpai", !C.bAutoDetermineTenPai},
@@ -300,7 +315,7 @@ void Table::Lobby() {
         Count += Human(I).Id != 0;
     if (Count == Humans) {
         Started = true;
-        Server.Backend->StartMatch();
+        StartCycle();
         return Flush();
     }
     for (int32 I = 0; I < Humans; ++I)
@@ -392,12 +407,46 @@ static json::object ScoreSheetEntry(const json::object& Board) {
         for (auto Key : {"hand", "drawn", "exposures"})
             Win.as_object()[Key] = Winner.at(Key);
     }
-    return {{"deal", Board.at("deal")}, {"round", Board.at("round")}, {"honba", Board.at("honba")},
+    json::object Entry{{"deal", Board.at("deal")}, {"round", Board.at("round")}, {"honba", Board.at("honba")},
             {"seats", std::move(Seats)}, {"scores", std::move(Scores)},
             {"title", Result.at("title")}, {"lines", Result.at("lines")}, {"wins", std::move(Wins)}};
+    if (const auto* Family = Board.if_contains("family"))
+        Entry["family"] = *Family;
+    return Entry;
+}
+
+void Table::StartCycle() {
+    if (Series)
+        static_cast<CommonMahjongMatch&>(*Server.Backend).StartCycle(Series->Cycle(), Series->Seats());
+    else
+        Server.Backend->StartMatch();
+}
+
+void Table::FinishCycle() {
+    const auto& Final = static_cast<const CommonMahjongPlayer&>(*Clients[0].Player).GameInfo;
+    // A player can decline a repeat after seeing the result. Only then is it
+    // certain that outstanding sticks belong back in the last deal's balances.
+    if (Series->Current() == Gauntlet::Family::Riichi && Final.CommonData.RiichiAmount) {
+        for (int32 I = 0; I < Humans; ++I) {
+            auto& S = Human(I);
+            auto& Scores = S.Deals.back().at("scores").as_array();
+            for (int32 P = 0; P < 4; ++P)
+                Scores[P] = Series->Score(Final, P, true) / 100.0;
+            S.SentDeals = std::min(S.SentDeals, S.Deals.size() - 1);
+        }
+    }
+    if (Series->Last())
+        return;
+    Series->Advance(Final);
+    PrepareCycle();
+    StartCycle();
 }
 
 void Table::Flush() {
+    // ProcessInput has returned. It is now safe to replace the old match and
+    // its player models before publishing the next prompt.
+    if (Series && Finished())
+        FinishCycle();
     for (int32 I = 0; I < Humans; ++I) {
         auto& S = Human(I);
         if (!S.Dirty || (!S.Id && !S.RecordDeal))
@@ -407,7 +456,8 @@ void Table::Flush() {
         json::object Board;
         if (!S.Native || S.RecordDeal) {
             const auto* Riichi = std::get_if<RiichiMahjongOptions>(&Rules);
-            Board = WebView(View, I, Humans, Riichi ? &Riichi->WinOptions : nullptr);
+            Board = WebView(View, I, Humans, Riichi ? &Riichi->WinOptions : nullptr,
+                            Series ? &*Series : nullptr);
         }
         // A substitute may finish several deals before the browser returns.
         if (std::exchange(S.RecordDeal, false))
@@ -471,6 +521,8 @@ void Table::Flush() {
                            {"actions", std::move(Actions)},
                            {"events", std::exchange(S.Events, {})}};
         if (!S.Native) {
+            if (Series)
+                State["events"] = json::array{}; // Native per-cycle events carry unconverted scores.
             State["view"] = std::move(Board);
             if (S.SentDeals < S.Deals.size()) {
                 State["deals"] = json::array(S.Deals.begin() + S.SentDeals, S.Deals.end());

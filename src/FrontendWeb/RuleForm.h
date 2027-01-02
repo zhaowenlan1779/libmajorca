@@ -1,12 +1,10 @@
 #pragma once
 
 #include <boost/json.hpp>
-#include "Core/Rules/MCRMahjong.h"
-#include "Core/Rules/RiichiMahjong.h"
-#include "Core/Rules/SichuanMahjong.h"
-#include "Core/Rules/ZungJungMahjong.h"
+#include "Core/Rules/Gauntlet.h"
 
 namespace MajorcaWeb {
+GauntletOptions ConfigureGauntlet(const RiichiMahjongOptions& House, const boost::json::object& Changes);
 MCRMahjongOptions ConfigureMCR(const boost::json::object&, std::string_view);
 ZungJungMahjongOptions ConfigureZungJung(const boost::json::object& Changes);
 SichuanMahjongOptions ConfigureSichuan(const boost::json::object& Changes,

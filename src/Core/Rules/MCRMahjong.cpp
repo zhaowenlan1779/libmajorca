@@ -256,11 +256,13 @@ void MCRMahjongMatch::RotatePlayerSeats(std::vector<int32>& Seats) const {
     CommonMahjongMatch::RotatePlayerSeats(Seats);
     if (Config.IsTwoHand() || Common.GameIndex != 4)
         return;
+    Seats = CycleSeats(StartingSeats, Common.SetIndex + 1);
+}
+
+std::vector<int32> MCRMahjongMatch::CycleSeats(std::vector<int32> OpeningSeats, int32 Wind) {
     // Original player -> seat in each round (Green Book, appendix 4).
     static constexpr int32 Position[][4] = {{0, 1, 2, 3}, {1, 0, 3, 2}, {3, 2, 0, 1}, {2, 3, 1, 0}};
-    const int32 Round = (Common.SetIndex - 1) % 4;
-    for (auto& Seat : Seats) {
-        const auto& Old = Position[Round];
-        Seat = Position[(Round + 1) % 4][std::find(Old, Old + 4, Seat) - Old];
-    }
+    for (auto& Seat : OpeningSeats)
+        Seat = Position[(Wind - 1) % 4][Seat];
+    return OpeningSeats;
 }

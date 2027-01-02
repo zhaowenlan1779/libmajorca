@@ -9,6 +9,8 @@
 #include <boost/json.hpp>
 #include "Core/CommonMahjongPlayer.h"
 #include "Core/Rules/TwoHandMCR.h"
+#include "Core/Rules/Gauntlet.h"
+#include <sstream>
 #include "Core/WinMatcher/Patterns/RiichiPatterns.h"
 #include "Core/WinMatcher/RiichiWinMatcher.h"
 #include "Core/WinMatcher/SichuanWinMatcher.h"
@@ -300,7 +302,7 @@ json::array TwoHandResults(const CommonMahjongPlayer& View, const TwoHandMatcher
 
 json::object Result(const CommonMahjongPlayer& Player, const Names& Name, json::array& Ura,
                     const RiichiWinOptions* Rules, const SichuanWinMatcher* Sichuan,
-                    const ZungJungWinMatcher* Zung, bool MCR) {
+                    const ZungJungWinMatcher* Zung, bool MCR, const Gauntlet* Series) {
     const auto& Info = Player.GameInfo;
     const bool Teams = Sichuan && Sichuan->Partner(0) >= 0;
     auto Title = EndTitle(static_cast<GameEndReason>(Player.Transcript.back().Data.front()));
@@ -319,7 +321,7 @@ json::object Result(const CommonMahjongPlayer& Player, const Names& Name, json::
     // Riichi deposits have already been debited during play. Aggregate the
     // settlements, including simultaneous ron and any wall payments.
     for (const auto& Event : Two ? Player.FullTranscript : Player.Transcript) {
-        if (Rules && Event.Type != EventType::Win && Event.Type != EventType::GameEnd &&
+        if (!Series && Rules && Event.Type != EventType::Win && Event.Type != EventType::GameEnd &&
             Event.Type != EventType::Chonbo)
             continue;
         if (Event.Type == EventType::Chonbo)
@@ -361,6 +363,8 @@ json::object Result(const CommonMahjongPlayer& Player, const Names& Name, json::
         Detail["sichuan"] = Sichuan != nullptr;
         Detail["mcr"] = MCR;
         Detail["zungjung"] = Zung != nullptr;
+        if (Series && !Event.ScoreChanges.empty())
+            Detail["global"] = Series->Convert(Event.ScoreChanges[Event.Player]) / 100.0;
         if (Zung) {
             Detail["responsible"] = Zung->ResponsiblePlayer(Event);
             Detail["threshold"] = Zung->PaymentThreshold();
@@ -382,9 +386,13 @@ json::object Result(const CommonMahjongPlayer& Player, const Names& Name, json::
                 Yaku.emplace_back(json::object{{"name", "Ordinary hand"}, {"value", 0}});
             Detail["yaku"] = std::move(Yaku);
             Detail["unit"] = Zung || MCR ? "Points" : Yakuman ? "Yakuman" : "Han";
+            if (Series && (MCR || Zung))
+                Detail["unit"] = MCR ? "Fan" : "Pattern points";
             Detail["total"] = Zung || MCR ? Win->BaseScore : Win->Han / Unit;
             const bool PartnerRon = Teams && !Tsumo && Source.Player == Sichuan->Partner(Event.Player);
             Detail["points"] = PartnerRon ? 0 : Win->BaseScore;
+            if (Sichuan && Tsumo)
+                Detail["each"] = Series ? Series->Convert(Win->BaseScore) / 100.0 : Win->BaseScore;
             Detail["fu"] = Yakuman ? 0 : Win->Fu;
         }
         Wins.emplace_back(std::move(Detail));
@@ -395,10 +403,21 @@ json::object Result(const CommonMahjongPlayer& Player, const Names& Name, json::
         const auto& Scores = Info.PlayerPersistentStates;
         std::vector<int32> Order(Name.size());
         std::iota(Order.begin(), Order.end(), 0);
-        std::stable_sort(Order.begin(), Order.end(),
-                         [&](int32 A, int32 B) { return Player.RanksAhead(A, B); });
+        const auto Total = [&](int32 P) {
+            return Series ? Series->Score(Info, P, true) : Scores[P].Score;
+        };
+        std::stable_sort(Order.begin(), Order.end(), [&](int32 A, int32 B) {
+            return Series ? Total(A) > Total(B) : Player.RanksAhead(A, B);
+        });
         const auto& Final = Player.FullTranscript.back();
-        if (Teams) {
+        if (Series) {
+            for (const auto Id : Order) {
+                std::ostringstream Line;
+                Line.precision(15);
+                Line << Name[Id] << ": " << Total(Id) / 100.0;
+                Lines.emplace_back(Line.str());
+            }
+        } else if (Teams) {
             for (const auto Id : Order) {
                 const auto Partner = Sichuan->Partner(Id);
                 if (Id < Partner)
@@ -418,20 +437,24 @@ json::object Result(const CommonMahjongPlayer& Player, const Names& Name, json::
                 Lines.emplace_back(Name[Id] + ": " + std::to_string(Scores[Id].Score));
         }
     }
+    auto Payments = json::value_from(Changes);
+    if (Series)
+        for (std::size_t I = 0; I < Changes.size(); ++I)
+            Payments.at(I) = Series->Convert(Changes[I]) / 100.0;
     return {{"title", Title}, {"lines", std::move(Lines)}, {"wins", std::move(Wins)},
-            {"changes", json::value_from(Changes)}};
+            {"changes", std::move(Payments)}};
 }
 } // namespace
 
 json::object WebView(const CommonMahjongPlayer& Player, int32 Self, int32 Humans,
-                     const RiichiWinOptions* Rules) {
+                     const RiichiWinOptions* Rules, const Gauntlet* Series) {
     static constexpr std::array Winds{"East", "South", "West", "North"};
     const auto& Info = Player.GameInfo;
     const auto& Common = Info.CommonData;
     const auto* Zung = dynamic_cast<const ZungJungWinMatcher*>(&Player.GetWinMatcher());
     const bool MCR = dynamic_cast<const MCRWinMatcher*>(&Player.GetWinMatcher()) != nullptr;
     const auto Round =
-        Rules || MCR ? std::string(Winds[(Common.SetIndex - 1) % Winds.size()]) + " " +
+        Series || Rules || MCR ? std::string(Winds[(Common.SetIndex - 1) % Winds.size()]) + " " +
                            std::to_string(Common.GameIndex)
                      : "Deal " + std::to_string(Zung ? Common.TotalGameIndex : Common.GameIndex);
     const bool Ended =
@@ -458,6 +481,8 @@ json::object WebView(const CommonMahjongPlayer& Player, int32 Self, int32 Humans
                          {"drawn", Player.HasDrawnTile(Id)},
                          {"river", River(State.Discards)},
                          {"exposures", Exposures(State.Hand, Player, Id)}});
+        if (Series)
+            Players.back().as_object()["score"] = Series->Score(Info, Id, Player.HasMatchEnded()) / 100.0;
         if (Sichuan && Sichuan->Partner(Id) >= 0)
             Players.back().as_object()["partner"] = Sichuan->Partner(Id);
     }
@@ -467,7 +492,7 @@ json::object WebView(const CommonMahjongPlayer& Player, int32 Self, int32 Humans
     if (!Two && (Ended || Sichuan))
         ShowWinners(Player, Players, Ended, Sichuan != nullptr);
     if (Ended)
-        Settlement = Result(Player, Name, Ura, Rules, Sichuan, Zung, MCR);
+        Settlement = Result(Player, Name, Ura, Rules, Sichuan, Zung, MCR, Series);
     json::object ResultView{{"round", Round},
             {"mcr", MCR},
             {"sichuan", Sichuan != nullptr},
@@ -484,6 +509,11 @@ json::object WebView(const CommonMahjongPlayer& Player, int32 Self, int32 Humans
             {"status", Ended ? Settlement.at("title") : json::value(Status(Player, Name))},
             {"result", std::move(Settlement)},
             {"finished", Player.HasMatchEnded()}};
+    if (Series) {
+        ResultView["rate"] = Series->Convert(Rules ? 100 : 1) / 100;
+        ResultView["family"] = Rules ? "Riichi" : MCR ? "MCR" : Zung ? "Zung Jung" : "Sichuan";
+        ResultView["deal"] = Series->Deal(Common.TotalGameIndex);
+    }
     if (Two) {
         ResultView["twoHand"] = TwoHandResults(Player, *Two);
         ResultView["autoSingle"] = Two->Wins(Self) == 1 && !Player.Transcript.empty() &&
